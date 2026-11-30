@@ -1,9 +1,10 @@
 // COMBAT_FEATURES: every experiment's per-variant aggregates (the aggregate stage's
 // aggregates/<method>.parquet, every method, every feature), joined per experiment, stacked and
-// ComBat-corrected with is_synonymous as a covariate (python -m fisseq_common.stages.combatfeatures).
-// One task per run (per track), after every experiment's aggregates; writes one table, one row
-// per (variant, experiment). Rows with no value and features holding a null are dropped first
-// (the task log names them).
+// ComBat-corrected with the variant as a covariate, synonymous variants pooled into one level
+// (python -m fisseq_common.stages.combatfeatures). One task per run (per track), after every
+// experiment's aggregates; writes one table, one row per (variant, experiment). Rows with no
+// value, non-synonymous variants in a single experiment and features holding a null are
+// dropped first (the task log names them).
 //
 // aggregates and batch_stems (one per file, so an experiment repeats once per method) are in
 // the same order (gatherBatches in ../functions.nf). Shared by both pipelines;
