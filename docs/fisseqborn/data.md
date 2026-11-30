@@ -205,14 +205,15 @@ and settings.
 ### ComBat
 
 `combat()` removes each batch's location and scale with ComBat (`fisseq_common.combat`, on
-neuroCombat), keeping each variant's effect (the variant is a covariate). It needs one row per
+neuroCombat), keeping the synonymous/non-synonymous difference (`is_synonymous` is a covariate;
+variants have no effect of their own in the model). It needs one row per
 (variant, batch), so chain it before `median_across_batches`:
 
 ```python
 profiles = fb.Profiles.from_pipeline(run, types=["median"]).combat().median_across_batches()
 ```
 
-- Variants measured in only one batch are dropped, then rows with no value at all, then value
+- Variants measured in only one batch are kept. Rows with no value at all are dropped, then value
   columns still holding a null, NaN or inf (neuroCombat can't take any). Each step logs a
   warning.
 - Values are replaced in place; passthrough and `meta_` columns are untouched.
@@ -346,10 +347,10 @@ lists, so it is never treated as a score, and passing it raises an error.
   logs a warning about it.
 
 `combat()` is the ComBat alternative to `correct`: the scores (every one in `SCORES` by
-default) are corrected jointly, with the variant as a covariate, into the same
+default) are corrected jointly, with `is_synonymous` as a covariate, into the same
 `<score>_corrected` columns, so the chain above works unchanged. Variants scored in a single
-batch, rows with no score and score columns still holding a null are dropped first, each with a
-warning. Scores aren't pinned to a reference scale. The pipelines' own ComBat output,
+batch are kept; rows with no score and score columns still holding a null are dropped first,
+each with a warning. Scores aren't pinned to a reference scale. The pipelines' own ComBat output,
 `combat/ovwt_scores.parquet` (corrected in place, same column names), reads with
 `fb.OvwtScores.from_combat(run)`.
 

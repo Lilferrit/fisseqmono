@@ -79,7 +79,7 @@ def test_combat_features_stacks_and_corrects_every_feature(tmp_path: Path) -> No
     ]
     assert out.height == 60
     means = out.group_by("meta_experiment").agg(pl.col("f0_median").mean())
-    assert np.ptp(means["f0_median"].to_numpy()) < 0.25
+    assert np.ptp(means["f0_median"].to_numpy()) < 0.5
 
 
 def test_combat_ovwt_corrects_the_scores_and_drops_the_fold_list(
