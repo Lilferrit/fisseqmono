@@ -16,7 +16,7 @@ The base install needs only polars, pyarrow and numpy:
 | `fisseq_common.normalizer` | `Normalizer`: control-fitted z-scoring |
 | `fisseq_common.layout` | where each pipeline publishes its outputs (`DataPipelineLayout`, `EmbeddingsPipelineLayout`, `detect`) |
 | `fisseq_common.global_aggregation` | cross-experiment aggregation: the blocklist vote, median pooling, OvWT z-score-then-median, the reduced PCA view |
-| `fisseq_common.combat` | ComBat across experiments with the variant as a covariate (`combat`, `combat_frame`); needs the `combat` extra (neuroCombat, pandas), imported only when it runs |
+| `fisseq_common.combat` | ComBat across experiments with `is_synonymous` as a covariate (`combat`, `combat_frame`); needs the `combat` extra (neuroCombat, pandas), imported only when it runs |
 | `fisseq_common.utils` | `batches`, `log`, `metadata`, `splits`, `vectors` |
 
 The `stages` extra (scikit-learn, xgboost, hydra, scipy, and the `combat` extra) adds `fisseq_common.stages`: every
