@@ -1,7 +1,7 @@
 """Per-batch feature blocklists from the pipeline's feature selection."""
 
 import posixpath
-from collections.abc import Sequence
+from collections.abc import Mapping, Sequence
 from os import PathLike
 from typing import Literal, Self
 
@@ -11,6 +11,7 @@ from fisseq_common.global_aggregation import blocklist_vote
 
 from . import _cache, _pipeline
 from .dataset import Dataset
+from .fisseq import _parse_batch_name
 
 
 class Blocklists(Dataset):
@@ -24,6 +25,16 @@ class Blocklists(Dataset):
 
     >>> ok = fb.Blocklists.from_pipeline(run_dir).rethreshold(0.7).consensus()
     >>> profiles.keep_features(ok)
+
+    With ``tilewise=True`` the vote goes per tile: a feature is OK in a tile when at least
+    ``replicate_fraction`` of the tile's replicates mark it OK, and OK overall when it is OK
+    in every tile. An experiment's tile is parsed from its ``T{tile}_R{replicate}`` name
+    (``"T5_R2"`` is tile ``"T5"``; a name that doesn't parse is its own tile) unless
+    ``tiles`` maps it:
+
+    >>> ok = fb.Blocklists.from_pipeline(run_dir).consensus(
+    ...     tilewise=True, replicate_fraction=2 / 3
+    ... )
 
     Parameters
     ----------
@@ -98,11 +109,75 @@ class Blocklists(Dataset):
             (pl.col("median_r") >= min_r).fill_null(False).alias("feature_ok")
         )
 
+    def tile_table(
+        self,
+        replicate_fraction: float = 0.5,
+        *,
+        tiles: Mapping[str, str] | None = None,
+        missing: Literal["ignore", "fail"] = "ignore",
+    ) -> pl.DataFrame:
+        """The vote within each tile: one row per (tile, feature), sorted, with ``tile``,
+        ``feature``, ``n_batches`` (the tile's replicates whose blocklist reports the
+        feature; with ``missing="fail"``, every replicate of the tile loaded), ``n_ok`` and
+        ``feature_ok``: ``n_ok >= ceil(replicate_fraction * n_batches)``.
+
+        ``tiles`` maps experiment names to tiles; experiments it doesn't name get the tile
+        parsed from their ``T{tile}_R{replicate}`` name.
+        """
+        self._require("feature", "feature_ok", self.batch_col)
+        _check_missing(missing)
+        if not 0 < replicate_fraction <= 1:
+            raise ValueError(
+                f"replicate_fraction must be in (0, 1], got {replicate_fraction!r}"
+            )
+        lf = self._with_tile(tiles)
+        counts = lf.group_by("tile", "feature").agg(
+            pl.col(self.batch_col).n_unique().cast(pl.UInt32).alias("n_batches"),
+            pl.col("feature_ok").fill_null(False).sum().cast(pl.UInt32).alias("n_ok"),
+        )
+        if missing == "fail":
+            sizes = lf.group_by("tile").agg(
+                pl.col(self.batch_col).n_unique().cast(pl.UInt32).alias("n_batches")
+            )
+            counts = counts.drop("n_batches").join(sizes, on="tile")
+        # The tolerance keeps e.g. 2/3 of 3 replicates at 2, whatever the float rounding.
+        required = pl.col("n_batches") * replicate_fraction - 1e-9
+        return (
+            counts.select(
+                "tile",
+                "feature",
+                "n_batches",
+                "n_ok",
+                (pl.col("n_ok") >= required).alias("feature_ok"),
+            )
+            .sort("tile", "feature")
+            .collect()
+        )
+
+    def _with_tile(self, tiles: Mapping[str, str] | None) -> pl.LazyFrame:
+        """The rows with a ``tile`` column (see `tile_table`)."""
+        tiles = dict(tiles or {})
+        batches = (
+            self._lf.select(pl.col(self.batch_col).unique())
+            .collect()
+            .get_column(self.batch_col)
+            .to_list()
+        )
+        mapping = {b: tiles.get(b, _parse_batch_name(b)[0]) for b in batches}
+        return self._lf.with_columns(
+            pl.col(self.batch_col)
+            .replace_strict(mapping, return_dtype=pl.String)
+            .alias("tile")
+        )
+
     def table(
         self,
         min_batches: int | None = None,
         *,
         missing: Literal["ignore", "fail"] = "ignore",
+        tilewise: bool = False,
+        replicate_fraction: float = 0.5,
+        tiles: Mapping[str, str] | None = None,
     ) -> pl.DataFrame:
         """The vote across batches: one row per feature, sorted by ``feature``, with
         ``n_batches`` (the batches whose blocklist reports it), ``n_ok`` (those where it is
@@ -113,10 +188,18 @@ class Blocklists(Dataset):
         `fisseq_common.global_aggregation.blocklist_vote`, the embeddings pipeline's former
         GLOBAL_BLOCKLIST rule), or with ``missing="fail"`` in every batch loaded, so a batch
         that doesn't report the feature counts against it.
+
+        With ``tilewise`` the vote is per tile (`tile_table`, with ``replicate_fraction``
+        and ``tiles``), and the columns are ``feature``, ``n_tiles`` (the tiles reporting
+        it; with ``missing="fail"``, every tile loaded), ``n_tiles_ok`` and ``feature_ok``:
+        OK in all ``n_tiles``. ``min_batches`` can't be combined with it.
         """
         self._require("feature", "feature_ok", self.batch_col)
-        if missing not in ("fail", "ignore"):
-            raise ValueError(f"missing must be 'fail' or 'ignore', got {missing!r}")
+        _check_missing(missing)
+        if tilewise:
+            if min_batches is not None:
+                raise ValueError("min_batches can't be combined with tilewise")
+            return self._tile_vote(replicate_fraction, tiles, missing)
         lf = self._lf
         if missing == "ignore":
             return blocklist_vote(
@@ -137,17 +220,51 @@ class Blocklists(Dataset):
             .collect()
         )
 
+    def _tile_vote(
+        self,
+        replicate_fraction: float,
+        tiles: Mapping[str, str] | None,
+        missing: str,
+    ) -> pl.DataFrame:
+        per_tile = self.tile_table(replicate_fraction, tiles=tiles, missing=missing)
+        counts = per_tile.group_by("feature").agg(
+            pl.len().cast(pl.UInt32).alias("n_tiles"),
+            pl.col("feature_ok").sum().cast(pl.UInt32).alias("n_tiles_ok"),
+        )
+        if missing == "fail":
+            n_tiles = per_tile.get_column("tile").n_unique()
+            counts = counts.with_columns(
+                pl.lit(n_tiles, dtype=pl.UInt32).alias("n_tiles")
+            )
+        return counts.with_columns(
+            (pl.col("n_tiles_ok") == pl.col("n_tiles")).alias("feature_ok")
+        ).sort("feature")
+
     def consensus(
         self,
         min_batches: int | None = None,
         *,
         missing: Literal["ignore", "fail"] = "ignore",
+        tilewise: bool = False,
+        replicate_fraction: float = 0.5,
+        tiles: Mapping[str, str] | None = None,
     ) -> list[str]:
         """Features that are OK in every batch that reports them, or in at least
-        ``min_batches`` batches.
+        ``min_batches`` batches; with ``tilewise``, OK in every tile.
 
         With ``missing="fail"`` a feature absent from a batch's blocklist counts as not OK
         there. See `table`.
         """
-        table = self.table(min_batches, missing=missing)
+        table = self.table(
+            min_batches,
+            missing=missing,
+            tilewise=tilewise,
+            replicate_fraction=replicate_fraction,
+            tiles=tiles,
+        )
         return table.filter("feature_ok").get_column("feature").to_list()
+
+
+def _check_missing(missing: str) -> None:
+    if missing not in ("fail", "ignore"):
+        raise ValueError(f"missing must be 'fail' or 'ignore', got {missing!r}")

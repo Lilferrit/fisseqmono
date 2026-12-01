@@ -79,6 +79,11 @@
       show_source: false
       members_order: source
 
+::: fisseqborn.BatchTest
+    options:
+      show_source: false
+      members_order: source
+
 ::: fisseqborn.PairPlot
     options:
       show_source: false

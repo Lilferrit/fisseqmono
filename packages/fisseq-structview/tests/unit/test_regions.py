@@ -8,7 +8,7 @@ def test_overlapping_tiles_alternate_lanes():
     assert lanes(tiles) == {
         "T1": 0, "T2": 1, "T3": 0, "T4": 1, "T5": 0, "T6": 1, "T7": 0, "T8": 1,
     }  # fmt: skip
-    assert set(lanes(dict(fb.genes.LMNA.domains)).values()) == {0, 1}  # 222 is shared
+    assert set(lanes(dict(fb.genes.LMNA.domains)).values()) == {0}  # none overlap
     assert lanes({"a": (1, 5), "b": (6, 9)}) == {"a": 0, "b": 0}
 
 

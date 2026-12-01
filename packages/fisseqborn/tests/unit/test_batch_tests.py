@@ -5,7 +5,11 @@ import pytest
 from scipy import stats
 
 import fisseqborn as fb
-from fisseqborn.batch_tests import _permanova_pair
+from fisseqborn.batch_tests import (
+    _permanova_pair,
+    _permute_labels,
+    _ss_within_distances,
+)
 
 matplotlib.use("Agg")
 
@@ -173,3 +177,133 @@ def test_heatmap_rejects_wrong_result(profiles):
         fb.BatchPermanovaHeatmap(anova)
     with pytest.raises(ValueError, match="score"):
         fb.BatchAnovaHeatmap(profiles, batch="meta_experiment", label="meta_aa_changes")
+
+
+# ----- one-way (omnibus) tests -------------------------------------------------------------
+
+
+def _groups(df: pl.DataFrame, col: str, by: str = "meta_experiment") -> list:
+    return [
+        g.get_column(col).to_numpy()
+        for _, g in df.sort(by).group_by(by, maintain_order=True)
+    ]
+
+
+def test_omnibus_anova_matches_f_oneway(profiles):
+    res = fb.BatchTest.anova(profiles, score=["f0", "f1"])
+    assert res.test == "anova" and res.params == {
+        "batch": "meta_experiment",
+        "scores": ["f0", "f1"],
+    }
+    t = res.table
+    assert t.get_column("score").to_list() == ["f0", "f1"]
+    for row in t.iter_rows(named=True):
+        ref = stats.f_oneway(*_groups(profiles, row["score"]))
+        assert row["f"] == pytest.approx(ref.statistic)
+        assert row["p"] == pytest.approx(ref.pvalue)
+        assert row["n"] == 120 and row["n_batches"] == 4
+        assert (row["df_between"], row["df_within"]) == (3, 116)
+        assert row["r2"] == pytest.approx(row["ss_between"] / row["ss_total"])
+    q = stats.false_discovery_control(t.get_column("p").to_numpy())
+    assert np.allclose(t.get_column("q").to_numpy(), q)
+
+
+def test_omnibus_permanova_on_one_feature_matches_anova(profiles):
+    anova = fb.BatchTest.anova(profiles, score="f0")
+    perm = fb.BatchTest.permanova(profiles, features=["f0"], permutations=99)
+    for col in ["f", "ss_between", "ss_within", "ss_total", "r2"]:
+        assert perm.table[col][0] == pytest.approx(anova.table[col][0])
+    assert perm.table["batch"][0] == "meta_experiment"
+
+
+def test_omnibus_permanova_paths_agree(profiles):
+    # sqrt cosine runs in feature space; the same distances precomputed run on D²
+    fast = fb.BatchTest.permanova(profiles, metric="cosine", permutations=49)
+    x = profiles.select(["f0", "f1", "f2", "f3"]).to_numpy()
+    xn = x / np.linalg.norm(x, axis=1, keepdims=True)
+    d = np.sqrt(np.clip(1 - xn @ xn.T, 0, None))
+    labels = np.repeat(np.arange(4), 30)
+    counts = np.full(4, 30.0)
+    ss_w = _ss_within_distances(d**2, labels, counts)
+    ss_t = (d**2).sum() / (2 * len(d))
+    assert fast.table["ss_within"][0] == pytest.approx(ss_w)
+    assert fast.table["ss_total"][0] == pytest.approx(ss_t)
+    # and through the distance-matrix path itself (cityblock on one feature = euclidean)
+    eu = fb.BatchTest.permanova(profiles, features=["f0"], permutations=49)
+    cb = fb.BatchTest.permanova(
+        profiles, features=["f0"], metric="cityblock", permutations=49
+    )
+    assert cb.table["f"][0] == pytest.approx(eu.table["f"][0])
+    assert cb.table["p"][0] == eu.table["p"][0]
+
+
+def test_omnibus_permanova_detects_shift(profiles):
+    pair = profiles.filter(pl.col("meta_experiment").is_in(["T1_R1", "T1_R2"]))
+    assert fb.BatchTest.permanova(pair, permutations=199).table["p"][0] == (
+        pytest.approx(1 / 200)
+    )
+    same = profiles.filter(pl.col("meta_experiment").is_in(["T1_R1", "T1_R3"]))
+    assert fb.BatchTest.permanova(same, permutations=199).table["p"][0] > 0.05
+
+
+def test_permute_labels_stays_within_strata():
+    rng = np.random.default_rng(0)
+    codes = np.array([0, 0, 1, 1, 2, 0, 1, 2])
+    strata = np.array([0, 0, 0, 0, 1, 1, 1, 1])
+    perms = _permute_labels(codes, strata, rng, 50)
+    for s in (0, 1):
+        idx = strata == s
+        for row in perms:
+            assert sorted(row[idx]) == sorted(codes[idx])
+    assert len({tuple(r) for r in perms}) > 1
+
+
+def test_omnibus_permanova_strata_and_jobs(profiles):
+    df = profiles.with_columns(
+        meta_group=(pl.col("meta_aa_changes").str.slice(1).cast(pl.Int64) % 2)
+    )
+    kw = {"batch": "meta_group", "strata": "meta_experiment", "permutations": 299}
+    one = fb.BatchTest.permanova(df, seed=3, **kw)
+    two = fb.BatchTest.permanova(df, seed=3, n_jobs=2, **kw)
+    assert one.table.equals(two.table)
+    assert one.table["n_batches"][0] == 2
+    assert one.params["strata"] == "meta_experiment"
+
+
+def test_omnibus_permanova_from_profiles(profiles):
+    res = fb.BatchTest.permanova(fb.Profiles(profiles), permutations=19)
+    assert res.params["batch"] == "meta_experiment"
+    assert res.params["n_features"] == 4
+
+
+def test_omnibus_edge_cases(profiles):
+    one = profiles.filter(pl.col("meta_experiment") == "T1_R1")
+    assert np.isnan(fb.BatchTest.permanova(one, permutations=9).table["f"][0])
+    assert np.isnan(fb.BatchTest.anova(one, score="f0").table["p"][0])
+    flat = profiles.with_columns(f0=pl.lit(1.0))
+    res = fb.BatchTest.permanova(flat, features=["f0"], permutations=9)
+    assert np.isnan(res.table["f"][0]) and np.isnan(res.table["p"][0])
+    holes = profiles.with_columns(
+        f0=pl.when(pl.int_range(pl.len()) < 5).then(None).otherwise(pl.col("f0"))
+    )
+    assert fb.BatchTest.permanova(holes, permutations=9).table["n"][0] == 115
+    assert fb.BatchTest.anova(holes, score="f0").table["n"][0] == 115
+    dup = pl.concat([profiles, profiles])
+    assert fb.BatchTest.anova(dup, score="f0").table["n"][0] == 240
+
+
+def test_omnibus_save_load_round_trip(profiles, tmp_path):
+    for res in (
+        fb.BatchTest.permanova(profiles, permutations=19),
+        fb.BatchTest.anova(profiles, score=["f0", "f1"]),
+    ):
+        path = tmp_path / "sub" / f"{res.test}.parquet"
+        assert res.save(path) is res
+        back = fb.BatchTest.load(path)
+        assert back.test == res.test and back.params == res.params
+        assert back.table.equals(res.table)
+    fb.BatchTestMatrix.anova(
+        profiles, batch="meta_experiment", label="meta_aa_changes", score="f0"
+    ).save(tmp_path / "m.parquet")
+    with pytest.raises(ValueError, match="BatchTest.save"):
+        fb.BatchTest.load(tmp_path / "m.parquet")

@@ -12,7 +12,12 @@ plus chainable datasets that load and prepare the fisseq pipeline's outputs.
 from . import fisseq, genes, metrics
 from ._base import Config, FigurePlot, Plot, config
 from .batch_correlation import BatchCorrelationGrid, BatchCorrelationHeatmap
-from .batch_tests import BatchAnovaHeatmap, BatchPermanovaHeatmap, BatchTestMatrix
+from .batch_tests import (
+    BatchAnovaHeatmap,
+    BatchPermanovaHeatmap,
+    BatchTest,
+    BatchTestMatrix,
+)
 from .blocklist import Blocklists
 from .box import BoxPlot
 from .calibration import Calibration, CalibrationPlot
@@ -38,6 +43,7 @@ __all__ = [
     "BatchCorrelationGrid",
     "BatchCorrelationHeatmap",
     "BatchPermanovaHeatmap",
+    "BatchTest",
     "BatchTestMatrix",
     "Blocklists",
     "BoxPlot",

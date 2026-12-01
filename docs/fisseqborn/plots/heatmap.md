@@ -197,6 +197,38 @@ fb.BatchPermanovaHeatmap(res, value="p").save("vis/permanova_p.png")
 `res.params` records how the result was computed. Each pair draws its permutations from its own
 stream of `seed`, so the p-values don't depend on `n_jobs`.
 
+### All batches at once
+
+`BatchTest` runs the one-way test across every level of a column at once, where the heatmaps
+test pairs. It returns a table, not a plot. Each row is one observation (there is no pairing,
+and duplicates count separately). With N rows in a levels,
+
+    F = (SS_between / (a − 1)) / (SS_within / (N − a)),   R² = SS_between / SS_total
+
+`batch=` is the tested column. It defaults to `meta_experiment`, as in the pairwise tests (a
+`Profiles` supplies its own), but any grouping column works.
+
+- **PERMANOVA** (`BatchTest.permanova`) takes the same `features`, `metric`, `sqrt`,
+  `permutations`, `seed` and `n_jobs` as the pairwise test. Its p-value comes from shuffling
+  the `batch` labels, within each level of `strata=` if one is given. Euclidean distances and
+  the square-rooted cosine, Pearson and Spearman ones are computed from the profiles directly.
+  Other metrics need the N × N distance matrix in memory.
+- **ANOVA** (`BatchTest.anova`) tests one or more `score` columns (one row each, as
+  `scipy.stats.f_oneway`), with the Benjamini–Hochberg `q` across them.
+
+```python
+fb.BatchTest.permanova(profiles.drop_nonfinite(), metric="cosine", n_jobs=8).table
+
+# does variant type explain the profiles, permuting only within each experiment?
+fb.BatchTest.permanova(profiles, batch="meta_variant_type", strata="meta_experiment")
+
+fb.BatchTest.anova(ovwt, score="auroc_median_fold").table
+```
+
+`res.table` holds `batch, n, n_batches, df_between, df_within, ss_between, ss_within,
+ss_total, r2, f, p` (an ANOVA also has `score` and `q`). `res.save(path)` and
+`fb.BatchTest.load(path)` keep the parameters, as `BatchTestMatrix` does.
+
 ## Correlation matrices
 
 `Heatmap.correlation` computes the matrix for you, with any [metric](../concepts.md#metrics)

@@ -12,6 +12,15 @@ computes the sums of squares from a distance matrix (any `fisseqborn.metrics` me
 gets its p-value by swapping A and B within random variants; the ANOVA on one score is the
 same F with Euclidean distances (the paired t², on 1 and n - 1 degrees of freedom), with
 its parametric p-value.
+
+`BatchTest` is the one-way test across every level of a column at once (``batch``, by
+default ``meta_experiment``, but any grouping such as ``meta_variant_type``): each row is one
+observation, ``SS_W`` sums the within-level squares and
+
+    F = (SS_A / (a - 1)) / (SS_W / (N - a)),   SS_A = SS_T - SS_W
+
+for N rows in a levels. PERMANOVA (Anderson 2001) permutes the levels' labels, within each
+``strata`` level if one is given; the ANOVA takes the F distribution's p-value.
 """
 
 import dataclasses
@@ -31,12 +40,13 @@ from scipy import stats
 from . import _data
 from .batch_correlation import check_unique, pivot_by_batch
 from .heatmap import Heatmap, with_cbar_label
-from .metrics import Metric, MetricMatrix, Precomputed, _Normalized
+from .metrics import Euclidean, Metric, MetricMatrix, Precomputed, _Normalized
 
 Test = Literal["permanova", "anova"]
 Value = Literal["f", "p", "-log10p"]
 
 _METADATA_KEY = b"fisseqborn.batch_test"
+_OMNIBUS_METADATA_KEY = b"fisseqborn.batch_omnibus_test"
 #: Permutations evaluated per matrix product (bounds memory to chunk × n floats).
 _CHUNK = 256
 
@@ -95,6 +105,87 @@ def _anova_pair(a: np.ndarray, b: np.ndarray) -> tuple[float, float]:
         return np.nan, np.nan
     f = ss_e / (ss_r / (n - 1))
     return float(f), float(stats.f.sf(f, 1, n - 1))
+
+
+def _oneway_f(ss_w: np.ndarray, ss_t: float, n: int, a: int) -> np.ndarray:
+    """F of the one-way design (N = ``n`` rows, ``a`` levels), for each ``ss_w``."""
+    ss_w = np.asarray(ss_w, dtype=float)
+    if a < 2 or n <= a:
+        return np.full(ss_w.shape, np.nan)
+    with np.errstate(divide="ignore", invalid="ignore"):
+        return np.where(ss_w > 0, ((ss_t - ss_w) / (a - 1)) / (ss_w / (n - a)), np.nan)
+
+
+def _permute_labels(
+    codes: np.ndarray,
+    strata: np.ndarray | None,
+    rng: np.random.Generator,
+    size: int,
+) -> np.ndarray:
+    """``(size, N)``: ``size`` shuffles of ``codes``, each within ``strata`` if given."""
+    if strata is None:
+        return rng.permuted(np.tile(codes, (size, 1)), axis=1)
+    out = np.empty((size, len(codes)), dtype=codes.dtype)
+    for s in np.unique(strata):
+        idx = np.flatnonzero(strata == s)
+        out[:, idx] = rng.permuted(np.tile(codes[idx], (size, 1)), axis=1)
+    return out
+
+
+def _ss_within_features(y: np.ndarray, labels: np.ndarray, counts: np.ndarray) -> float:
+    """Within-level sum of squares of the rows ``y`` (Euclidean), level ``labels``."""
+    from scipy import sparse
+
+    z = sparse.csr_matrix(
+        (np.ones(len(labels)), (labels, np.arange(len(labels)))),
+        shape=(len(counts), len(labels)),
+    )
+    sums = np.asarray(z @ y)
+    return float((y**2).sum() - ((sums**2).sum(axis=1) / counts).sum())
+
+
+def _ss_within_distances(
+    d2: np.ndarray, labels: np.ndarray, counts: np.ndarray
+) -> float:
+    """Within-level sum of squares from the squared distances ``d2``:
+    ``Σ_g 1_gᵀD²1_g / 2n_g``."""
+    z = np.zeros((len(labels), len(counts)))
+    z[np.arange(len(labels)), labels] = 1.0
+    return float(((z * (d2 @ z)).sum(axis=0) / (2 * counts)).sum())
+
+
+_OMNIBUS_SCHEMA = {
+    "batch": pl.String,
+    "n": pl.Int64,
+    "n_batches": pl.Int64,
+    "df_between": pl.Int64,
+    "df_within": pl.Int64,
+    "ss_between": pl.Float64,
+    "ss_within": pl.Float64,
+    "ss_total": pl.Float64,
+    "r2": pl.Float64,
+    "f": pl.Float64,
+    "p": pl.Float64,
+}
+
+
+def _omnibus_row(
+    batch: str, n: int, a: int, ss_w: float, ss_t: float, f: float, p: float
+) -> dict[str, Any]:
+    ok = np.isfinite(f)
+    return {
+        "batch": batch,
+        "n": n,
+        "n_batches": a,
+        "df_between": a - 1,
+        "df_within": n - a,
+        "ss_between": ss_t - ss_w if ok else np.nan,
+        "ss_within": ss_w if ok else np.nan,
+        "ss_total": ss_t,
+        "r2": (ss_t - ss_w) / ss_t if ok else np.nan,
+        "f": f,
+        "p": p,
+    }
 
 
 # ----- the result --------------------------------------------------------------------------
@@ -372,6 +463,249 @@ class BatchTestMatrix:
             p[i, j] = p[j, i] = np.nan if pv is None else pv
             n_shared[i, j] = n_shared[j, i] = ns
         return cls(batches, f, p, n_shared, meta["test"], meta["params"])
+
+
+@dataclasses.dataclass(frozen=True, eq=False)
+class BatchTest:
+    """One-way PERMANOVA (profiles) or ANOVA (scores) across every level of ``batch`` at
+    once, from `permanova` or `anova` (or `load`); the omnibus counterpart of the pairwise
+    `BatchTestMatrix`. ``batch`` defaults to ``meta_experiment`` but can be any grouping
+    column (``meta_variant_type``, a gene column, ...).
+
+    Attributes
+    ----------
+    table : pl.DataFrame
+        One row per test: ``batch`` (the tested column), ``n`` rows, ``n_batches`` levels,
+        ``df_between``, ``df_within``, ``ss_between``, ``ss_within``, ``ss_total``, ``r2``
+        (``ss_between / ss_total``), ``f`` and ``p``. An ANOVA adds ``score`` first (one row
+        per score) and the Benjamini-Hochberg ``q`` across scores last. F and p are NaN with
+        fewer than two levels, no more rows than levels, or no within-level variation.
+    test : {"permanova", "anova"}
+    params : dict
+        How it was computed: ``batch``, and ``strata``, ``metric``, ``sqrt``,
+        ``n_features``, ``permutations``, ``seed`` (PERMANOVA) or ``scores`` (ANOVA).
+    """
+
+    table: pl.DataFrame
+    test: Test
+    params: dict[str, Any] = dataclasses.field(default_factory=dict)
+
+    # ----- computing -----------------------------------------------------------------
+
+    @classmethod
+    def permanova(
+        cls,
+        data: Any,
+        *,
+        batch: str | None = None,
+        features: Sequence[str] | None = None,
+        metric: str | Metric = "euclidean",
+        sqrt: bool | None = None,
+        strata: str | None = None,
+        permutations: int = 999,
+        seed: int = 0,
+        n_jobs: int = 1,
+    ) -> Self:
+        """One-way PERMANOVA of the profiles across the levels of ``batch``.
+
+        ``data`` is a `Profiles` (``batch`` and ``features`` then default to its
+        ``batch_col`` and profile values) or a DataFrame (defaults ``"meta_experiment"``
+        and every numeric column not prefixed ``meta_``). Each row is one observation;
+        rows with a non-finite feature or a null ``batch`` / ``strata`` are left out.
+
+        Distances come from ``metric`` and ``sqrt`` as in `BatchTestMatrix.permanova`
+        (a profile on which the metric is undefined, e.g. a zero vector for cosine, makes
+        the result NaN). The p-value is ``(1 + #{F* ≥ F}) / (1 + permutations)`` over
+        random shuffles of the ``batch`` labels, within each level of ``strata`` if given
+        (e.g. ``batch="meta_variant_type", strata="meta_experiment"``). Euclidean
+        distances, and the square-rooted cosine / Pearson / Spearman ones, are computed
+        from the profiles directly; any other metric needs the N × N distance matrix in
+        memory. Permutations run in chunks, each with its own stream of ``seed``, so the
+        result doesn't depend on ``n_jobs``.
+        """
+        from joblib import Parallel, delayed
+
+        from .profiles import Profiles
+
+        if isinstance(data, Profiles):
+            batch = batch or data.batch_col
+            if features is None:
+                features = data.values
+        batch = batch or "meta_experiment"
+        df = _data.as_frame(data)
+        if features is None:
+            features = [
+                c
+                for c, dtype in df.schema.items()
+                if c not in (batch, strata)
+                and not c.startswith("meta_")
+                and dtype.is_numeric()
+            ]
+        features = list(features)
+        if not features:
+            raise ValueError("No feature columns to compare")
+        _data.require_columns(df, batch, strata, *features)
+        resolved = Metric.get(metric)
+        if sqrt is None:
+            sqrt = isinstance(resolved, _Normalized) and not resolved.squared
+
+        x = df.select(pl.col(features).cast(pl.Float64)).fill_null(np.nan).to_numpy()
+        keep = (
+            np.isfinite(x).all(axis=1) & df.get_column(batch).is_not_null().to_numpy()
+        )
+        if strata is not None:
+            keep &= df.get_column(strata).is_not_null().to_numpy()
+        x = x[keep]
+        labels = _codes(df.get_column(batch).filter(keep))
+        strata_codes = (
+            None if strata is None else _codes(df.get_column(strata).filter(keep))
+        )
+        n = len(x)
+        counts = np.bincount(labels).astype(float) if n else np.zeros(0)
+        a = len(counts)
+
+        euclidean = isinstance(resolved, Euclidean) or (
+            sqrt and isinstance(resolved, _Normalized) and not resolved.squared
+        )
+        if euclidean:
+            y = (
+                x
+                if isinstance(resolved, Euclidean)
+                else resolved._prepare(x) / np.sqrt(2)
+            )
+            ok = bool(np.isfinite(y).all())
+
+            def ss_within(lab: np.ndarray) -> float:
+                return _ss_within_features(y, lab, counts)
+
+            ss_t = float(((y - y.mean(axis=0)) ** 2).sum()) if ok and n else np.nan
+        else:
+            d = resolved.between_rows(x).to_distance().values if n else np.zeros((0, 0))
+            if sqrt:
+                d = np.sqrt(np.clip(d, 0, None))
+            ok = bool(np.isfinite(d).all())
+            d2 = d**2
+
+            def ss_within(lab: np.ndarray) -> float:
+                return _ss_within_distances(d2, lab, counts)
+
+            ss_t = float(d2.sum() / (2 * n)) if ok and n else np.nan
+
+        ss_w = ss_within(labels) if ok and n else np.nan
+        f = float(_oneway_f(np.array([ss_w]), ss_t, n, a)[0])
+        p = np.nan
+        if np.isfinite(f):
+            sizes = [
+                min(_CHUNK, permutations - s) for s in range(0, permutations, _CHUNK)
+            ]
+            streams = np.random.SeedSequence(seed).spawn(len(sizes))
+
+            def run(size: int, stream: np.random.SeedSequence) -> int:
+                perms = _permute_labels(
+                    labels, strata_codes, np.random.default_rng(stream), size
+                )
+                f_perm = _oneway_f(
+                    np.array([ss_within(lab) for lab in perms]), ss_t, n, a
+                )
+                return int((f_perm >= f * (1 - 1e-12)).sum())
+
+            exceed = Parallel(n_jobs=n_jobs)(
+                delayed(run)(size, s) for size, s in zip(sizes, streams, strict=True)
+            )
+            p = (1 + sum(exceed)) / (1 + permutations)
+        table = pl.DataFrame(
+            [_omnibus_row(batch, n, a, ss_w, ss_t, f, p)], schema=_OMNIBUS_SCHEMA
+        )
+        params = {
+            "batch": batch,
+            "strata": strata,
+            "metric": resolved.name,
+            "sqrt": sqrt,
+            "n_features": len(features),
+            "permutations": permutations,
+            "seed": seed,
+        }
+        return cls(table, "permanova", params)
+
+    @classmethod
+    def anova(
+        cls,
+        data: Any,
+        *,
+        batch: str = "meta_experiment",
+        score: str | Sequence[str],
+    ) -> Self:
+        """One-way ANOVA of each ``score`` across the levels of ``batch``, one table row
+        per score. Each score uses the rows where it is finite and ``batch`` isn't null;
+        p comes from the F distribution on a - 1 and N - a degrees of freedom (as
+        `scipy.stats.f_oneway`), and ``q`` is the Benjamini-Hochberg adjustment across
+        the scores."""
+        scores = [score] if isinstance(score, str) else list(score)
+        if not scores:
+            raise ValueError("No score columns to test")
+        df = _data.as_frame(data)
+        _data.require_columns(df, batch, *scores)
+        has_batch = df.get_column(batch).is_not_null().to_numpy()
+        rows = []
+        for col in scores:
+            x = df.get_column(col).cast(pl.Float64).fill_null(np.nan).to_numpy()
+            keep = has_batch & np.isfinite(x)
+            x = x[keep]
+            labels = _codes(df.get_column(batch).filter(keep))
+            n = len(x)
+            counts = np.bincount(labels) if n else np.zeros(0, dtype=int)
+            a = len(counts)
+            ss_t = float(((x - x.mean()) ** 2).sum()) if n else np.nan
+            ss_w = np.nan
+            if n:
+                means = np.bincount(labels, weights=x) / counts
+                ss_w = float(((x - means[labels]) ** 2).sum())
+            f = float(_oneway_f(np.array([ss_w]), ss_t, n, a)[0])
+            p = float(stats.f.sf(f, a - 1, n - a)) if np.isfinite(f) else np.nan
+            rows.append({"score": col, **_omnibus_row(batch, n, a, ss_w, ss_t, f, p)})
+        table = pl.DataFrame(rows, schema={"score": pl.String, **_OMNIBUS_SCHEMA})
+        pvals = table.get_column("p").to_numpy()
+        q = np.full(len(pvals), np.nan)
+        finite = np.isfinite(pvals)
+        if finite.any():
+            q[finite] = stats.false_discovery_control(pvals[finite])
+        table = table.with_columns(pl.Series("q", q, dtype=pl.Float64))
+        return cls(table, "anova", {"batch": batch, "scores": scores})
+
+    # ----- saving --------------------------------------------------------------------
+
+    def save(self, path: str | PathLike) -> Self:
+        """Write `table` to parquet, with the test and its parameters in the file's
+        metadata so `load` restores the whole result. Returns the result."""
+        table = self.table.to_arrow()
+        meta = {"test": self.test, "params": self.params}
+        table = table.replace_schema_metadata(
+            {**(table.schema.metadata or {}), _OMNIBUS_METADATA_KEY: json.dumps(meta)}
+        )
+        path = pathlib.Path(path)
+        path.parent.mkdir(parents=True, exist_ok=True)
+        pq.write_table(table, path)
+        return self
+
+    @classmethod
+    def load(cls, path: str | PathLike) -> Self:
+        """Read a result written by `save`."""
+        table = pq.read_table(path)
+        raw = (table.schema.metadata or {}).get(_OMNIBUS_METADATA_KEY)
+        if raw is None:
+            raise ValueError(f"{path} wasn't written by BatchTest.save")
+        meta = json.loads(raw)
+        df = pl.from_arrow(table.replace_schema_metadata(None))
+        assert isinstance(df, pl.DataFrame)
+        return cls(df, meta["test"], meta["params"])
+
+
+def _codes(values: pl.Series) -> np.ndarray:
+    """Integer level codes ``0..a-1`` of ``values`` (no nulls), levels in natural order."""
+    as_str = values.cast(pl.String).to_list()
+    levels = sorted(set(as_str), key=_data._natural_key)
+    pos = {v: i for i, v in enumerate(levels)}
+    return np.array([pos[v] for v in as_str], dtype=np.intp)
 
 
 # ----- the plots ---------------------------------------------------------------------------

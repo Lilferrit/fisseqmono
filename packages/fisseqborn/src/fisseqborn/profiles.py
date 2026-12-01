@@ -89,13 +89,14 @@ class Profiles(Dataset):
         super().__init__(data, variant_col=variant_col)
         self.batch_col = batch_col
         self.passthrough = tuple(s.lstrip("_") for s in passthrough)
-        #: Loadings from the last `pca` / `pca_reduce` call: a ``component`` and an
-        #: ``explained_variance_ratio`` column, then one column per input feature.
+        #: Loadings from the last `pca` / `pca_reduce` call (kept through later
+        #: transforms): a ``component`` and an ``explained_variance_ratio`` column, then one
+        #: column per input feature.
         self.pca_loadings: pl.DataFrame | None = None
         #: Explained variance of every fitted component from the last `pca` /
-        #: `pca_reduce` / `impact_scores` call: ``component``, ``explained_variance_ratio``,
-        #: ``cumulative_explained_variance`` and ``retained`` (kept as a feature). Pass it to
-        #: `ExplainedVariancePlot`.
+        #: `pca_reduce` / `impact_scores` call (kept through later transforms):
+        #: ``component``, ``explained_variance_ratio``, ``cumulative_explained_variance``
+        #: and ``retained`` (kept as a feature). Pass it to `ExplainedVariancePlot`.
         self.pca_explained_variance: pl.DataFrame | None = None
         #: From the last `feature_select` call: one row per input feature, with
         #: ``feature`` and ``kept``.
@@ -248,8 +249,6 @@ class Profiles(Dataset):
 
     def _replace(self, data: pl.LazyFrame | pl.DataFrame) -> Self:
         new = super()._replace(data)
-        new.pca_loadings = None
-        new.pca_explained_variance = None
         new.feature_selection = None
         return new
 

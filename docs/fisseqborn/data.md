@@ -260,6 +260,14 @@ profiles = profiles.drop_nonfinite_rows()      # drop rows whose values are all 
 - `table(min_batches=None, missing="ignore")` returns the counts behind the consensus, one row per
   feature, sorted by feature: `feature`, `n_batches` (the batches that report it), `n_ok` and
   `feature_ok`.
+- `tilewise=True` (on `consensus` and `table`) votes per tile instead: a feature is OK in a tile
+  when at least `replicate_fraction` (default 0.5, rounded up: 2 of 3 replicates) of the tile's
+  replicates mark it OK, and OK overall when it is OK in every tile. A batch's tile is parsed
+  from its `T{tile}_R{replicate}` name (`T5_R2` → `T5`; other names are their own tile), or
+  given by `tiles={batch: tile}`. The table's columns are then `feature`, `n_tiles`,
+  `n_tiles_ok` and `feature_ok`; `tile_table(replicate_fraction, tiles=, missing=)` has the
+  per-tile rows (`tile`, `feature`, `n_batches`, `n_ok`, `feature_ok`). `min_batches` can't be
+  combined with `tilewise`.
 
 `feature_select()` runs `pycytominer.feature_select` over the profile values. It needs
 `fisseqborn[select]`. The default operations are the ones the data pipeline used to run: drop near-zero-variance features,
@@ -403,6 +411,8 @@ fisseqborn-global /path/to/pipeline_dir --out /path/to/global \
 ```text
 <out>/<track>/
   blocklist.parquet              # the vote: feature, n_batches, n_ok, feature_ok
+                                 #   (--tilewise: feature, n_tiles, n_tiles_ok, feature_ok)
+  blocklist_tiles.parquet        # --tilewise only: the vote within each tile
   median_aggregate.parquet       # per variant, each reproducible feature's median across experiments
   pca_scores.parquet             # full-rank PCA: meta_pc_1 .. meta_pc_n
   pca_components.parquet         # meta_component_idx + one loading column per feature
@@ -422,6 +432,9 @@ Per track:
    older run). A feature is reproducible when every experiment that reports it marks it OK, or at
    least `--min-batches N` do. `--min-correlation R` first recomputes each experiment's verdict as
    `median_r >= R`; `--missing fail` counts an experiment that doesn't report a feature against it.
+   With `--tilewise` the vote is per tile (`T{tile}_R{replicate}` names): a feature is OK in a
+   tile when at least `--replicate-fraction F` (default 0.5) of its replicates mark it OK, and
+   reproducible when it is OK in every tile (`Blocklists.table(tilewise=True)`).
 2. **Pool.** Each experiment's aggregates of `--types` (default: every method the run aggregated)
    and `--passthrough`, minus the features voted not OK, medianed per variant over the features
    every experiment has.
