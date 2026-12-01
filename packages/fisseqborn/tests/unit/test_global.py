@@ -181,6 +181,67 @@ def test_min_batches_and_missing(pipeline_dir, tmp_path):
     assert area(min_batches=3) == (2, 2, False)
 
 
+def test_tilewise_vote(pipeline_dir, tmp_path):
+    # At 0.7, intensity fails in T2_R1 only; T2_R1 and T1_R1 share tile A.
+    tiles = {"T2_R1": "A", "T1_R1": "A", "T10_R1": "B"}
+
+    def run(fraction):
+        written = fb.write_global(
+            pipeline_dir,
+            tmp_path / str(fraction),
+            types=["median"],
+            min_correlation=0.7,
+            tilewise=True,
+            replicate_fraction=fraction,
+            tiles=tiles,
+            ovwt=False,
+        )
+        assert set(written) == {f"feature_select/{f}" for f in TRACK_FILES} | {
+            "feature_select/blocklist_tiles"
+        }
+        return written
+
+    written = run(0.5)
+    vote = pl.read_parquet(written["feature_select/blocklist"])
+    assert vote.columns == ["feature", "n_tiles", "n_tiles_ok", "feature_ok"]
+    intensity = "Mean_Nuclei_Intensity_MeanIntensity_CH1_median"
+    assert vote.filter(pl.col("feature") == intensity).row(0)[1:] == (2, 2, True)
+    per_tile = pl.read_parquet(written["feature_select/blocklist_tiles"])
+    assert per_tile.filter(pl.col("feature") == intensity).rows() == [
+        ("A", intensity, 2, 1, True),
+        ("B", intensity, 1, 1, True),
+    ]
+    median = pl.read_parquet(written["feature_select/median_aggregate"])
+    assert intensity in median.columns and "Constant_median" not in median.columns
+
+    median = pl.read_parquet(run(1.0)["feature_select/median_aggregate"])
+    assert intensity not in median.columns
+
+    with pytest.raises(ValueError, match="min_batches"):
+        fb.write_global(pipeline_dir, tmp_path / "x", tilewise=True, min_batches=2)
+
+
+def test_cli_tilewise(pipeline_dir, tmp_path):
+    out = tmp_path / "global"
+    global_aggregate.main(
+        [
+            str(pipeline_dir),
+            "--out",
+            str(out),
+            "--tilewise",
+            "--replicate-fraction",
+            "1",
+        ]
+    )
+    # Every tile here has one replicate, so the vote matches the experiment-wise one.
+    vote = pl.read_parquet(out / "feature_select" / "blocklist.parquet")
+    assert vote["n_tiles"].to_list() == [3] * vote.height
+    with pytest.raises(SystemExit):
+        global_aggregate.main(
+            [str(pipeline_dir), "--out", str(out), "--tilewise", "--min-batches", "2"]
+        )
+
+
 def test_opt_in_extras(pipeline_dir, tmp_path):
     pytest.importorskip("pycytominer")
     written = fb.write_global(

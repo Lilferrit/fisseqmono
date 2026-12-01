@@ -6,7 +6,9 @@ embeddings pipeline's former global stages (`fisseq_common.global_aggregation`):
 
     <out>/<track>/
       blocklist.parquet              # the vote across experiments: feature, n_batches, n_ok,
-                                     #   feature_ok (tracks with blocklists)
+                                     #   feature_ok (tracks with blocklists); tilewise:
+                                     #   feature, n_tiles, n_tiles_ok, feature_ok
+      blocklist_tiles.parquet        # tilewise only: the vote within each tile
       median_aggregate.parquet       # per variant, each reproducible feature's median across
                                      #   experiments
       pca_scores.parquet             # full-rank PCA of median_aggregate: meta_pc_1 .. meta_pc_n
@@ -113,6 +115,9 @@ def write_global(
     min_batches: int | None = None,
     min_correlation: float | None = None,
     missing: Literal["ignore", "fail"] = "ignore",
+    tilewise: bool = False,
+    replicate_fraction: float = 0.5,
+    tiles: Mapping[str, str] | None = None,
     cumulative_variance_explained: float = 0.9,
     seed: int = 0,
     ovwt: bool = True,
@@ -143,7 +148,11 @@ def write_global(
        every experiment that reports it marks it OK, or at least ``min_batches`` do.
        ``min_correlation`` first recomputes each experiment's verdict as ``median_r >=
        min_correlation``; ``missing="fail"`` counts an experiment that doesn't report a
-       feature against it.
+       feature against it. With ``tilewise`` the vote is per tile (`Blocklists.tile_table`,
+       saved as ``blocklist_tiles.parquet``): a feature is OK in a tile when at least
+       ``replicate_fraction`` of its replicates mark it OK, and kept when it is OK in every
+       tile. Tiles are parsed from ``T{tile}_R{replicate}`` experiment names, or given by
+       ``tiles`` (experiment → tile); ``min_batches`` can't be combined with ``tilewise``.
     2. **Pooling**: each experiment's aggregates of ``types`` (default: every method the
        run aggregated) and ``passthrough`` → `drop_blocked` (only features voted not OK are
        dropped) → `median_across_batches` (per variant, the median over the features every
@@ -189,6 +198,8 @@ def write_global(
         )
     if missing not in ("ignore", "fail"):
         raise ValueError(f"missing must be 'ignore' or 'fail', got {missing!r}")
+    if tilewise and min_batches is not None:
+        raise ValueError("min_batches can't be combined with tilewise")
     out = pathlib.Path(out)
     src = _pipeline.source(pipeline_dir, cache, refresh, layout)
     written: dict[str, pathlib.Path] = {}
@@ -209,6 +220,9 @@ def write_global(
             min_batches=min_batches,
             min_correlation=min_correlation,
             missing=missing,
+            tilewise=tilewise,
+            replicate_fraction=replicate_fraction,
+            tiles=tiles,
             cumulative_variance_explained=cumulative_variance_explained,
             seed=seed,
             ovwt=ovwt,
@@ -239,6 +253,9 @@ def _write_track(
     min_batches: int | None,
     min_correlation: float | None,
     missing: str,
+    tilewise: bool,
+    replicate_fraction: float,
+    tiles: Mapping[str, str] | None,
     cumulative_variance_explained: float,
     seed: int,
     ovwt: bool,
@@ -275,7 +292,33 @@ def _write_track(
     batch_lfs = [frames[b] for b in names]
 
     if blocklist and lay.blocklist(names[0]) is not None:
-        vote = _vote(src, names, min_batches, min_correlation, missing, batch_col)
+        frames = _batch_blocklists(src, names)
+        if min_correlation is not None:
+            frames = [
+                df.with_columns(
+                    (pl.col("median_r") >= min_correlation)
+                    .fill_null(False)
+                    .alias("feature_ok")
+                )
+                for df in frames
+            ]
+        if tilewise:
+            blocklists = Blocklists(
+                _stack(frames, names, batch_col), batch_col=batch_col
+            )
+            save(
+                blocklists.tile_table(replicate_fraction, tiles=tiles, missing=missing),
+                fs_dir,
+                "blocklist_tiles",
+            )
+            vote = blocklists.table(
+                missing=missing,
+                tilewise=True,
+                replicate_fraction=replicate_fraction,
+                tiles=tiles,
+            )
+        else:
+            vote = _vote(frames, names, min_batches, missing, batch_col)
         save(vote, fs_dir, "blocklist")
         batch_lfs = drop_blocked(batch_lfs, vote)
 
@@ -338,33 +381,29 @@ def _present(results: Sequence[pl.DataFrame]) -> list[str]:
 
 
 def _vote(
-    src: "_pipeline.Source",
+    frames: Sequence[pl.DataFrame],
     names: Sequence[str],
     min_batches: int | None,
-    min_correlation: float | None,
     missing: str,
     batch_col: str,
 ) -> pl.DataFrame:
-    """The blocklist vote over each experiment's blocklist."""
-    frames = _batch_blocklists(src, names)
-    if min_correlation is not None:
-        frames = [
-            df.with_columns(
-                (pl.col("median_r") >= min_correlation)
-                .fill_null(False)
-                .alias("feature_ok")
-            )
-            for df in frames
-        ]
+    """The experiment-wise blocklist vote over each experiment's blocklist."""
     if missing == "ignore":
         return blocklist_vote(frames, min_batches)
-    stacked = pl.concat(
-        [df.with_columns(pl.lit(b).alias(batch_col)) for b, df in zip(names, frames)]
-    )
     return (
-        Blocklists(stacked, batch_col=batch_col)
+        Blocklists(_stack(frames, names, batch_col), batch_col=batch_col)
         .table(min_batches, missing="fail")
         .sort("feature")
+    )
+
+
+def _stack(
+    frames: Sequence[pl.DataFrame], names: Sequence[str], batch_col: str
+) -> pl.DataFrame:
+    """Each experiment's blocklist, tagged with its name in ``batch_col``."""
+    return pl.concat(
+        [df.with_columns(pl.lit(b).alias(batch_col)) for b, df in zip(names, frames)],
+        how="diagonal_relaxed",
     )
 
 
@@ -640,6 +679,19 @@ def _parser() -> argparse.ArgumentParser:
         "reporting it, or fails there (default: ignore)",
     )
     parser.add_argument(
+        "--tilewise",
+        action="store_true",
+        help="vote per tile (batches named T<tile>_R<replicate>): a feature must be OK "
+        "in every tile",
+    )
+    parser.add_argument(
+        "--replicate-fraction",
+        type=float,
+        default=0.5,
+        help="with --tilewise, a feature is OK in a tile when at least this fraction of "
+        "its replicates mark it OK (default: 0.5)",
+    )
+    parser.add_argument(
         "--cumulative-variance-explained",
         type=float,
         default=0.9,
@@ -737,6 +789,8 @@ def main(argv: Sequence[str] | None = None) -> None:
         paired = _paired(args.paired)
     except argparse.ArgumentTypeError as err:
         parser.error(str(err))
+    if args.tilewise and args.min_batches is not None:
+        parser.error("--min-batches can't be combined with --tilewise")
     exclude = [*args.exclude, *(re.compile(r) for r in args.exclude_regex)]
     written = write_global(
         args.pipeline_dir,
@@ -749,6 +803,8 @@ def main(argv: Sequence[str] | None = None) -> None:
         min_batches=args.min_batches,
         min_correlation=args.min_correlation,
         missing=args.missing,
+        tilewise=args.tilewise,
+        replicate_fraction=args.replicate_fraction,
         cumulative_variance_explained=args.cumulative_variance_explained,
         seed=args.seed,
         ovwt=args.ovwt,

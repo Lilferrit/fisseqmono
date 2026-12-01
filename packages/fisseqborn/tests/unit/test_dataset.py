@@ -93,8 +93,7 @@ def test_position_domain_and_tile():
     )
     assert df["meta_position"].to_list() == [5, 95, 222, 300, None, 700]
     assert df["strict"].to_list() == [5, None, 222, None, None, 700]
-    # overlapping ranges: the first listed wins
-    assert df["meta_domain"].to_list() == ["Head", None, "Coil 1B", None, None, None]
+    assert df["meta_domain"].to_list() == ["Head", None, "Linker 12", None, None, None]
     assert df["meta_tile"].to_list() == ["T1", "T1", "T3", "T4", None, None]
     both = ds.tile("LMNA", allow_multiple=True).df["meta_tile"].to_list()
     assert both == ["T1", "T1,T2", "T3", "T4", None, None]

@@ -35,10 +35,14 @@ def test_pca_reduce_keeps_every_components_variance(pca_profiles):
     assert ev["cumulative_explained_variance"][-1] == pytest.approx(1.0)
     assert ev["retained"].sum() == len(reduced.features)
     assert ev.filter("retained")["component"].to_list() == reduced.features
-    # chained transforms drop the stale fit, like pca_loadings
-    assert (
-        reduced.with_columns(pl.lit(1).alias("meta_x")).pca_explained_variance is None
+    # later transforms keep the fit; a new PCA replaces it
+    chained = reduced.with_columns(pl.lit(1).alias("meta_x")).filter(
+        pl.col("meta_is_control")
     )
+    assert chained.pca_explained_variance is ev
+    assert chained.pca_loadings is reduced.pca_loadings
+    refit = chained.pca_reduce(variance=0.8)
+    assert refit.pca_explained_variance is not ev
 
 
 def test_pca_reduce_whiten(pca_profiles):
@@ -109,3 +113,62 @@ def test_explained_variance_plot_scree_and_fraction(pca_profiles):
 def test_explained_variance_plot_needs_a_fit(pca_profiles):
     with pytest.raises(ValueError, match="pca_reduce"):
         fb.ExplainedVariancePlot(pca_profiles)
+
+
+def test_explained_variance_plot_after_chained_transforms(pca_profiles):
+    chained = pca_profiles.pca_reduce(variance=1.0).with_columns(
+        pl.lit("x").alias("meta_x")
+    )
+    _, ax = fb.ExplainedVariancePlot(chained).plot()
+    np.testing.assert_allclose(
+        ax.get_lines()[0].get_ydata(),
+        chained.pca_explained_variance["cumulative_explained_variance"],
+    )
+
+
+@pytest.fixture
+def two_fits(pca_profiles):
+    narrow = pca_profiles.select(
+        "meta_aa_changes", "meta_is_control", *pca_profiles.features[:4]
+    )
+    return {"Full": pca_profiles.pca_reduce(), "Narrow": narrow.pca_reduce()}
+
+
+def _solid_lines(ax):
+    return [ln for ln in ax.get_lines() if ln.get_linestyle() == "-"]
+
+
+@pytest.mark.parametrize("kind", ["cumulative", "both"])
+def test_explained_variance_plot_several_datasets(two_fits, kind):
+    plot = fb.ExplainedVariancePlot(two_fits, kind=kind, thresholds=[0.5, 0.9])
+    fig, ax = plot.plot()
+    curves = _solid_lines(ax)
+    assert len(curves) == 2
+    for curve, reduced in zip(curves, two_fits.values()):
+        np.testing.assert_allclose(
+            curve.get_ydata(),
+            reduced.pca_explained_variance["cumulative_explained_variance"],
+        )
+    labels = ax.get_legend_handles_labels()[1]
+    assert {"Full", "Narrow"} <= set(labels)
+    for name in two_fits:
+        assert f"{name} 0.9: {plot.n_components(0.9, name)} PCs" in labels
+    # one horizontal line per threshold, one vertical per threshold and dataset
+    assert len(_dashed_lines(ax)) == 2 + 4
+    with pytest.raises(ValueError, match="name"):
+        plot.n_components(0.9)
+    if kind == "both":
+        assert len(fig.axes[1].get_lines()) == 2
+
+
+def test_explained_variance_plot_several_datasets_scree_fraction(two_fits):
+    plot = fb.ExplainedVariancePlot(
+        two_fits, kind="scree", x="fraction", order=["Narrow", "Full"]
+    )
+    _, ax = plot.plot()
+    assert not ax.patches
+    lines = ax.get_lines()
+    assert [ln.get_label() for ln in lines] == ["Narrow", "Full"]
+    assert len(lines[0].get_xdata()) == 4 and len(lines[1].get_xdata()) == 6
+    for ln in lines:
+        assert ln.get_xdata()[-1] == pytest.approx(1.0)
