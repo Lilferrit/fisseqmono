@@ -111,13 +111,12 @@ rebuild the image, and run `tests/integration --container`.
 - **Every config extends `AppConfig`** (`fisseq_common.stages.config`, re-exported by
   `config/__init__.py`), which carries the one shared `random_seed` field every stochastic
   stage reads from — never add a stage-local `random_state`/seed field.
-- **polars, not pandas**, for all tabular data except where the pipeline
-  explicitly uses pandas (`build_cell_images_table.py`'s per-tile CSV
-  reads — matching `starcall-workflow`'s own CSV-reading convention there;
-  it still writes its final `cell_table.parquet` via polars, though, to
-  keep everything downstream of `BUILD_CELL_IMAGES` in the usual
-  convention; `tile_shard.py` reuses its `read_segmentation_table` rather
-  than reading the same CSV another way).
+- **polars, not pandas**, for all tabular data. starcall's CSVs are read
+  with `fisseq_common.starcall.scan_starcall_csv`: only the columns used, at
+  stated dtypes, never inferred (`build_cell_images_table.py`; `tile_shard.py`
+  reuses its `read_segmentation_table` rather than reading the same CSV
+  another way). pandas remains only in tests, to write starcall-shaped
+  fixtures the way starcall does (`DataFrame.to_csv()`).
 - **`meta_*` column convention**: metadata columns are prefixed `meta_*`;
   `FEATURE_SELECTOR` (`cs.exclude("^meta_.*$")`) and `EMBEDDING_SELECTOR`
   (`cs.matches(r"^emb_\d+$")`) key off this — see

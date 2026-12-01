@@ -144,8 +144,9 @@ over the global default. All four route to `BUILD_CELL_IMAGES` only.
 | `cell_dino_num_workers` | `4` | `EMBED_CELLS` |
 | `filter_label_column` | `"meta_aa_changes"` | `QC_FILTER`, `NORMALIZE`, `OVWT_BATCHWISE`, the feature-selection chain, and their CellProfiler-track counterparts |
 | `run_ovwt` | `true` | `OVWT_BATCHWISE`, `OVWT_BATCHWISE_CP_FEATURES` |
-| `run_feature_selection` | `true` | the cellDINO track's feature-selection chain |
-| `run_combat` | `true` | ComBat across experiments on both tracks: `COMBAT_FEATURES*`, `COMBAT_OVWT*` (skipped with fewer than two experiments). The cellDINO track's `COMBAT_FEATURES` corrects the feature-selection chain's aggregates, so it also needs `run_feature_selection`; the CP track's reads `AGGREGATE_FEATURE_TYPE_CP_FEATURES` |
+| `run_aggregate` | `true` | the cellDINO track's stage-1 aggregates (`AGGREGATE_FEATURE_TYPE_BATCHWISE`, `AGGREGATE_FEATURE_TYPE_PASSTHROUGH`); `run_feature_selection` needs it |
+| `run_feature_selection` | `true` | the cellDINO track's bootstrap feature selection (splits through `FINALIZE_FEATURE_SELECT_BATCHWISE`), on top of the stage-1 aggregates |
+| `run_combat` | `true` | ComBat across experiments on both tracks: `COMBAT_FEATURES*`, `COMBAT_OVWT*` (skipped with fewer than two experiments). The cellDINO track's `COMBAT_FEATURES` corrects the stage-1 aggregates, so it also needs `run_aggregate` (not `run_feature_selection`); the CP track's reads `AGGREGATE_FEATURE_TYPE_CP_FEATURES` |
 | `combat_mean_only` | `false` | `COMBAT_FEATURES*`, `COMBAT_OVWT*`: correct only each experiment's location |
 | `feature_select_types` | `["mean", "median", "MAD", "std", "KS", "QQ", "AUROC"]` | `AGGREGATE_FEATURE_TYPE_BATCHWISE`, `AGGREGATE_HALF_BATCHWISE` |
 | `feature_select_passthrough_types` | `[]` | `AGGREGATE_FEATURE_TYPE_PASSTHROUGH`, `FINALIZE_FEATURE_SELECT_BATCHWISE` |

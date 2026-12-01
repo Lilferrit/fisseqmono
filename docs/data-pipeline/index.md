@@ -41,7 +41,8 @@ NORMALIZE   (per experiment)          z-score fit on WT control cells
      │
      ├──► OVWT_BATCHWISE               (per experiment — params.run_ovwt)
      │
-     ├──► Feature selection            (per experiment — params.run_feature_selection)
+     ├──► Aggregates                   (per experiment — params.run_aggregate)
+     │      └──► Feature selection     (per experiment — params.run_feature_selection)
      │
      └──► ComBat                       (across experiments — params.run_combat)
 ```

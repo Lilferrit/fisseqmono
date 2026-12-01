@@ -9,16 +9,18 @@ more input cell-score files (CSV or Parquet), and merges them into a single
 Pipeline
 --------
 1. Load every file in ``input_paths`` (CSV or parquet, detected by
-   extension), tagging each row with which file it came from and its row
-   index within that file (``origin_file`` / ``origin_row_idx`` — these end
-   up as ``meta_origin_file`` / ``meta_origin_row_idx`` in the output, via
-   the same auto-prefixing step that handles the rest of the metadata
-   columns). NaN and ±inf in every float column become null. Concatenate
-   everything into one lazy frame; a column missing from some files is null
-   for their rows (logged as a warning).
+   extension), reading only the three identity columns and the CellProfiler
+   feature columns ``feature_pattern`` matches (Float64). Nothing else in
+   starcall's cell table (``bbox_*``, ``read_*``, ``Location_*``, ...) is read,
+   and no dtype is inferred (:func:`fisseq_common.starcall.scan_starcall_csv`).
+   Each row is tagged with which file it came from and its row index within
+   that file (``origin_file`` / ``origin_row_idx`` — these end up as
+   ``meta_origin_file`` / ``meta_origin_row_idx`` in the output). NaN and ±inf
+   in every feature become null. Concatenate everything into one lazy frame;
+   a feature missing from some files is null for their rows (logged as a
+   warning).
 2. Select/rename columns (feature columns vs. auto-prefixed ``meta_*``
-   columns, same convention as before) and write the result to a single
-   output Parquet file.
+   columns) and write the result to a single output Parquet file.
 
 Variant-class/count-based restriction (previously done here via
 ``top_n_missense``) now happens downstream, in
@@ -31,42 +33,42 @@ Config file
 ``config_path`` points to a YAML file with:
 
     input_paths: [/path/to/file1.parquet, /path/to/file2.csv]
+    feature_pattern: null             # optional, regex; null = CELLPROFILER_FEATURE_PATTERN
     feature_allowlist_file: null      # optional, default null (no allowlist)
     feature_blocklist_file: null      # optional, default null (no blocklist)
-    csv_schema_scan_rows: 100         # optional, default 100
     barcode_col: upBarcode            # optional, raw name of the barcode column
     aa_changes_col: aaChanges         # optional, raw name of the aa-changes column
     edit_distance_col: editDistance   # optional, raw name of the edit-distance column
     wt_label: WT                      # optional, this experiment's wildtype aa-changes value
 
+``feature_pattern`` is a regular expression (:func:`re.search`) picking the
+feature columns out of each file's header. It defaults to
+:data:`fisseq_common.starcall.CELLPROFILER_FEATURE_PATTERN`: CellProfiler
+measurements by category (``AreaShape``, ``Intensity``, ``Texture``,
+``Granularity``, ``RadialDistribution``, ``Correlation``, ``Neighbors``),
+optionally behind ``Mean_<Object>_`` or ``<Object>_``; never CellProfiler's
+bookkeeping (``ObjectNumber``, ``Number_*``, ``Location_*``, ``Children_*``, ...). A matched CSV column must hold numbers
+(``nan``/``inf``/empty allowed); anything else is an error.
+
 ``feature_allowlist_file`` / ``feature_blocklist_file`` each point to a plain
 text file with one fnmatch-style glob pattern per line (e.g.
-``Cells_AreaShape_*``), matched against feature column names. If an allowlist
-is given, only feature columns matching at least one of its patterns are
-kept; if a blocklist is also given, matching columns are then dropped from
-what remains (allowlist is applied first).
+``Cells_AreaShape_*``), matched against the feature column names
+``feature_pattern`` selected. If an allowlist is given, only feature columns
+matching at least one of its patterns are kept; if a blocklist is also given,
+matching columns are then dropped from what remains (allowlist is applied
+first).
 
 ``barcode_col`` / ``aa_changes_col`` / ``edit_distance_col`` name the three identity
-columns in this experiment's raw files, for experiments that renamed them. Whatever they are
-called, the output has ``upBarcode`` and ``aaChanges`` (String) and ``editDistance`` (Int64):
-the columns are renamed to those and cast. A float edit distance (nulls allowed; NaN and ±inf
-are already null) is cast to Int64 if every non-null value is a whole number, and an error
-otherwise.
-
-NaN and ±inf in any float column are written as null. A CSV column with spellings polars
-does not parse as floats (``nan``, ``Inf``, ``Infinity``, ``NA``, ...) loads as String and is
-left as is.
+columns in this experiment's raw files, for experiments that renamed them; every file must
+have them. Whatever they are called, the output has ``upBarcode`` and ``aaChanges`` (String)
+and ``editDistance`` (Int64): the columns are renamed to those and cast. A CSV's edit
+distance is read as Float64 (pandas writes a column with gaps as ``1.0``); a float edit
+distance (nulls allowed; NaN and ±inf become null) is cast to Int64 if every non-null value
+is a whole number, and an error otherwise.
 
 ``wt_label`` is the aa-changes value this experiment's wildtype cells carry (e.g. ``silent``).
 Cells whose value equals it exactly are relabelled ``WT``, the one wildtype label every
 downstream stage and fisseqborn use.
-
-``csv_schema_scan_rows`` controls how many rows of each CSV ``input_paths``
-source are scanned to infer column dtypes (forwarded to polars
-``scan_csv``'s ``infer_schema_length``). ``null`` scans every row instead --
-slower, but avoids mis-inferred dtypes on columns whose non-null/non-integer
-values only appear after the scanned prefix. Has no effect on parquet
-sources.
 
 Usage
 -----
@@ -87,6 +89,11 @@ import yaml
 from hydra.core.config_store import ConfigStore
 from omegaconf import MISSING, DictConfig, OmegaConf
 
+from fisseq_common.starcall import (
+    CELLPROFILER_FEATURE_PATTERN,
+    feature_columns,
+    scan_starcall_csv,
+)
 from fisseq_common.utils.log import setup_logging
 from fisseq_common.variant import WT, relabel_wildtype
 
@@ -135,31 +142,59 @@ def non_finite_to_null(lf: pl.LazyFrame) -> pl.LazyFrame:
     return lf.with_columns(pl.when(floats.is_finite()).then(floats).name.keep())
 
 
-def load_and_tag(path: str, infer_schema_length: int | None = 100) -> pl.LazyFrame:
+def load_and_tag(
+    path: str,
+    barcode_col: str = BARCODE_COL,
+    aa_changes_col: str = AA_CHANGES_COL,
+    edit_distance_col: str = EDIT_DISTANCE_COL,
+    feature_pattern: str = CELLPROFILER_FEATURE_PATTERN,
+) -> pl.LazyFrame:
     """
-    Scan a CSV or parquet file, replace NaN and ±inf with null in its float columns
-    (:func:`non_finite_to_null`) and tag each row with its file and row index.
+    Scan a CSV or parquet file's identity and feature columns, replace NaN and ±inf with
+    null in its float columns (:func:`non_finite_to_null`) and tag each row with its file
+    and row index.
 
     Parameters
     ----------
     path : str
         Path to the CSV or parquet file to scan.
-    infer_schema_length : int or None
-        Number of rows to sample when inferring CSV column dtypes (forwarded
-        to :func:`polars.scan_csv`'s ``infer_schema_length``). ``None`` scans
-        every row. Ignored for parquet files, which carry their own schema.
+    barcode_col, aa_changes_col, edit_distance_col : str
+        The file's identity columns, read as String, String and Float64 from a CSV (a
+        parquet file keeps its own dtypes; :func:`select_output_columns` casts them).
+    feature_pattern : str
+        Regex picking the feature columns, read (CSV) or cast (parquet) as Float64.
+        Every other column is never read.
+
+    Raises
+    ------
+    ValueError
+        If the file's extension is neither ``.csv`` nor ``.parquet``, or it lacks an
+        identity column.
     """
+    identity = {
+        barcode_col: pl.String,
+        aa_changes_col: pl.String,
+        edit_distance_col: pl.Float64,
+    }
     suffix = pathlib.Path(path).suffix.lower()
     if suffix == ".csv":
-        lf = pl.scan_csv(path, infer_schema_length=infer_schema_length)
+        lf = scan_starcall_csv(path, identity, feature_pattern)
     elif suffix == ".parquet":
         lf = pl.scan_parquet(path)
+        names = lf.collect_schema().names()
+        missing = [name for name in identity if name not in names]
+        if missing:
+            raise ValueError(f"{path}: no column(s) {missing}")
+        features = [
+            n for n in feature_columns(names, feature_pattern) if n not in identity
+        ]
+        lf = lf.select(
+            *(pl.col(n) for n in names if n in identity),
+            *(pl.col(n).cast(pl.Float64) for n in features),
+        )
     else:
         raise ValueError(f"Unsupported input file extension '{suffix}' for {path}")
 
-    # Workaround: unsigned integer columns have been observed to hide negative
-    # values (silently reinterpreted), so force them to signed integers.
-    lf = lf.with_columns(cs.unsigned_integer().cast(pl.Int64))
     lf = non_finite_to_null(lf)
 
     return lf.with_row_index(name="origin_row_idx").with_columns(
@@ -167,19 +202,17 @@ def load_and_tag(path: str, infer_schema_length: int | None = 100) -> pl.LazyFra
     )
 
 
-def load_and_concat(
-    paths: list[str], infer_schema_length: int | None = 100
-) -> pl.LazyFrame:
+def load_and_concat(paths: list[str], **columns: str) -> pl.LazyFrame:
     """
     Load and tag every input file, then concatenate them into one lazy frame.
 
-    ``infer_schema_length`` is forwarded to each :func:`load_and_tag` call --
-    see its docstring.
+    ``columns`` (the identity column names and ``feature_pattern``) are forwarded to each
+    :func:`load_and_tag` call -- see its docstring.
     """
     logger.info("Loading and tagging %d input file(s)", len(paths))
     for p in paths:
         logger.info("  - %s", p)
-    lfs = [load_and_tag(p, infer_schema_length=infer_schema_length) for p in paths]
+    lfs = [load_and_tag(p, **columns) for p in paths]
 
     names = [lf.collect_schema().names() for lf in lfs]
     all_names = list(dict.fromkeys(n for ns in names for n in ns))
@@ -194,9 +227,8 @@ def load_and_concat(
                 " ..." if len(missing) > 10 else "",
             )
 
-    # "diagonal_relaxed" fills columns a file lacks with null and tolerates
-    # minor dtype mismatches across CSV/parquet sources (e.g. int32 vs int64)
-    # by upcasting, rather than erroring.
+    # "diagonal_relaxed" fills columns a file lacks with null and reconciles a parquet
+    # file's identity dtypes with a CSV's, rather than erroring.
     return pl.concat(lfs, how="diagonal_relaxed")
 
 
@@ -261,7 +293,8 @@ def select_output_columns(
     wt_label: str = WT,
 ) -> pl.LazyFrame:
     """
-    Split columns into numeric feature columns vs. everything else. Barcode,
+    Split columns into feature columns (everything :func:`load_and_tag` read besides the
+    identity and origin columns) vs. everything else. Barcode,
     edit distance, and aaChanges are renamed to ``upBarcode``, ``editDistance`` and
     ``aaChanges`` and cast to String, Int64 and String (see
     :func:`_canonical_identity_columns`); every other non-feature column (including
@@ -349,17 +382,26 @@ def main(cfg: DictConfig) -> None:
         )
         feature_blocklist = load_feature_patterns(config["feature_blocklist_file"])
 
-    csv_schema_scan_rows = config.get("csv_schema_scan_rows", 100)
-    data_lf = load_and_concat(input_paths, infer_schema_length=csv_schema_scan_rows)
+    if "csv_schema_scan_rows" in config:
+        logger.warning(
+            "csv_schema_scan_rows is no longer used and is ignored: CSV columns are read "
+            "at stated dtypes, never inferred"
+        )
+    columns = dict(
+        barcode_col=config.get("barcode_col") or BARCODE_COL,
+        aa_changes_col=config.get("aa_changes_col") or AA_CHANGES_COL,
+        edit_distance_col=config.get("edit_distance_col") or EDIT_DISTANCE_COL,
+    )
+    feature_pattern = config.get("feature_pattern") or CELLPROFILER_FEATURE_PATTERN
+    logger.info("Feature columns: those matching %r", feature_pattern)
+    data_lf = load_and_concat(input_paths, **columns, feature_pattern=feature_pattern)
 
     logger.info("Selecting output columns")
     combined_lf = select_output_columns(
         data_lf,
         feature_allowlist,
         feature_blocklist,
-        barcode_col=config.get("barcode_col") or BARCODE_COL,
-        aa_changes_col=config.get("aa_changes_col") or AA_CHANGES_COL,
-        edit_distance_col=config.get("edit_distance_col") or EDIT_DISTANCE_COL,
+        **columns,
         wt_label=config.get("wt_label") or WT,
     )
 

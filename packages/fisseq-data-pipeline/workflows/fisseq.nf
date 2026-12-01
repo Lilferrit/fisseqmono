@@ -7,12 +7,14 @@ nextflow.enable.dsl = 2
 //                            +-> OVWT_BATCHWISE (per experiment, gated by
 //                            |     params.run_ovwt)
 //                            |
-//                            +-> bootstrap feature selection (per experiment,
-//                            |     gated by params.run_feature_selection)
+//                            +-> stage-1 aggregates (per experiment, gated by
+//                            |     params.run_aggregate)
+//                            |     `-> bootstrap feature selection (per experiment,
+//                            |           gated by params.run_feature_selection)
 //                            |
 //                            `-> ComBat across experiments (gated by params.run_combat):
-//                                  stage-1 aggregates -> COMBAT_FEATURES (needs feature
-//                                  selection), OVWT_BATCHWISE -> COMBAT_OVWT, one table each
+//                                  stage-1 aggregates -> COMBAT_FEATURES (needs
+//                                  run_aggregate), OVWT_BATCHWISE -> COMBAT_OVWT, one table each
 //
 // Every output but ComBat's is per experiment. Other cross-experiment aggregation (combining
 // blocklists, medians across experiments) is left to the downstream fisseqborn package,
@@ -53,7 +55,7 @@ def experimentKeys() {
         'input_paths',
         'feature_allowlist_file',
         'feature_blocklist_file',
-        'csv_schema_scan_rows',
+        'feature_pattern',
         'barcode_col',
         'aa_changes_col',
         'edit_distance_col',
@@ -116,6 +118,12 @@ def asBool(v) {
     v == null ? false : v.toString().toBoolean()
 }
 
+// A gate added after params files were already in use: absent means on, so an older
+// params.yaml runs as it did.
+def gate(String name) {
+    params.containsKey(name) ? asBool(params[name]) : true
+}
+
 // Parameters of features this pipeline no longer has. Setting one is not an error -- an
 // older params.yaml still runs -- but each is named in a warning so it isn't silently ignored.
 def removedParams() {
@@ -127,6 +135,7 @@ def removedParams() {
         'umap_n_neighbors'  : 'UMAP was removed from the pipeline',
         'umap_metric'       : 'UMAP was removed from the pipeline',
         'umap_min_dist'     : 'UMAP was removed from the pipeline',
+        'csv_schema_scan_rows': 'INPUT reads CSV columns at stated dtypes, never inferred',
     ]
 }
 
@@ -151,9 +160,18 @@ workflow FisseqPipeline {
     if (!(params.publish_mode in ['link', 'copy'])) {
         error "ERROR: params.publish_mode must be 'link' or 'copy', got '${params.publish_mode}'."
     }
-    // Only meaningful when the feature-selection chain actually runs, but
-    // checked before any of it is wired up.
-    if (asBool(params.run_feature_selection)) {
+    // Stage-1 aggregates (run_aggregate) and the bootstrap feature selection on top of
+    // them (run_feature_selection, whose FINALIZE joins those aggregates).
+    def runAggregate = gate('run_aggregate')
+    def runFeatureSelection = asBool(params.run_feature_selection)
+    if (runFeatureSelection && !runAggregate) {
+        error "ERROR: params.run_feature_selection needs params.run_aggregate: " +
+              "FINALIZE_FEATURE_SELECT joins the stage-1 aggregates. Set run_aggregate: true, " +
+              "or run_feature_selection: false for the aggregates alone."
+    }
+    // Only meaningful when the aggregates actually run, but checked before any of it is
+    // wired up.
+    if (runAggregate) {
         if (!(params.feature_select_types instanceof List) || params.feature_select_types.isEmpty()) {
             error "ERROR: params.feature_select_types must be a non-empty list of aggregator names. " +
                   "Valid names: ${aggregatorKeys().sort().join(', ')}."
@@ -211,9 +229,9 @@ workflow FisseqPipeline {
         log.warn "params.run_combat is ignored: ComBat needs at least 2 experiments."
         runCombat = false
     }
-    if (runCombat && !asBool(params.run_feature_selection)) {
-        log.warn "COMBAT_FEATURES is skipped: it corrects the feature-selection chain's " +
-                 "aggregates, and params.run_feature_selection is false. COMBAT_OVWT still runs."
+    if (runCombat && !runAggregate) {
+        log.warn "COMBAT_FEATURES is skipped: it corrects the stage-1 aggregates, and " +
+                 "params.run_aggregate is false. COMBAT_OVWT still runs."
     }
 
     // Validate and resolve every experiment map once, here, at
@@ -230,10 +248,12 @@ workflow FisseqPipeline {
         }
         def unknown = entry.keySet() - allowedKeys
         if (unknown) {
+            def removed = unknown.findAll { key -> removedParams().containsKey(key) }
+                .collect { key -> " '${key}' was removed: ${removedParams()[key]}." }.join('')
             error "ERROR: params.experiments[${i}] ('${entry.batch_stem}') has unrecognized key(s): " +
                   "${unknown.sort().join(', ')}. An experiment entry may only set " +
                   "${allowedKeys.sort().join(', ')} -- every other parameter is pipeline-wide, " +
-                  "set it at the top level of params.yaml instead."
+                  "set it at the top level of params.yaml instead.${removed}"
         }
         if (!(entry.input_paths instanceof List) || entry.input_paths.isEmpty()) {
             error "ERROR: params.experiments[${i}] ('${entry.batch_stem}') is missing a required, " +
@@ -243,7 +263,8 @@ workflow FisseqPipeline {
             input_paths           : entry.input_paths,
             feature_allowlist_file: entry.containsKey('feature_allowlist_file') ? entry.feature_allowlist_file : params.feature_allowlist_file,
             feature_blocklist_file: entry.containsKey('feature_blocklist_file') ? entry.feature_blocklist_file : params.feature_blocklist_file,
-            csv_schema_scan_rows  : entry.containsKey('csv_schema_scan_rows') ? entry.csv_schema_scan_rows : params.csv_schema_scan_rows,
+            // params.feature_pattern is absent from params files older than it: null, the default.
+            feature_pattern       : entry.containsKey('feature_pattern') ? entry.feature_pattern : params.feature_pattern,
             barcode_col           : entry.containsKey('barcode_col') ? entry.barcode_col : params.barcode_col,
             aa_changes_col        : entry.containsKey('aa_changes_col') ? entry.aa_changes_col : params.aa_changes_col,
             edit_distance_col     : entry.containsKey('edit_distance_col') ? entry.edit_distance_col : params.edit_distance_col,
@@ -262,7 +283,7 @@ workflow FisseqPipeline {
     config_ch = channel.fromList(resolvedExperiments.keySet() as List).map { batch_stem ->
         def cfg = resolvedExperiments[batch_stem]
         tuple(batch_stem, cfg.input_paths, cfg.feature_allowlist_file,
-              cfg.feature_blocklist_file, cfg.csv_schema_scan_rows,
+              cfg.feature_blocklist_file, cfg.feature_pattern,
               cfg.barcode_col, cfg.aa_changes_col, cfg.edit_distance_col, cfg.wt_label)
     }
     input_ch = INPUT(config_ch)
@@ -291,18 +312,15 @@ workflow FisseqPipeline {
 
     // Step 4: feature selection -- decomposed bootstrap + per-feature-type
     // pipeline.
-    //   Stage 1:    per-feature-type full aggregation.
+    //   Stage 1:    per-feature-type full aggregation (params.run_aggregate).
     //   Stage 2a-d: per-bootstrap split -> per-half aggregation -> correlation
     //               -> per-feature-type blocklist (gathered over bootstraps).
     //   Stage 3:    combine per-feature-type blocklists.
     //   Stage 4:    join stage-1 aggregates, apply combined blocklist,
     //               z-score to the synonymous variants.
-    if (asBool(params.run_feature_selection)) {
+    // Stages 2-4 are params.run_feature_selection, which needs run_aggregate.
+    if (runAggregate) {
         feature_types_ch = channel.fromList(params.feature_select_types)
-        // Explicit cast: CLI overrides (--feature_select_bootstrap_reps 3)
-        // arrive as Strings and silently produce a bogus range if left
-        // uncoerced in a Groovy IntRange.
-        bootstrap_ch = channel.of(1..(params.feature_select_bootstrap_reps as int))
 
         // Stage 1: full per-feature-type aggregation, one task per
         // (experiment, feature_type). The published aggregates are z-scored
@@ -333,6 +351,13 @@ workflow FisseqPipeline {
         AGGREGATE_FEATURE_TYPE_PASSTHROUGH(pt_agg_input_ch)
         pt_agg_ch = AGGREGATE_FEATURE_TYPE_PASSTHROUGH.out.aggregate
             .map { batch_stem, _rep, feature_type, _half, agg_file -> tuple(batch_stem, feature_type, agg_file) }
+    }
+
+    if (runFeatureSelection) {
+        // Explicit cast: CLI overrides (--feature_select_bootstrap_reps 3)
+        // arrive as Strings and silently produce a bogus range if left
+        // uncoerced in a Groovy IntRange.
+        bootstrap_ch = channel.of(1..(params.feature_select_bootstrap_reps as int))
 
         // Stage 2a: one 50/50 split per (experiment, bootstrap replicate).
         split_input_ch = norm_ch
@@ -420,11 +445,11 @@ workflow FisseqPipeline {
 
     // Step 5: ComBat across experiments (params.run_combat), the one step that doesn't run
     // per experiment. COMBAT_FEATURES corrects stage 1's aggregates (every method in
-    // params.feature_select_types, every feature, before the blocklist), so it needs the
-    // feature-selection chain; COMBAT_OVWT corrects the OvWT scores. Each writes one table
-    // stacked across experiments into combat/.
+    // params.feature_select_types, every feature, before the blocklist), so it needs
+    // params.run_aggregate (not the bootstrap chain); COMBAT_OVWT corrects the OvWT scores.
+    // Each writes one table stacked across experiments into combat/.
     if (runCombat) {
-        if (asBool(params.run_feature_selection)) {
+        if (runAggregate) {
             COMBAT_FEATURES(gatherBatches(
                 agg_ch.map { batch_stem, _feature_type, agg_file -> tuple(batch_stem, agg_file) },
                 'COMBAT_FEATURES'

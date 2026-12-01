@@ -2,11 +2,12 @@ import json
 
 import polars as pl
 import pytest
-from structview_testdata import write_pdb
+from structview_testdata import SEQUENCE, write_complex, write_pdb
 
 from fisseq_structview import viewer
 from fisseq_structview.app import (
     ViewSettings,
+    _fade_controls,
     clinvar_sites,
     coloring_key,
     compute_view,
@@ -16,7 +17,7 @@ from fisseq_structview.app import (
     map_figures,
     map_title,
 )
-from fisseq_structview.colors import MISSING_GRAY, bin_colors
+from fisseq_structview.colors import MISSING_GRAY, PARTNER_COLORS, bin_colors
 from fisseq_structview.data import (
     CLINVAR_CLASSES,
     ClinvarCalls,
@@ -392,3 +393,102 @@ def test_feature_dropdown_starts_with_at_most_the_limit(many_features, structure
     dropdown = _by_id(app.layout, "feature")
     assert len(dropdown.options) == 100
     assert dropdown.labels == {"search": "Search 301 features"}
+
+
+@pytest.fixture
+def dimer(tmp_path):
+    """Two copies of the test protein (A 1-8, B 3-8, B with low pLDDT) and another one (C)."""
+    return load_structure(
+        write_complex(
+            tmp_path / "dimer.pdb",
+            {"A": (SEQUENCE, 1), "B": (SEQUENCE[2:], 3), "C": ("GGGG", 1)},
+            bfactors={"A": [90] * 8, "B": [50] * 6, "C": [90] * 4},
+        )
+    )
+
+
+def _by_chain(viewer_data) -> dict[tuple[str, int], dict]:
+    """``(chain, residue)`` -> the representation drawing it (whole chains as residue 0)."""
+    out = {}
+    for component in viewer_data["component"]:
+        if component["label"].startswith("sites"):
+            continue
+        for target in component["targets"]:
+            for ch in target["chains"]:
+                for res in ch.get("residues") or [{"number": 0}]:
+                    out[ch["name"], res["number"]] = component["representation"][0]
+    return out
+
+
+def _value(color: str) -> int:
+    return int(color.lstrip("#"), 16)
+
+
+def test_scores_are_painted_on_every_copy(run, dimer):
+    view = compute_view(run, dimer, ViewSettings(score="auroc_median_fold"))
+    reps = _by_chain(view.viewer_data)
+    for residue in range(3, 9):
+        assert reps["A", residue] == reps["B", residue]
+    assert reps["A", 4]["colorParams"]["value"] != _value(MISSING_GRAY)
+    assert reps["C", 0]["colorParams"]["value"] == _value(PARTNER_COLORS[2])
+
+
+def test_painted_chains_can_be_chosen(run, dimer):
+    view = compute_view(
+        run, dimer, ViewSettings(score="auroc_median_fold", chains=("B",))
+    )
+    reps = _by_chain(view.viewer_data)
+    assert ("B", 4) in reps and ("A", 4) not in reps
+    assert reps["A", 0]["colorParams"]["value"] == _value(PARTNER_COLORS[0])
+
+
+def test_partner_styles(dimer):
+    def partner(style):
+        return _by_chain(viewer.viewer_data(dimer, {}, partners=style)).get(("C", 0))
+
+    assert partner("gray")["colorParams"]["value"] == _value(MISSING_GRAY)
+    faint = partner("faint")
+    assert faint["colorParams"]["value"] == _value(PARTNER_COLORS[2])
+    assert faint["typeParams"]["alpha"] == viewer.PARTNER_ALPHA
+    assert partner("hidden") is None
+    with pytest.raises(ValueError, match="partners"):
+        viewer.viewer_data(dimer, {}, partners="pink")
+
+
+def test_fading_is_per_chain(run, dimer):
+    s = ViewSettings(score="auroc_median_fold", fade=True, plddt_cutoff=70)
+    reps = _by_chain(compute_view(run, dimer, s).viewer_data)
+    assert "alpha" not in reps["A", 4].get("typeParams", {})
+    assert reps["B", 4]["typeParams"]["alpha"] == viewer.FADED_ALPHA
+
+
+def test_selection_and_clicks_cover_every_painted_chain(dimer):
+    def chains(value):
+        return [t["chains"][0]["name"] for t in value["targets"]]
+
+    assert chains(viewer.selection(dimer, 4)) == ["A", "B"]
+    assert chains(viewer.selection(dimer, 1)) == ["A"]
+    assert chains(viewer.focus(dimer, 4)) == ["A", "B"]
+    assert chains(viewer.frame_painted(dimer)) == ["A", "B"]
+    click = viewer.get_targets("B", [4], auth=True).to_dict()
+    assert viewer.focused_residue(click, dimer.painted) == 4
+    assert viewer.focused_residue(click, ("A",)) is None
+
+
+def test_fade_is_cleared_without_plddt():
+    options, value, cutoff_disabled, hint = _fade_controls(False, ["fade"])
+    assert value == [] and options[0]["disabled"] and cutoff_disabled
+    assert hint == {}
+    options, value, cutoff_disabled, hint = _fade_controls(True, ["fade"])
+    assert value == ["fade"] and not options[0]["disabled"] and not cutoff_disabled
+    assert hint == {"display": "none"}
+
+
+def test_chain_controls(run, dimer, structure):
+    app = create_app(run, dimer)
+    chains = _by_id(app.layout, "chains")
+    assert chains.value == ["A", "B"]
+    assert [o["disabled"] for o in chains.options] == [False, False, True]
+    assert _by_id(app.layout, "chain-controls").style == {}
+    single = create_app(run, structure)
+    assert _by_id(single.layout, "chain-controls").style == {"display": "none"}

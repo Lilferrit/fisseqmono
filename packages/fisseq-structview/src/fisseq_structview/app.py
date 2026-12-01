@@ -130,6 +130,10 @@ class ViewSettings:
     #: `data.CLINVAR_CLASSES` keys marked on the map and on the structure.
     map_clinvar: tuple[str, ...] = tuple(CLINVAR_CLASSES)
     structure_clinvar: tuple[str, ...] = ()
+    #: The chains painted; ``None``: the structure's default (`Structure.default_painted`).
+    chains: tuple[str, ...] | None = None
+    #: How the other chains are drawn: one of `viewer.PARTNER_STYLES`.
+    partners: str = "colored"
 
     @property
     def features(self) -> bool:
@@ -202,11 +206,19 @@ def coloring_key(viewer_data: dict[str, Any]) -> str:
     return hashlib.sha1(blob.encode()).hexdigest()
 
 
-def faded_residues(structure: Structure, settings: ViewSettings) -> set[int]:
-    """Residues whose pLDDT is below the cutoff, if fading is on."""
+def faded_residues(
+    structure: Structure, settings: ViewSettings
+) -> set[tuple[str, int]]:
+    """``(chain, residue)`` of the painted residues whose pLDDT is below the cutoff, if
+    fading is on."""
     if not settings.fade:
         return set()
-    return {r for r, b in structure.bfactors.items() if b < settings.plddt_cutoff}
+    return {
+        (chain, r)
+        for chain in structure.painted
+        for r, b in structure.chain_bfactors[chain].items()
+        if b < settings.plddt_cutoff
+    }
 
 
 def clinvar_sites(cells: pl.DataFrame, classes: Sequence[str]) -> dict[int, str]:
@@ -238,18 +250,24 @@ def compute_view(
     MappingError
         If the positions don't line up with the structure (see `match_positions`).
     """
+    structure = structure.with_chains(settings.chains)
     faded = faded_residues(structure, settings)
+    partners = settings.partners
     if settings.features:
         if features is None or settings.feature is None:
             return View(
-                viewer.viewer_data(structure, {}, faded), pl.DataFrame(), pl.DataFrame()
+                viewer.viewer_data(structure, {}, faded, partners=partners),
+                pl.DataFrame(),
+                pl.DataFrame(),
             )
         variants = features.table(settings.feature)
         label = f"{features.label(settings.feature)} (z)"
     else:
         if run is None or settings.score is None:
             return View(
-                viewer.viewer_data(structure, {}, faded), pl.DataFrame(), pl.DataFrame()
+                viewer.viewer_data(structure, {}, faded, partners=partners),
+                pl.DataFrame(),
+                pl.DataFrame(),
             )
         variants = run.table(settings.score, settings.corrected)
         label = settings.score + (" (corrected)" if settings.corrected else "")
@@ -268,7 +286,7 @@ def compute_view(
     messages = []
     if match.outside:
         messages.append(
-            f"{len(match.outside)} scored positions are outside the structure chain "
+            f"{len(match.outside)} scored positions are outside the painted chains "
             f"(residues {min(match.outside)}-{max(match.outside)} after offset "
             f"{settings.offset}) and are not shown."
         )
@@ -285,7 +303,7 @@ def compute_view(
     )
     sites = clinvar_sites(cells, settings.structure_clinvar)
     return View(
-        viewer.viewer_data(structure, colors, faded, markers=sites),
+        viewer.viewer_data(structure, colors, faded, partners=partners, markers=sites),
         table.filter(pl.col(RESIDUE).is_in(list(match.values))),
         cells,
         tuple(messages),
@@ -352,7 +370,7 @@ def link_residue(
         residue = residue_of_click(click_data)
         return (residue, True) if residue is not None else (None, False)
     if trigger == "viewer":
-        return viewer.focused_residue(focus_data, structure.chain), False
+        return viewer.focused_residue(focus_data, structure.painted), False
     return None, False
 
 
@@ -379,6 +397,8 @@ def _settings(
     source: str | None = None,
     feature: str | None = None,
     colorscale: str | None = None,
+    chains: Sequence[str] | None = None,
+    partners: str | None = None,
 ) -> ViewSettings:
     """`ViewSettings` from the control values, in the order of `create_app`'s inputs."""
     return ViewSettings(
@@ -400,6 +420,8 @@ def _settings(
         check_wt=base.check_wt,
         map_clinvar=tuple(map_clinvar or ()),
         structure_clinvar=tuple(structure_clinvar or ()),
+        chains=None if chains is None else tuple(chains),
+        partners=partners or base.partners,
     )
 
 
@@ -625,8 +647,35 @@ def _clinvar_options() -> list[dict[str, Any]]:
     ]
 
 
-def _fade_options(plddt: bool) -> list[dict[str, Any]]:
-    return [{"label": " fade pLDDT below", "value": "fade", "disabled": not plddt}]
+def _fade_controls(
+    plddt: bool, fade: Sequence[str] | None
+) -> tuple[list[dict[str, Any]], list[str], bool, dict[str, str]]:
+    """The fade checklist's options and value, whether the cutoff is disabled and the
+    "not pLDDT" hint's style, for a structure with (``plddt``) or without pLDDT. Without,
+    fading is unchecked as well as disabled: a checked, disabled box couldn't be unchecked
+    and would fade by B-factor."""
+    options = [{"label": " fade pLDDT below", "value": "fade", "disabled": not plddt}]
+    value = list(fade or ()) if plddt else []
+    return options, value, not plddt, {} if not plddt else {"display": "none"}
+
+
+def _chain_options(structure: Structure) -> list[dict[str, Any]]:
+    """The chain checklist's options: every protein chain; those that aren't a copy of the
+    painted protein are disabled."""
+    return [
+        {
+            "label": f" {chain}"
+            + ("" if chain in structure.matching else " (other protein)"),
+            "value": chain,
+            "disabled": chain not in structure.matching,
+        }
+        for chain in structure.chains
+    ]
+
+
+def _chains_style(structure: Structure) -> dict[str, str]:
+    """The chain controls' style: hidden for a single-chain structure."""
+    return {} if len(structure.chains) > 1 else {"display": "none"}
 
 
 #: Most options the feature dropdown holds at once: Dash's dropdown indexes every substring of
@@ -774,7 +823,7 @@ def create_app(
     current = min(views)
     settings = ViewSettings(**{**settings.__dict__, "offset": offsets[current]})
     initial = views[current]
-    structure = structures[current]
+    structure = structures[current].with_chains(settings.chains)
     plddt0 = plddts[current]
     load_warnings = [
         *notes,
@@ -803,7 +852,12 @@ def create_app(
 
     # Nav bar: what applies to both panels, the info popup and the theme.
     def brand(s: Structure) -> str:
-        return f"{s.path.name} · chain {s.chain} · {len(s.residues)} residues"
+        chains = (
+            f"chain {s.chain}"
+            if len(s.painted) == 1
+            else f"chains {', '.join(s.painted)}"
+        )
+        return f"{s.path.name} · {chains} · {len(s.residues)} residues"
 
     nav: list[Any] = [
         html.Div(
@@ -985,16 +1039,41 @@ def create_app(
                 style=clinvar_style,
             ),
         ]
+    fade_options, fade_value, cutoff_disabled, plddt_hint_style = _fade_controls(
+        plddt0, ["fade"] if settings.fade else []
+    )
+    shown = structure.with_chains(settings.chains)
     structure_controls += [
+        html.Div(
+            [
+                _control(
+                    "Painted chains",
+                    dcc.Checklist(
+                        _chain_options(structure),
+                        list(shown.painted),
+                        id="chains",
+                        inline=True,
+                    ),
+                ),
+                _control(
+                    "Other chains",
+                    dcc.RadioItems(
+                        list(viewer.PARTNER_STYLES),
+                        settings.partners,
+                        id="partners",
+                        inline=True,
+                    ),
+                ),
+            ],
+            id="chain-controls",
+            className="sv-pair",
+            style=_chains_style(structure),
+        ),
         _control(
             "Confidence",
             html.Div(
                 [
-                    dcc.Checklist(
-                        _fade_options(plddt0),
-                        ["fade"] if settings.fade and plddt0 else [],
-                        id="fade",
-                    ),
+                    dcc.Checklist(fade_options, fade_value, id="fade"),
                     dcc.Input(
                         id="cutoff",
                         type="number",
@@ -1003,7 +1082,7 @@ def create_app(
                         max=100,
                         step=1,
                         debounce=True,
-                        disabled=not plddt0,
+                        disabled=cutoff_disabled,
                         style={"width": "64px"},
                     ),
                 ],
@@ -1015,7 +1094,7 @@ def create_app(
             "The B-factors don't look like pLDDT, so fading is off.",
             id="plddt-hint",
             className="sv-hint",
-            style={} if not plddt0 else hidden,
+            style=plddt_hint_style,
         ),
     ]
     panels: list[Any] = [
@@ -1152,8 +1231,11 @@ def create_app(
         ]
     )
 
-    def current_structure(index: Any) -> Structure:
-        return structures[int(index) if index is not None else current]
+    def current_structure(index: Any, chains: Sequence[str] | None = None) -> Structure:
+        """The structure picked in the nav bar, painted on ``chains`` (the chain
+        checklist's value; ``None``: its default)."""
+        s = structures[int(index) if index is not None else current]
+        return s.with_chains(chains)
 
     app.clientside_callback(
         _THEME_JS,
@@ -1167,10 +1249,13 @@ def create_app(
         Output("viewer", "focus", allow_duplicate=True),
         Input("frame", "n_intervals"),
         State("structure", "value"),
+        State("chains", "value"),
         prevent_initial_call=True,
     )
-    def _frame(n, index):
-        return viewer.frame_chain(current_structure(index)) if n else dash.no_update
+    def _frame(n, index, chains):
+        if not n:
+            return dash.no_update
+        return viewer.frame_painted(current_structure(index, chains))
 
     @app.callback(
         Output("viewer-box", "children"),
@@ -1208,26 +1293,43 @@ def create_app(
         return dash.no_update, "sv-modal"
 
     @app.callback(
-        Output("brand", "children"),
         Output("fade", "options"),
+        Output("fade", "value"),
         Output("cutoff", "disabled"),
         Output("plddt-hint", "style"),
+        Output("chains", "options"),
+        Output("chains", "value"),
+        Output("chain-controls", "style"),
         Output("frame", "n_intervals", allow_duplicate=True),
         Output("frame", "disabled", allow_duplicate=True),
         Input("structure", "value"),
+        State("fade", "value"),
         prevent_initial_call=True,
     )
-    def _structure_chrome(index):
-        s, has = current_structure(index), plddts[int(index)]
-        # Frame the new chain once it has loaded (manualReset keeps the old camera).
+    def _structure_chrome(index, fade):
+        s = current_structure(index)
+        options, value, cutoff_disabled, hint = _fade_controls(plddts[int(index)], fade)
+        # Frame the new chains once they have loaded (manualReset keeps the old camera).
         return (
-            brand(s),
-            _fade_options(has),
-            not has,
-            {} if not has else hidden,
+            options,
+            value if value != list(fade or ()) else dash.no_update,
+            cutoff_disabled,
+            hint,
+            _chain_options(s),
+            list(s.painted),
+            _chains_style(s),
             0,
             False,
         )
+
+    @app.callback(
+        Output("brand", "children"),
+        Input("structure", "value"),
+        Input("chains", "value"),
+        prevent_initial_call=True,
+    )
+    def _brand(index, chains):
+        return brand(current_structure(index, chains))
 
     if not has_scores:
 
@@ -1235,13 +1337,17 @@ def create_app(
             Output("viewer", "data"),
             Input("fade", "value"),
             Input("cutoff", "value"),
+            Input("chains", "value"),
+            Input("partners", "value"),
             Input("structure", "value"),
             prevent_initial_call=True,
         )
-        def _recolor_structure_only(fade, cutoff, index):
+        def _recolor_structure_only(fade, cutoff, chains, partners, index):
             s = ViewSettings(
                 fade=bool(fade),
                 plddt_cutoff=DEFAULT_PLDDT_CUTOFF if cutoff is None else float(cutoff),
+                chains=None if chains is None else tuple(chains),
+                partners=partners or "colored",
             )
             return compute_view(None, current_structure(index), s).viewer_data
 
@@ -1323,6 +1429,8 @@ def create_app(
         Input("source", "value"),
         Input("feature", "value"),
         Input("colorscale", "value"),
+        Input("chains", "value"),
+        Input("partners", "value"),
     ]
 
     @app.callback(
@@ -1348,7 +1456,7 @@ def create_app(
     def _update(*args):
         *values, selected, zoom, theme, index, current_key = args
         s = _settings(settings, *values)
-        structure = current_structure(index)
+        structure = current_structure(index, s.chains)
         try:
             view = compute_view(run, structure, s, clinvar, features)
         except MappingError as err:
@@ -1385,10 +1493,11 @@ def create_app(
         Input("viewer", "focus"),
         Input("plot", "clickData"),
         State("structure", "value"),
+        State("chains", "value"),
         prevent_initial_call=True,
     )
-    def _link(focus_data, click_data, index):
-        structure = current_structure(index)
+    def _link(focus_data, click_data, index, chains):
+        structure = current_structure(index, chains)
         trigger = {"viewer": "viewer", "plot": "plot"}.get(dash.ctx.triggered_id)
         residue, zoom = link_residue(trigger, focus_data, click_data, structure)
         if residue is None:
@@ -1415,10 +1524,11 @@ def create_app(
         Output("viewer", "hover"),
         Input("plot", "hoverData"),
         State("structure", "value"),
+        State("chains", "value"),
         prevent_initial_call=True,
     )
-    def _hover(hover_data, index):
-        structure = current_structure(index)
+    def _hover(hover_data, index, chains):
+        structure = current_structure(index, chains)
         point = (hover_data or {}).get("points", [{}])[0]
         if not point or point.get("customdata") == "region":
             return viewer.selection(structure, None)

@@ -27,7 +27,7 @@ def test_positions_outside_the_structure_are_dropped_with_a_warning(caplog):
         match = match_positions(table, RESIDUES)
     assert match.values == {2: 0.7, 8: 0.1}
     assert match.outside == (9, 12)
-    assert "2 of 4 scored positions (9-12) are not in the structure" in caplog.text
+    assert "2 of 4 scored positions (9-12) are not in the painted chains" in caplog.text
 
 
 def test_no_overlap_names_both_ranges_and_the_offset():

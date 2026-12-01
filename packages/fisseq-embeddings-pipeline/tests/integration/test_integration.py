@@ -1195,10 +1195,10 @@ def test_passthrough_methods_are_not_blocklisted(pipeline_outputs):
 
 def test_run_ovwt_and_run_feature_selection_gate_their_stages(tmp_path_factory):
     """--run_ovwt false skips OVWT_BATCHWISE on both tracks and
-    --run_feature_selection false the cellDINO track's whole feature
-    selection; normalization and the CellProfiler track's aggregates still
-    run. Passed as CLI strings, which the workflow must not take as
-    Groovy-truthy."""
+    --run_feature_selection false the cellDINO track's bootstrap feature selection,
+    while its stage-1 aggregates (run_aggregate, on) still publish; normalization and
+    the CellProfiler track's aggregates still run. Passed as CLI strings, which the
+    workflow must not take as Groovy-truthy."""
     exp_dir = tmp_path_factory.mktemp("nf_experiment_gates")
     _write_synthetic_experiment(exp_dir)
     checkpoint_path = tmp_path_factory.mktemp("weights_gates") / "checkpoint.pth"
@@ -1216,12 +1216,21 @@ def test_run_ovwt_and_run_feature_selection_gate_their_stages(tmp_path_factory):
     assert (
         exp_dir / "feature_select_batchwise_cp_features" / "batch1" / "aggregates"
     ).is_dir()
-    for skipped in (
-        "ovwt_batchwise",
-        "ovwt_batchwise_cp_features",
-        "feature_select_batchwise",
-    ):
+    for skipped in ("ovwt_batchwise", "ovwt_batchwise_cp_features"):
         assert not (exp_dir / skipped).exists(), skipped
+
+    base = exp_dir / "feature_select_batchwise" / "batch1"
+    assert any((base / "aggregates").glob("*.parquet"))
+    assert (base / "passthrough_aggregates" / f"{_PASSTHROUGH_TYPE}.parquet").exists()
+    for skipped in (
+        "splits",
+        "half_aggregates",
+        "correlations",
+        "blocklists",
+        "blocklist.parquet",
+        "output.parquet",
+    ):
+        assert not (base / skipped).exists(), skipped
 
 
 def test_pipeline_takes_wells_and_grid_from_starcall_config_when_omitted(

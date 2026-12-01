@@ -35,7 +35,7 @@ Documentation for all five is one MkDocs site: `mkdocs.yml` and `docs/` at the r
 ## Shared code (fisseq-common)
 
 - `schema`, `variant`, `normalizer`, `layout` (where each pipeline publishes its
-  outputs), `global_aggregation` (cross-experiment methods), `combat` (ComBat across
+  outputs), `starcall` (typed, column-pruned reads of starcall's cell CSVs), `global_aggregation` (cross-experiment methods), `combat` (ComBat across
   experiments, on neuroCombat), `utils/`.
 - `stages/`: every stage both pipelines run, whole: the algorithm, the Hydra config and the
   entry point `python -m fisseq_common.stages.<stage>` (`stage_main` in `stages/config.py`):

@@ -1,7 +1,7 @@
 import gzip
 
 import pytest
-from structview_testdata import SEQUENCE, pdb_text, write_pdb
+from structview_testdata import SEQUENCE, pdb_text, write_complex, write_pdb
 
 from fisseq_structview.structure import StructureError, load_structure
 
@@ -90,3 +90,38 @@ def test_plddt_detection(tmp_path):
         title="ALPHAFOLD MONOMER V2.0 PREDICTION",
     )
     assert load_structure(titled).has_plddt
+
+
+def _complex(tmp_path):
+    # B: a second copy of A's protein (residues 3-9, one past A's end); C: another protein.
+    return write_complex(
+        tmp_path / "c.pdb",
+        {"A": (SEQUENCE, 1), "B": (SEQUENCE[2:] + "W", 3), "C": ("GGGG", 1)},
+    )
+
+
+def test_homo_oligomer_paints_every_copy(tmp_path):
+    st = load_structure(_complex(tmp_path))
+    assert st.chains == ("A", "B", "C")
+    assert st.chain == "A" and st.painted == st.matching == ("A", "B")
+    # The painted chains' residues, merged.
+    assert st.residues == {**{i + 1: aa for i, aa in enumerate(SEQUENCE)}, 9: "W"}
+    assert st.chain_residues["C"] == {1: "G", 2: "G", 3: "G", 4: "G"}
+
+
+def test_explicit_chains(tmp_path):
+    path = _complex(tmp_path)
+    b = load_structure(path, ["B"])
+    assert b.chain == "B" and b.painted == ("B",) and min(b.residues) == 3
+    assert b.matching == ("A", "B")
+    assert load_structure(path, "C").painted == ("C",)
+    with pytest.raises(StructureError, match="no protein chain 'Z'"):
+        load_structure(path, ["A", "Z"])
+
+
+def test_with_chains_keeps_copies_of_the_protein_only(tmp_path):
+    st = load_structure(_complex(tmp_path))
+    b = st.with_chains(["B", "C", "Z"])
+    assert b.chain == "B" and b.painted == ("B",) and min(b.residues) == 3
+    assert st.with_chains([]).painted == st.with_chains(None).painted == ("A", "B")
+    assert b.with_chains(["A"]).residues == {i + 1: aa for i, aa in enumerate(SEQUENCE)}

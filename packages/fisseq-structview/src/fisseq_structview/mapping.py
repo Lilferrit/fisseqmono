@@ -90,14 +90,14 @@ def match_positions(
     if rows and not inside:
         raise MappingError(
             f"None of the {len(rows)} scored positions (residues {_span(scored)} after "
-            f"offset {offset}) is in the structure chain, whose residues are "
+            f"offset {offset}) is in the painted chains, whose residues are "
             f"{structure_span}. Set the numbering offset (--offset: structure residue = "
             "score position + offset)."
         )
     outside = tuple(r for r in scored if r not in residues)
     if outside:
         logger.warning(
-            "%d of %d scored positions (%s) are not in the structure chain (residues %s) "
+            "%d of %d scored positions (%s) are not in the painted chains (residues %s) "
             "and are not shown",
             len(outside),
             len(scored),

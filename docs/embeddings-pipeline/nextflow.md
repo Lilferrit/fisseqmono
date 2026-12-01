@@ -91,7 +91,7 @@ NORMALIZE  ◄──────────────────────
     │
     ├──► OVWT_BATCHWISE                                       (params.run_ovwt)
     │
-    └──► feature selection                                    (params.run_feature_selection)
+    └──► feature selection     (aggregates: params.run_aggregate; the rest: params.run_feature_selection)
            AGGREGATE_FEATURE_TYPE_BATCHWISE    (x methods; z-scored to the synonymous variants)
            AGGREGATE_FEATURE_TYPE_PASSTHROUGH  (x passthrough methods; raw)
            GENERATE_SPLIT_BATCHWISE            (x reps)

@@ -15,7 +15,7 @@ include { threadEnv } from '../../../fisseq-common/nextflow/modules/local/functi
 // original YAML, or a change to a key this pipeline doesn't consume, no
 // longer busts this task's cache. The script rebuilds a minimal YAML from
 // these scalars (input_paths, feature_allowlist_file, feature_blocklist_file,
-// csv_schema_scan_rows, barcode_col, aa_changes_col, edit_distance_col, wt_label) since python -m fisseq_data_pipeline.input's
+// feature_pattern, barcode_col, aa_changes_col, edit_distance_col, wt_label) since python -m fisseq_data_pipeline.input's
 // config_path still expects a file (input_paths is a list, so it can't
 // cleanly become a single Hydra CLI override).
 process INPUT {
@@ -25,7 +25,7 @@ process INPUT {
     publishDir { "${params.pipeline_dir}/input" }, mode: params.publish_mode
 
     input:
-    tuple val(name), val(input_paths), val(feature_allowlist_file), val(feature_blocklist_file), val(csv_schema_scan_rows), val(barcode_col), val(aa_changes_col), val(edit_distance_col), val(wt_label)
+    tuple val(name), val(input_paths), val(feature_allowlist_file), val(feature_blocklist_file), val(feature_pattern), val(barcode_col), val(aa_changes_col), val(edit_distance_col), val(wt_label)
 
     output:
     tuple val(name), path("${name}.parquet")
@@ -37,7 +37,8 @@ process INPUT {
     def inputPathsYaml = input_paths.collect { p -> "'${p}'" }.join(', ')
     def allowlistYaml = (feature_allowlist_file == null) ? 'null' : "'${feature_allowlist_file}'"
     def blocklistYaml = (feature_blocklist_file == null) ? 'null' : "'${feature_blocklist_file}'"
-    def schemaScanRowsYaml = (csv_schema_scan_rows == null) ? 'null' : "${csv_schema_scan_rows}"
+    // Single-quoted YAML: a regex's backslashes stay as they are; a quote is doubled.
+    def featurePatternYaml = (feature_pattern == null) ? 'null' : "'${feature_pattern.toString().replace("'", "''")}'"
     """
     ${threadEnv(task.cpus)}
     echo "Starting INPUT for ${name}"
@@ -45,7 +46,7 @@ process INPUT {
 input_paths: [${inputPathsYaml}]
 feature_allowlist_file: ${allowlistYaml}
 feature_blocklist_file: ${blocklistYaml}
-csv_schema_scan_rows: ${schemaScanRowsYaml}
+feature_pattern: ${featurePatternYaml}
 barcode_col: '${barcode_col}'
 aa_changes_col: '${aa_changes_col}'
 edit_distance_col: '${edit_distance_col}'

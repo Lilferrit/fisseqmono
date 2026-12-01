@@ -285,16 +285,20 @@ def test_build_tile_table_folds_in_cellprofiler_by_row_position(tmp_path: Path):
     pd.DataFrame(
         {
             "Cells_AreaShape_Area": [100.0, 200.0, 300.0],
-            "Nuclei_AreaShape_Area": [1.0, 2.0, 3.0],
+            "ObjectNumber": [1, 2, 3],
+            "Cells_Location_Center_X": [1.5, 2.5, 3.5],
+            "Metadata_FileLocation": ["file:a", "file:b", "file:c"],
+            "Nuclei_AreaShape_Area": [1.0, 2.0, None],
         },
-        index=[1, 2, 3],
+        index=pd.Index([1, 1, 1], name="ImageNumber"),
     ).to_csv(cp_csv)
 
     table = mod.build_tile_table(
         str(seg_csv), str(reads_csv), str(cp_csv), "well1", "tile0x0y", _COLUMNS
     )
 
-    # The CellProfiler columns keep their own names, after the meta columns.
+    # The CellProfiler measurements keep their own names, after the meta
+    # columns; its bookkeeping columns are never read.
     assert table.columns == [
         *CELL_META_SCHEMA,
         "Cells_AreaShape_Area",
@@ -302,6 +306,34 @@ def test_build_tile_table_folds_in_cellprofiler_by_row_position(tmp_path: Path):
     ]
     assert table["meta_cell_index"].to_list() == [10, 11, 12]
     assert table["Cells_AreaShape_Area"].to_list() == [100.0, 200.0, 300.0]
+    assert table["Nuclei_AreaShape_Area"].to_list() == [1.0, 2.0, None]
+
+
+def test_build_tile_table_cellprofiler_without_measurements(tmp_path: Path):
+    seg_csv, reads_csv = _tile(tmp_path)
+    cp_csv = tmp_path / "t" / "cellprofiler_my_pipeline.csv"
+    _write_segmentation_csv(seg_csv, index=[1, 2], bbox_x1=[1, 2])
+    _write_reads_csv(reads_csv, index=[1, 2], edit_distance=[0, 0], barcode=["a", "b"])
+    pd.DataFrame({"ObjectNumber": [1, 2]}, index=[1, 1]).to_csv(cp_csv)
+
+    table = mod.build_tile_table(
+        str(seg_csv), str(reads_csv), str(cp_csv), "w", "t", _COLUMNS
+    )
+
+    assert table.columns == list(CELL_META_SCHEMA)
+    assert table.height == 2
+
+
+def test_read_segmentation_table(tmp_path: Path):
+    seg_csv, _ = _tile(tmp_path)
+    _write_segmentation_csv(seg_csv, index=[5, 3], bbox_x1=[10, 20])
+
+    seg = mod.read_segmentation_table(str(seg_csv))
+
+    assert seg.columns == ["crop_index", "tile_cell_index", *mod.BBOX_COLS]
+    assert seg["tile_cell_index"].to_list() == [5, 3]
+    assert seg["crop_index"].to_list() == [0, 1]
+    assert seg["bbox_x1"].dtype == pl.Int64
 
 
 def test_build_tile_table_raises_on_cellprofiler_row_count_mismatch(tmp_path: Path):
@@ -340,7 +372,8 @@ def test_build_cell_table_concatenates_across_tiles_with_differing_schemas(
     """Tiles' CellProfiler columns can differ -- concat must not fail, and
     must fill missing columns with nulls rather than drop rows/columns."""
     tiles = []
-    for name, cp_cols in (("t1", {"A_x": [1.0]}), ("t2", {"A_x": [2.0], "B_y": [3.0]})):
+    area, texture = "Cells_AreaShape_Area", "Nuclei_Texture_Contrast"
+    for name, cp_cols in (("t1", {area: [1.0]}), ("t2", {area: [2.0], texture: [3.0]})):
         seg, reads = _tile(tmp_path, name)
         cp = tmp_path / name / "cp.csv"
         _write_segmentation_csv(seg, index=[1], bbox_x1=[1])
@@ -351,7 +384,7 @@ def test_build_cell_table_concatenates_across_tiles_with_differing_schemas(
     table = mod.build_cell_table(tiles, _COLUMNS)
 
     assert table.height == 2
-    assert table["B_y"].to_list() == [None, 3.0]
+    assert table[texture].to_list() == [None, 3.0]
 
 
 def test_build_cell_table_empty_when_no_tiles():

@@ -46,6 +46,22 @@ def write_pdb(path: pathlib.Path, **kw) -> pathlib.Path:
     return path
 
 
+def write_complex(
+    path: pathlib.Path,
+    chains: Mapping[str, tuple[str, int]],
+    bfactors: Mapping[str, Sequence[float]] | None = None,
+) -> pathlib.Path:
+    """Several chains, ``{chain: (sequence, start)}``, in one PDB file."""
+    text = "".join(
+        pdb_text(seq, start=start, chain=c, bfactors=(bfactors or {}).get(c)).replace(
+            "END\n", ""
+        )
+        for c, (seq, start) in chains.items()
+    )
+    path.write_text(text + "END\n")
+    return path
+
+
 def write_run(
     root: pathlib.Path, batches: Mapping[str, Mapping[str, float]]
 ) -> pathlib.Path:

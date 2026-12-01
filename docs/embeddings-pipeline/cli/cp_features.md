@@ -27,7 +27,7 @@ Extends the [common config fields](#common-config-fields) below.
 | `batch_stem` | **required** | This experiment's identifier, written into every row as `meta_batch`. |
 
 `phenotyping_dir`/`wells`/`grid_size`/`segmentation_type`/`use_corrected`/
-`cellprofiler_cycle`/`cellprofiler_pipeline`/`csv_schema_scan_rows`, and the
+`cellprofiler_cycle`/`cellprofiler_pipeline`, and the
 genotype column names (`barcode_col_name`/`aa_changes_col_name`/
 `edit_distance_col_name`), are no longer fields on this stage -- they're `BUILD_CELL_IMAGES`-only now
 (starcall-workflow-discovery concerns, including which CellProfiler CSV to

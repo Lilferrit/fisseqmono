@@ -67,7 +67,10 @@ def data_info(
         (
             label,
             str(s.path),
-            s.chain + (f" (of {', '.join(s.chains)})" if len(s.chains) > 1 else ""),
+            ", ".join(s.painted)
+            + (
+                f" (of {', '.join(s.chains)})" if len(s.painted) < len(s.chains) else ""
+            ),
             _residues(s),
             ("yes" if p else "no") + how,
             str(offset),

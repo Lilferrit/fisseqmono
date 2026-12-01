@@ -534,7 +534,8 @@ correcting, each logged as a warning:
   synonymous variants, before any blocklist). Each experiment's methods are joined on the
   variant (inner) into one wide table, and every non-`meta_` column is corrected. Published to
   `combat/features.parquet`. Those aggregates are the feature-selection chain's stage 1, so it
-  runs only with `params.run_feature_selection` (the CellProfiler track's twin reads
+  runs only with `params.run_aggregate`, with or without the bootstrap chain that
+  `params.run_feature_selection` adds (the CellProfiler track's twin reads
   `AGGREGATE_FEATURE_TYPE_CP_FEATURES`, which always runs).
 - `combatovwt` (COMBAT_OVWT) corrects the OvWT `results.parquet` scores (`scores`, default the
   three AUROCs) jointly, drops `auroc_folds` and keeps the `meta_` counts. Published to

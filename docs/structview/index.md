@@ -47,7 +47,8 @@ structures:                            # a path, or a mapping
   - structures/AF-P02545-F1-model_v6.pdb
   - path: structures/AF-P02545-2-F1-model_v6.pdb
     label: Lamin C                     # the dropdown's name; default: the file name
-    chain: A                           # default: chain, else the first protein chain
+    chain: A                           # or A,B or [A, B]; default: chain, else every
+                                       # copy of the first protein chain
     offset: 0                          # default: offset
 gene: LMNA                             # optional: list its landmark features first
 track: embeddings                      # layout, batches, exclude, variant_col, cache and
@@ -93,13 +94,19 @@ An unknown key, a wrong type, a region whose start is after its end, or a missin
     were pooled;
   - every batch used, with its number of OvWT rows and feature-profile variants;
   - variant counts by class;
-  - each structure's file, chain, residues, pLDDT detection and offset;
+  - each structure's file, painted chains, residues, pLDDT detection and offset;
   - the ClinVar source, release and counts, and the region tracks;
   - the current warnings.
 
   ☾/☀ switches between light and dark (remembered by the browser; the first visit follows the
   system setting).
-- **Structure** (left), with its controls below it:
+- **Structure** (left), with its controls below it. A complex (several protein chains)
+  paints the scores on every copy of the scored protein (chains with the same residues at the
+  same numbers, so the copies of a homo-oligomer); its other chains are partners:
+  - which chains are painted, among the copies (other proteins' chains are listed, disabled),
+    and how partner chains are drawn: each in its own muted color, gray, faint or hidden.
+    Clicking a map cell highlights that residue in every painted chain, and clicking a residue
+    in any painted chain selects it on the map;
   - the aggregation per position: median, mean, min, max, or the fraction of variants above a
     deleterious threshold. For features this is the fraction with |z| above it, since a
     feature can deviate either way (default 2; 0.6 for an AUROC);
@@ -107,7 +114,7 @@ An unknown key, a wrong type, a region whose start is after its end, or a missin
     optional);
   - the structure's color range;
   - fading of residues with pLDDT below a cutoff, when the B-factors hold pLDDT (AlphaFold
-    models);
+    models). Switching to a structure without pLDDT turns fading off;
   - with ClinVar, ball-and-stick marks on the residues with ClinVar variants, by class
     (pathogenic, uncertain, benign; off by default), in the color of the most severe one.
 - **Variant effect map** (right), in the layout of `fb.VariantEffectMap`:
@@ -155,7 +162,7 @@ it with the reason.
 | `--variant-col` | `meta_aa_changes` | variant label column |
 | `--gene` | | a `fisseqborn.genes` gene (e.g. `LMNA`) whose landmark features are listed first |
 | `--cache`, `--refresh` | | for remote runs, as in fisseqborn |
-| `--chain` | first protein chain | chain to color |
+| `--chain` | every copy of the first protein chain | chain(s) to color, comma-separated (also adjustable in the app) |
 | `--offset` | 0 | initial numbering offset (also adjustable in the app) |
 | `--no-check-wt` | | skip the wild-type residue check |
 | `--plddt` | `auto` | whether the B-factors are pLDDT (`yes`/`no` overrides detection) |
@@ -186,10 +193,11 @@ it with the reason.
 
 - dash-molstar (the 3D viewer) reports clicks, but not hover, back to Dash. So hovering over the
   structure can't highlight the map; click instead.
-- The map shows only the structure chain's residues, like the structure. Positions outside it
-  are listed in the warnings.
+- The map shows only the painted chains' residues, like the structure. Positions outside them
+  are listed in the warnings. Copies of the protein must share its numbering to be painted
+  together.
 - dash-molstar sets the viewer's background only when the viewer is created. So switching
-  between light and dark rebuilds the viewer, and the camera returns to the whole chain. Mol*'s
+  between light and dark rebuilds the viewer, and the camera returns to the painted chains. Mol*'s
   own panels (sequence, controls) keep their light style.
 - dash-molstar can't color by value. Each color is its own component, so colors are quantized
   into 33 bins.

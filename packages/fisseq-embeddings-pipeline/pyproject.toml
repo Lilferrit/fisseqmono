@@ -19,7 +19,6 @@ requires-python = ">=3.13,<3.14"
 dependencies = [
     "fisseq-common[stages] @ git+https://github.com/Lilferrit/fisseqmono@v2.0.0#subdirectory=packages/fisseq-common",
     "hydra-core>=1.3.2",
-    "pandas>=2.3.2",
     "polars>=1.32.3",
     "pyarrow>=21.0.0",
     "pyyaml>=6.0.2",
@@ -60,6 +59,8 @@ dev = [
     "mkdocstrings>=0.30.1",
     "mkdocstrings-python>=1.16.0",
     "pre-commit>=4.5.1",
+    # Tests write starcall-shaped CSVs the way starcall does (DataFrame.to_csv()).
+    "pandas>=2.3.2",
     "pytest>=8.4.1",
     "ruff>=0.15.12",
     # Ground-truth oracle for tests/unit/test_aggregate.py's p-value
