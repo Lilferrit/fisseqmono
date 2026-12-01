@@ -16,7 +16,8 @@
 //        │
 //        ├──► OVWT_BATCHWISE  (per experiment; optional: params.run_ovwt)
 //        │
-//        ├──► Feature selection, batchwise (optional: params.run_feature_selection)
+//        ├──► Aggregates, batchwise (optional: params.run_aggregate)
+//        │      └──► Feature selection, batchwise (optional: params.run_feature_selection)
 //        │
 //        └──► ComBat across experiments (optional: params.run_combat):
 //               aggregates -> COMBAT_FEATURES, OVWT_BATCHWISE -> COMBAT_OVWT

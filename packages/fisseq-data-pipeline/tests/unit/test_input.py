@@ -22,9 +22,19 @@ from fisseq_data_pipeline.input import (
 # ---------------------------------------------------------------------------
 
 
+def _identity(n, **features):
+    """n rows of the three identity columns, plus ``features``."""
+    return {
+        "upBarcode": [f"bc{i}" for i in range(n)],
+        "aaChanges": ["M1K"] * n,
+        "editDistance": [0] * n,
+        **features,
+    }
+
+
 def test_load_and_tag_parquet_adds_origin_columns(tmp_path):
     p = tmp_path / "cells.parquet"
-    pl.DataFrame({"aaChanges": ["WT", "M1K"]}).write_parquet(p)
+    pl.DataFrame(_identity(2)).write_parquet(p)
 
     result = load_and_tag(str(p)).collect()
 
@@ -40,49 +50,90 @@ def test_load_and_tag_rejects_unsupported_extension(tmp_path):
         load_and_tag(str(p)).collect()
 
 
-def _write_sparse_csv(path, n_empty, n_float):
-    """Write a CSV whose 'b' column is empty for the first n_empty rows, then
-    a float for the next n_float rows -- a value only visible past a small
-    infer_schema_length sample. Includes the identity columns
-    (upBarcode/aaChanges/editDistance) main()'s select_output_columns
-    requires, so this doubles as a source for both load_and_tag tests
-    (which only care about 'a'/'b') and main() tests."""
-    lines = ["upBarcode,aaChanges,editDistance,a,b"]
-    for i in range(n_empty):
-        lines.append(f"bc{i},M1K,0,{i},")
-    for i in range(n_float):
-        lines.append(f"bc{n_empty + i},M1K,0,{n_empty + i},1.5")
-    path.write_text("\n".join(lines) + "\n")
+# starcall's merged cell table: unnamed index, segmentation and reads columns (sparse,
+# strings), the barcode map's identity columns, CellProfiler bookkeeping and measurements.
+_STARCALL_CSV = """\
+,bbox_x1,read_0,barcode_matches_0,upBarcode,aaChanges,editDistance,ImageNumber,Cells_Location_Center_X,Metadata_Well,Cells_AreaShape_Area,Nuclei_Intensity_MeanIntensity_DAPI
+1,10,ACGT,bcA;bcB,bcA,WT,0.0,1,3.5,A1,100.0,inf
+2,,,,bcB,M1K,,1,4.5,A1,,2.0
+3,30.5,TTTT,bcC,bcC,M1K,1.0,1,5.5,A1,300.0,nan
+"""
 
 
-def test_load_and_tag_infer_schema_length_affects_csv_dtype(tmp_path):
-    p = tmp_path / "sparse.csv"
-    _write_sparse_csv(p, n_empty=120, n_float=10)
-
-    small_sample = load_and_tag(str(p), infer_schema_length=100).collect()
-    full_scan = load_and_tag(str(p), infer_schema_length=None).collect()
-
-    # With only the (empty) first 100 rows sampled, the column's only-later
-    # float value forces it to String; scanning every row correctly infers
-    # Float64.
-    assert small_sample["b"].dtype == pl.String
-    assert full_scan["b"].dtype == pl.Float64
-
-
-def test_load_and_tag_infer_schema_length_defaults_to_100(tmp_path):
-    p = tmp_path / "sparse.csv"
-    _write_sparse_csv(p, n_empty=120, n_float=10)
+def test_load_and_tag_csv_reads_only_identity_and_feature_columns(tmp_path):
+    p = tmp_path / "cells.csv"
+    p.write_text(_STARCALL_CSV)
 
     result = load_and_tag(str(p)).collect()
 
-    assert result["b"].dtype == pl.String
+    assert dict(result.schema) == (
+        {
+            "upBarcode": pl.String,
+            "aaChanges": pl.String,
+            "editDistance": pl.Float64,
+            "Cells_AreaShape_Area": pl.Float64,
+            "Nuclei_Intensity_MeanIntensity_DAPI": pl.Float64,
+            "origin_row_idx": pl.UInt32,
+            "origin_file": pl.String,
+        }
+    )
+    assert result["editDistance"].to_list() == [0.0, None, 1.0]
+    assert result["Nuclei_Intensity_MeanIntensity_DAPI"].to_list() == [None, 2.0, None]
+
+
+def test_load_and_tag_custom_feature_pattern(tmp_path):
+    p = tmp_path / "cells.csv"
+    p.write_text(_STARCALL_CSV)
+
+    result = load_and_tag(str(p), feature_pattern="^Cells_").collect()
+
+    # Cells_Location_Center_X matches now; Nuclei_* doesn't.
+    assert "Cells_Location_Center_X" in result.columns
+    assert "Cells_AreaShape_Area" in result.columns
+    assert "Nuclei_Intensity_MeanIntensity_DAPI" not in result.columns
+
+
+def test_load_and_tag_csv_non_numeric_feature_raises(tmp_path):
+    p = tmp_path / "cells.csv"
+    p.write_text("upBarcode,aaChanges,editDistance,Cells_AreaShape_Area\nbc,WT,0,big\n")
+
+    with pytest.raises(pl.exceptions.ComputeError):
+        load_and_tag(str(p)).collect()
+
+
+@pytest.mark.parametrize("suffix", [".csv", ".parquet"])
+def test_load_and_tag_missing_identity_column_raises(tmp_path, suffix):
+    p = tmp_path / f"cells{suffix}"
+    df = pl.DataFrame({"upBarcode": ["a"], "aaChanges": ["WT"]})
+    df.write_csv(p) if suffix == ".csv" else df.write_parquet(p)
+
+    with pytest.raises(ValueError, match="editDistance"):
+        load_and_tag(str(p))
+
+
+def test_load_and_tag_parquet_selects_and_casts_features(tmp_path):
+    p = tmp_path / "cells.parquet"
+    pl.DataFrame(
+        _identity(
+            2,
+            Cells_AreaShape_Area=pl.Series([1, 2], dtype=pl.UInt16),
+            bbox_x1=[1, 2],
+            Metadata_Well=["A1", "A1"],
+        )
+    ).write_parquet(p)
+
+    result = load_and_tag(str(p)).collect()
+
+    assert result.schema["Cells_AreaShape_Area"] == pl.Float64
+    assert "bbox_x1" not in result.columns
+    assert "Metadata_Well" not in result.columns
 
 
 def test_load_and_concat_sums_row_counts(tmp_path):
     p1 = tmp_path / "a.parquet"
     p2 = tmp_path / "b.parquet"
-    pl.DataFrame({"aaChanges": ["WT", "M1K"]}).write_parquet(p1)
-    pl.DataFrame({"aaChanges": ["A1A"]}).write_parquet(p2)
+    pl.DataFrame(_identity(2)).write_parquet(p1)
+    pl.DataFrame(_identity(1)).write_parquet(p2)
 
     result = load_and_concat([str(p1), str(p2)]).collect()
 
@@ -92,14 +143,25 @@ def test_load_and_concat_sums_row_counts(tmp_path):
 def test_load_and_concat_null_fills_missing_columns(tmp_path):
     p1 = tmp_path / "a.parquet"
     p2 = tmp_path / "b.parquet"
-    pl.DataFrame({"aaChanges": ["WT", "M1K"], "f1": [1.0, 2.0]}).write_parquet(p1)
-    pl.DataFrame({"aaChanges": ["A1A"], "f2": [3.0]}).write_parquet(p2)
+    pl.DataFrame(_identity(2, Cells_AreaShape_Area=[1.0, 2.0])).write_parquet(p1)
+    pl.DataFrame(_identity(1, Nuclei_AreaShape_Area=[3.0])).write_parquet(p2)
 
     result = load_and_concat([str(p1), str(p2)]).collect()
 
     assert result.shape[0] == 3
-    assert result["f1"].to_list() == [1.0, 2.0, None]
-    assert result["f2"].to_list() == [None, None, 3.0]
+    assert result["Cells_AreaShape_Area"].to_list() == [1.0, 2.0, None]
+    assert result["Nuclei_AreaShape_Area"].to_list() == [None, None, 3.0]
+
+
+def test_load_and_concat_mixes_csv_and_parquet_identity_dtypes(tmp_path):
+    p1 = tmp_path / "a.csv"
+    p2 = tmp_path / "b.parquet"
+    p1.write_text(_STARCALL_CSV)
+    pl.DataFrame(_identity(1)).write_parquet(p2)  # editDistance Int64
+
+    result = select_output_columns(load_and_concat([str(p1), str(p2)])).collect()
+
+    assert result["editDistance"].to_list() == [0, None, 1, 0]
 
 
 # ---------------------------------------------------------------------------
@@ -380,40 +442,46 @@ def test_main_blocked_feature_absent_from_output(tmp_path):
 
 
 # ---------------------------------------------------------------------------
-# main() — csv_schema_scan_rows
+# main() — feature_pattern
 # ---------------------------------------------------------------------------
 
 
-def test_main_default_csv_schema_scan_rows_mis_infers_sparse_column(tmp_path):
+def test_main_starcall_csv_output_columns(tmp_path):
     source = tmp_path / "source.csv"
-    _write_sparse_csv(source, n_empty=120, n_float=10)
-
+    source.write_text(_STARCALL_CSV)
     config_path = tmp_path / "config.yaml"
-    with open(config_path, "w") as f:
-        yaml.safe_dump({"input_paths": [str(source)]}, f)
+    _write_config(config_path, source)
 
     with patch("fisseq_data_pipeline.input.setup_logging"):
         m.main.__wrapped__(_make_cfg(tmp_path, config_path))
 
     result = pl.read_parquet(tmp_path / "out" / "output.parquet")
-    # Default 100-row sample never sees 'b's float values -> mis-inferred String.
-    assert result["b"].dtype == pl.String
+    assert result.columns == [
+        "Cells_AreaShape_Area",
+        "Nuclei_Intensity_MeanIntensity_DAPI",
+        "upBarcode",
+        "editDistance",
+        "aaChanges",
+        "meta_origin_row_idx",
+        "meta_origin_file",
+    ]
+    assert result["editDistance"].to_list() == [0, None, 1]
 
 
-def test_main_csv_schema_scan_rows_override_infers_correct_dtype(tmp_path):
+def test_main_feature_pattern_from_config(tmp_path):
     source = tmp_path / "source.csv"
-    _write_sparse_csv(source, n_empty=120, n_float=10)
-
+    source.write_text(_STARCALL_CSV)
     config_path = tmp_path / "config.yaml"
-    config = {"input_paths": [str(source)], "csv_schema_scan_rows": None}
-    with open(config_path, "w") as f:
-        yaml.safe_dump(config, f)
+    config_path.write_text(
+        yaml.safe_dump({"input_paths": [str(source)], "feature_pattern": r"^Nuclei_"})
+    )
 
     with patch("fisseq_data_pipeline.input.setup_logging"):
         m.main.__wrapped__(_make_cfg(tmp_path, config_path))
 
     result = pl.read_parquet(tmp_path / "out" / "output.parquet")
-    assert result["b"].dtype == pl.Float64
+    features = [c for c in result.columns if c.startswith(("Cells_", "Nuclei_"))]
+    assert features == ["Nuclei_Intensity_MeanIntensity_DAPI"]
 
 
 # ---------------------------------------------------------------------------
@@ -496,32 +564,33 @@ NAN = float("nan")
 def test_load_and_tag_replaces_non_finite_floats_with_null(tmp_path):
     path = tmp_path / "a.parquet"
     pl.DataFrame(
-        {
-            "f64": pl.Series([1.0, NAN, INF, -INF, None], dtype=pl.Float64),
-            "f32": pl.Series([NAN, 2.0, -INF, INF, None], dtype=pl.Float32),
-            "i": [1, 2, 3, 4, 5],
-            "s": ["a", "NaN", "inf", "b", None],
-        }
+        _identity(
+            5,
+            Cells_AreaShape_Area=pl.Series([1.0, NAN, INF, -INF, None]),
+            Nuclei_AreaShape_Area=pl.Series(
+                [NAN, 2.0, -INF, INF, None], dtype=pl.Float32
+            ),
+        )
     ).write_parquet(path)
 
     out = load_and_tag(str(path)).collect()
 
-    assert out["f64"].to_list() == [1.0, None, None, None, None]
-    assert out["f32"].to_list() == [None, 2.0, None, None, None]
-    assert out.schema["f64"] == pl.Float64
-    assert out.schema["f32"] == pl.Float32
-    assert out["i"].to_list() == [1, 2, 3, 4, 5]
-    assert out["s"].to_list() == ["a", "NaN", "inf", "b", None]
+    assert out["Cells_AreaShape_Area"].to_list() == [1.0, None, None, None, None]
+    assert out["Nuclei_AreaShape_Area"].to_list() == [None, 2.0, None, None, None]
 
 
 def test_load_and_tag_csv_non_finite_tokens_become_null(tmp_path):
     path = tmp_path / "a.csv"
-    path.write_text("f\n1.5\nNaN\ninf\n-inf\n1e999\n")
+    rows = ["1.5", "NaN", "inf", "-inf", "1e999"]
+    path.write_text(
+        "upBarcode,aaChanges,editDistance,Cells_AreaShape_Area\n"
+        + "".join(f"bc,WT,0,{v}\n" for v in rows)
+    )
 
     out = load_and_tag(str(path)).collect()
 
-    assert out.schema["f"] == pl.Float64
-    assert out["f"].to_list() == [1.5, None, None, None, None]
+    assert out.schema["Cells_AreaShape_Area"] == pl.Float64
+    assert out["Cells_AreaShape_Area"].to_list() == [1.5, None, None, None, None]
 
 
 def test_non_finite_edit_distance_becomes_null(tmp_path):

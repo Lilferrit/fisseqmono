@@ -26,13 +26,14 @@ tree. starcall's copies stay, as snakemake's cache.
 The genotype column names come from `snakemake_config` (the nested run's
 `--configfile`), so the table and the shards are built with the same ones.
 
-Reads CSVs via pandas (matching starcall-workflow's own
-``to_csv()``/``read_csv(index_col=0)`` convention), but writes the final
-table via polars, matching this repo's own parquet-writing convention
-(AGENTS.md: polars for tabular data) for the artifact everything downstream
-actually reads. These CSV reads are the ONLY pandas in the pipeline
-(``tile_shard.py`` reuses :func:`read_segmentation_table` rather than
-reading the same CSV its own way).
+Reads starcall's CSVs (pandas ``to_csv()`` output: an unnamed index column
+first) with :func:`fisseq_common.starcall.scan_starcall_csv`: only the
+columns this stage uses, at stated dtypes, never inferred -- the
+segmentation table's index and bbox, the reads table's index and genotype
+columns, and the CellProfiler table's
+:data:`~fisseq_common.starcall.CELLPROFILER_FEATURE_PATTERN` measurements
+(Float64). ``tile_shard.py`` reuses :func:`read_segmentation_table` rather
+than reading the same CSV its own way.
 
 Until this stage's Docker image merged starcall-workflow's own `ops` conda
 env into this repo's main image (see the root `Dockerfile`), this logic
@@ -53,7 +54,6 @@ import shutil
 from typing import Any, Dict, List, Optional
 
 import hydra
-import pandas as pd
 import polars as pl
 import yaml
 from hydra.core.config_store import ConfigStore
@@ -64,6 +64,7 @@ from fisseq_common.schema import (
     META_EDIT_DISTANCE_COL,
     META_VARIANT_CLASS,
 )
+from fisseq_common.starcall import CELLPROFILER_FEATURE_PATTERN, scan_starcall_csv
 from fisseq_common.utils.log import setup_logging
 from fisseq_common.variant import relabel_wildtype, variant_type_expr
 
@@ -140,15 +141,11 @@ class GenotypeColumns:
         )
 
 
-def _read_indexed_csv(path: str) -> pd.DataFrame:
-    """Read a CSV the way starcall-workflow's own rules write it: a plain
-    ``DataFrame.to_csv()`` with the default (unnamed) index column, read
-    back via ``index_col=0``."""
-    return pd.read_csv(path, index_col=0)
+BBOX_COLS = ("bbox_x1", "bbox_y1", "bbox_x2", "bbox_y2")
 
 
-def read_segmentation_table(segmentation_csv: str) -> pd.DataFrame:
-    """One tile's segmentation-side cell table, with its two cell indices.
+def read_segmentation_table(segmentation_csv: str) -> pl.DataFrame:
+    """One tile's segmentation-side cell table: its two cell indices and bbox.
 
     ``tile_cell_index`` is the CSV's own row index (what becomes
     ``meta_cell_index``); ``crop_index`` is the 0-based on-disk row
@@ -158,15 +155,22 @@ def read_segmentation_table(segmentation_csv: str) -> pd.DataFrame:
     independently of ``tile_cell_index``'s values, even though
     starcall-workflow's ``drop_duplicate_cells`` rule happens to make them
     equal today (a fresh per-tile ``RangeIndex(1, 1+N)`` every tile).
+    ``bbox_x1/y1/x2/y2`` are read as Float64 and truncated to Int64.
 
     Shared with ``tile_shard.py``, which crops each cell by that label, so
     the two can't disagree on which row is which cell.
     """
-    seg = _read_indexed_csv(segmentation_csv)
-    seg.index.name = "tile_cell_index"
-    seg = seg.reset_index()
-    seg["crop_index"] = range(len(seg))
-    return seg
+    return (
+        scan_starcall_csv(
+            segmentation_csv,
+            dict.fromkeys(BBOX_COLS, pl.Float64),
+            index="tile_cell_index",
+        )
+        .with_columns(pl.col(BBOX_COLS).cast(pl.Int64))
+        .with_row_index("crop_index")
+        .with_columns(pl.col("crop_index").cast(pl.Int64))
+        .collect()
+    )
 
 
 def tile_cell_meta(
@@ -215,9 +219,22 @@ def tile_cell_meta(
     """
     seg = read_segmentation_table(segmentation_csv)
 
-    reads = _read_indexed_csv(reads_csv)
-    reads.index.name = "tile_cell_index"
-    reads = reads.reset_index()
+    wanted = [columns.barcode, columns.aa_changes, columns.edit_distance]
+    try:
+        reads = scan_starcall_csv(
+            reads_csv,
+            {
+                columns.barcode: pl.String,
+                columns.aa_changes: pl.String,
+                columns.edit_distance: pl.Float64,
+            },
+            index="tile_cell_index",
+        ).collect()
+    except ValueError as e:
+        raise ValueError(
+            f"{well}/{tile}: reads table {e}. Set barcode_col_name/"
+            "aa_changes_col_name/edit_distance_col_name for this experiment."
+        ) from e
 
     seg_keys = set(seg["tile_cell_index"])
     reads_keys = set(reads["tile_cell_index"])
@@ -230,23 +247,17 @@ def tile_cell_meta(
             "exact match (the reads table keeps the segmentation table's "
             "own index)."
         )
-    wanted = [columns.barcode, columns.aa_changes, columns.edit_distance]
-    missing = [c for c in wanted if c not in reads.columns]
-    if missing:
-        raise ValueError(
-            f"{well}/{tile}: reads table {reads_csv!r} has no column(s) "
-            f"{missing}; it has {list(reads.columns)}. Set barcode_col_name/"
-            "aa_changes_col_name/edit_distance_col_name for this experiment."
-        )
-    if len(seg) == 0:
+    if seg.height == 0:
         return pl.DataFrame(schema=CELL_META_SCHEMA)
 
-    merged = seg[["tile_cell_index"]].merge(
-        reads[["tile_cell_index", *wanted]], on="tile_cell_index", how="left"
+    merged = seg.select("tile_cell_index").join(
+        reads.select("tile_cell_index", *wanted),
+        on="tile_cell_index",
+        how="left",
+        maintain_order="left",
     )
     return (
-        pl.from_pandas(merged)
-        .select(
+        merged.select(
             pl.lit(well).alias(META_WELL_COL),
             pl.lit(tile).alias(META_TILE_COL),
             pl.col("tile_cell_index").cast(pl.Int64).alias(META_CELL_INDEX_COL),
@@ -272,8 +283,9 @@ def build_tile_table(
     """One tile's rows of ``cell_table.parquet``.
 
     :func:`tile_cell_meta`'s columns, then -- if ``cellprofiler_csv`` is
-    given -- every column of the tile's CellProfiler CSV under its own
-    CellProfiler name, joined by row position (CellProfiler numbers its
+    given -- the tile's CellProfiler measurements
+    (:data:`~fisseq_common.starcall.CELLPROFILER_FEATURE_PATTERN`, Float64)
+    under their own CellProfiler names, joined by row position (CellProfiler numbers its
     objects in mask-label order, which is the segmentation table's row
     order; it shares no index with it).
 
@@ -286,17 +298,28 @@ def build_tile_table(
     meta = tile_cell_meta(segmentation_csv, reads_csv, well, tile, columns)
     if not cellprofiler_csv:
         return meta
-    cp = _read_indexed_csv(cellprofiler_csv)
-    if len(cp.index) != meta.height:
+    cp = scan_starcall_csv(
+        cellprofiler_csv, feature_pattern=CELLPROFILER_FEATURE_PATTERN
+    ).collect()
+    # A table with no feature column has no height of its own.
+    n_rows = (
+        cp.height
+        if cp.width
+        else pl.scan_csv(cellprofiler_csv, infer_schema=False)
+        .select(pl.len())
+        .collect()
+        .item()
+    )
+    if n_rows != meta.height:
         raise ValueError(
             f"{well}/{tile}: segmentation table {segmentation_csv!r} has "
             f"{meta.height} row(s) but CellProfiler output "
-            f"{cellprofiler_csv!r} has {len(cp.index)} row(s) -- the "
+            f"{cellprofiler_csv!r} has {n_rows} row(s) -- the "
             "row-position join this relies on requires equal row counts."
         )
     if meta.height == 0:
         return meta
-    return meta.hstack(pl.from_pandas(cp.reset_index(drop=True)))
+    return meta.hstack(cp)
 
 
 def build_cell_table(

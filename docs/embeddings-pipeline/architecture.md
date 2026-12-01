@@ -408,9 +408,9 @@ The CellProfiler track runs the same shared modules on the CellProfiler columns
     Nothing joins on these columns (`join_keys` is batch/well/tile/
     cell_index), so this changes no join behavior; it only affects how
     unmatched cells are labeled, and those are cells QC exists to drop.
-    It also removed the last unjustified pandas use in the pipeline --
-    AGENTS.md's pandas carve-out covers only `build_cell_images_table.py`'s
-    per-tile CSV reads (which `tile_shard.py` reuses).
+    It also removed the last unjustified pandas use in the pipeline
+    (`build_cell_images_table.py`'s per-tile CSV reads, the one carve-out
+    left then, have since moved to polars too).
 
     Consequence: QC sees every row of `cell_table.parquet` rather than
     only the cells that were embedded, so `filtered_cells.parquet` can
@@ -708,9 +708,12 @@ to the sequencing table **by index value** (both are the same
 `combine_cell_reads`/`merge_final_tables`'s source; see architecture
 decision 16), keeping the reads table's three genotype columns renamed to
 `meta_*` and adding `meta_variant_class` (`tile_cell_meta`), and, if
-`cp_features`, the CellProfiler CSV **by row position**, under
-CellProfiler's own column names (`build_tile_table`, which raises on a
-row-count mismatch). The genotype column names come from the nested run's
+`cp_features`, the CellProfiler CSV's measurements
+(`fisseq_common.starcall.CELLPROFILER_FEATURE_PATTERN`) **by row position**,
+under CellProfiler's own column names (`build_tile_table`, which raises on a
+row-count mismatch). Each CSV is read with
+`fisseq_common.starcall.scan_starcall_csv`: only those columns, at stated
+dtypes, never inferred. The genotype column names come from the nested run's
 `snakemake_config.yaml` (`fisseq_*_col`), the same ones the shards are cut
 with. Every tile's table is concatenated (`diagonal_relaxed` -- the
 CellProfiler columns aren't fixed) into one `cell_table.parquet` per

@@ -52,7 +52,8 @@ This chains every stage described in [Architecture](architecture.md):
 4. `OVWT_BATCHWISE` — k-fold cross-validated one-vs-wildtype scoring, per
    experiment (`params.run_ovwt`). Each variant gets a pooled AUROC and a
    median-of-per-barcode AUROC, and every cell gets one out-of-fold score.
-5. Bootstrap feature selection (`params.run_feature_selection`) — see
+5. Bootstrap feature selection (stage-1 aggregates: `params.run_aggregate`; the
+   bootstrap blocklist on top of them: `params.run_feature_selection`) — see
    [Nextflow Workflow](nextflow.md#processes) for the stage breakdown. The
    per-feature-type aggregates are z-scored against the experiment's synonymous
    variants, so each experiment needs at least two of them.

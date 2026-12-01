@@ -28,9 +28,9 @@ Extends the common `output_dir` / `output_root` / `log_level` fields (see
 
 ```yaml
 input_paths: [/path/to/file1.parquet, /path/to/file2.csv]
+feature_pattern: null             # optional, regex; default null (CellProfiler measurements)
 feature_allowlist_file: null      # optional, default null (no allowlist)
 feature_blocklist_file: null      # optional, default null (no blocklist)
-csv_schema_scan_rows: 100         # optional, default 100
 barcode_col: upBarcode            # optional, raw name of the barcode column
 aa_changes_col: aaChanges         # optional, raw name of the aa-changes column
 edit_distance_col: editDistance   # optional, raw name of the edit-distance column
@@ -41,37 +41,46 @@ wt_label: WT                      # optional, this experiment's wildtype aa-chan
   **Required, and per-experiment only** — there is no pipeline-wide default for a
   per-experiment list of raw data files (see
   [Declaring experiments](../configuration.md#declaring-experiments)).
+- `feature_pattern` — optional regular expression (Python `re.search`) picking
+  the feature columns out of each file's header. INPUT reads only those and the
+  three identity columns: every other column of starcall's cell table
+  (`bbox_*`, `read_*`, `barcode_matches_*`, `ImageNumber`, `Location_*`,
+  `Metadata_*`, ...) is never read, and no dtype is inferred. Features are read
+  as Float64 (`nan`, `inf`, `-inf` and empty fields are fine; any other
+  non-number is an error); a parquet source's are cast to Float64. `null`
+  (the default) means `fisseq_common.starcall.CELLPROFILER_FEATURE_PATTERN`:
+  CellProfiler measurements by category (`AreaShape`, `Intensity`, `Texture`,
+  `Granularity`, `RadialDistribution`, `Correlation`, `Neighbors`) -- a
+  per-object export's own (`AreaShape_Area`) and its related objects'
+  (`Mean_Cytoplasm_Texture_...`), or a combined export's `<Object>_` ones
+  (`Cells_AreaShape_Area`). CellProfiler's bookkeeping (`ImageNumber`,
+  `ObjectNumber`, `Number_Object_Number`, `Location_*`, `Parent_*`,
+  `Children_*` counts, `Metadata_*`, `FileName_*`) is not a feature.
 - `feature_allowlist_file` / `feature_blocklist_file` — optional paths to plain
   text files, one fnmatch-style glob pattern per line (e.g.
-  `Cells_AreaShape_*`), matched against feature column names. If an allowlist
+  `Cells_AreaShape_*`), matched against the feature columns `feature_pattern`
+  selected. If an allowlist
   is given, only feature columns matching at least one of its patterns are
   kept; if a blocklist is also given, matching columns are then dropped from
   what remains (allowlist is applied first). Identity columns (`upBarcode`,
   `editDistance`, `aaChanges`) and metadata columns are unaffected.
-- `csv_schema_scan_rows` — optional, number of rows scanned from each CSV
-  `input_paths` source to infer column dtypes (forwarded to polars
-  `scan_csv`'s `infer_schema_length`). Default `100`. `null` scans every row
-  instead — slower, but avoids mis-inferred dtypes on columns whose
-  non-null/non-integer values only appear after the scanned prefix. Has no
-  effect on parquet sources.
 - `barcode_col` / `aa_changes_col` / `edit_distance_col` — optional, the raw
   names of the three identity columns, for experiments whose files renamed
-  them. Whatever they are called, the output has `upBarcode` and `aaChanges`
-  (String) and `editDistance` (Int64): the columns are renamed and cast. A
-  float edit distance (nulls allowed) is cast if every non-null value is a
+  them; every file must have them. Whatever they are called, the output has
+  `upBarcode` and `aaChanges` (String) and `editDistance` (Int64): the columns
+  are renamed and cast. A CSV's edit distance is read as Float64 (pandas writes
+  a column with gaps as `1.0`); a float edit distance (nulls allowed) is cast if every non-null value is a
   whole number, and is an error otherwise.
 - `wt_label` — optional, default `WT`: the aa-changes value of this experiment's
   wildtype cells (e.g. `silent`). Values equal to it are relabelled `WT`, the
   one wildtype label every later stage and fisseqborn use.
 
-NaN and ±inf in every float column (features, edit distance and other metadata) are written as
-null. Only values that load as floats are affected: polars reads `NaN`, `inf`, `+inf`, `-inf`
-and overflowing numbers like `1e999` in a CSV as floats, but other spellings (`nan`, `Inf`,
-`Infinity`, `NA`, ...) make the column String, and it stays String.
+NaN and ±inf in every float column (features and edit distance) are written as null,
+including overflowing numbers like `1e999`.
 
 Except for `input_paths`, every field above is also a
 plain `params.yaml` pipeline-wide default (`params.feature_allowlist_file`,
-`params.feature_blocklist_file`, `params.csv_schema_scan_rows`, `params.barcode_col`, `params.aa_changes_col`,
+`params.feature_blocklist_file`, `params.feature_pattern`, `params.barcode_col`, `params.aa_changes_col`,
 `params.edit_distance_col`, `params.wt_label`) — set one on
 the command line or in `params.yaml` to apply it to every experiment, and/or
 override it for one experiment in its `experiments:` entry. See

@@ -12,6 +12,8 @@
 
 ::: fisseq_common.combat
 
+::: fisseq_common.starcall
+
 ::: fisseq_common.utils.batches
 
 ::: fisseq_common.utils.metadata

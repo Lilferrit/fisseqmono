@@ -10,11 +10,11 @@
 // nested snakemake (make_cell_shard), not by a stage here.
 //
 //   cellDINO:  EMBED_CELLS (one task per well) -> CONCAT_EMBEDDINGS -> NORMALIZE ->
-//              {OVWT_BATCHWISE, feature selection}
+//              {OVWT_BATCHWISE, stage-1 aggregates -> feature selection}
 //   CP track:  BUILD_CP_FEATURES -> NORMALIZE_CP_FEATURES ->
 //              {AGGREGATE_FEATURE_TYPE_CP_FEATURES, OVWT_BATCHWISE_CP_FEATURES}
 //   then, per track, across experiments (params.run_combat): COMBAT_FEATURES on the
-//   aggregates (feature selection's stage 1; AGGREGATE_FEATURE_TYPE_CP_FEATURES) and
+//   aggregates (stage 1, params.run_aggregate; AGGREGATE_FEATURE_TYPE_CP_FEATURES) and
 //   COMBAT_OVWT on the OvWT scores (each *_CP_FEATURES for the CP track).
 //
 // Everything downstream of EMBED_CELLS is fisseq-data-pipeline's: the same shared modules
@@ -61,6 +61,12 @@ def asBool(v) {
     v == null ? false : v.toString().toBoolean()
 }
 
+// A gate added after params files were already in use: absent means on, so an older
+// params.yaml runs as it did.
+def gate(String name) {
+    params.containsKey(name) ? asBool(params[name]) : true
+}
+
 // The profile is read only by BUILD_CELL_IMAGES' nested snakemake, deep inside an
 // errorStrategy 'ignore' task, so a malformed config.yaml would otherwise surface as both
 // experiments silently ignored. Checked here, on the head node, where the path is readable
@@ -84,6 +90,15 @@ def checkStarcallProfile(String dir) {
 
 workflow EmbeddingsPipeline {
     main:
+    // Stage-1 aggregates (run_aggregate) and the bootstrap feature selection on top of them
+    // (run_feature_selection, whose FINALIZE joins those aggregates); cellDINO track only.
+    def runAggregate = gate('run_aggregate')
+    def runFeatureSelection = asBool(params.run_feature_selection)
+    if (runFeatureSelection && !runAggregate) {
+        error("params.run_feature_selection needs params.run_aggregate: " +
+              "FINALIZE_FEATURE_SELECT joins the stage-1 aggregates. Set run_aggregate: true, " +
+              "or run_feature_selection: false for the aggregates alone.")
+    }
     if (params.starcall_profile) {
         checkStarcallProfile(params.starcall_profile.toString())
     }
@@ -142,18 +157,15 @@ workflow EmbeddingsPipeline {
 
         // Feature selection, exactly as fisseq-data-pipeline runs it -- decomposed
         // bootstrap + per-feature-type pipeline.
-        //   Stage 1:    per-feature-type full aggregation.
+        //   Stage 1:    per-feature-type full aggregation (params.run_aggregate).
         //   Stage 2a-d: per-bootstrap split -> per-half aggregation -> correlation
         //               -> per-feature-type blocklist (gathered over bootstraps).
         //   Stage 3:    combine per-feature-type blocklists.
         //   Stage 4:    join stage-1 aggregates, apply combined blocklist,
         //               z-score to the synonymous variants.
-        if (asBool(params.run_feature_selection)) {
+        // Stages 2-4 are params.run_feature_selection, which needs run_aggregate.
+        if (runAggregate) {
             feature_types_ch = channel.fromList(params.feature_select_types)
-            // Explicit cast: CLI overrides (--feature_select_bootstrap_reps 3)
-            // arrive as Strings and silently produce a bogus range if left
-            // uncoerced in a Groovy IntRange.
-            bootstrap_ch = channel.of(1..(params.feature_select_bootstrap_reps as int))
 
             // Stage 1: full per-feature-type aggregation, one task per
             // (experiment, feature_type). The published aggregates are z-scored
@@ -184,6 +196,13 @@ workflow EmbeddingsPipeline {
             AGGREGATE_FEATURE_TYPE_PASSTHROUGH(pt_agg_input_ch)
             pt_agg_ch = AGGREGATE_FEATURE_TYPE_PASSTHROUGH.out.aggregate
                 .map { batch_stem, _rep, feature_type, _half, agg_file -> tuple(batch_stem, feature_type, agg_file) }
+        }
+
+        if (runFeatureSelection) {
+            // Explicit cast: CLI overrides (--feature_select_bootstrap_reps 3)
+            // arrive as Strings and silently produce a bogus range if left
+            // uncoerced in a Groovy IntRange.
+            bootstrap_ch = channel.of(1..(params.feature_select_bootstrap_reps as int))
 
             // Stage 2a: one 50/50 split per (experiment, bootstrap replicate).
             split_input_ch = norm_ch
@@ -292,19 +311,19 @@ workflow EmbeddingsPipeline {
 
         // ComBat across experiments (params.run_combat), per track: COMBAT_FEATURES on the
         // aggregates (every method, every feature, before any blocklist) -- the cellDINO
-        // track's come from feature selection's stage 1, so they need
-        // params.run_feature_selection -- and COMBAT_OVWT on the OvWT scores. One table each,
+        // track's come from stage 1, so they need params.run_aggregate (not the bootstrap
+        // chain) -- and COMBAT_OVWT on the OvWT scores. One table each,
         // stacked across experiments, in combat/ (combat_cp_features/ for the CP track).
         if (asBool(params.run_combat)) {
-            if (asBool(params.run_feature_selection)) {
+            if (runAggregate) {
                 COMBAT_FEATURES(gatherBatches(
                     agg_ch.map { batch_stem, _feature_type, agg_file -> tuple(batch_stem, agg_file) },
                     'COMBAT_FEATURES'
                 ))
             }
             else {
-                log.warn "COMBAT_FEATURES is skipped: it corrects the feature-selection chain's " +
-                         "aggregates, and params.run_feature_selection is false."
+                log.warn "COMBAT_FEATURES is skipped: it corrects the stage-1 aggregates, and " +
+                         "params.run_aggregate is false."
             }
             COMBAT_FEATURES_CP_FEATURES(gatherBatches(
                 AGGREGATE_FEATURE_TYPE_CP_FEATURES.out.aggregate.map { batch_stem, _rep, _method, _half, agg_file -> tuple(batch_stem, agg_file) },

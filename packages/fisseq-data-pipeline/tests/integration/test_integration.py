@@ -545,7 +545,11 @@ def gates_off_outputs(tmp_path_factory):
     raw_dir = tmp_path_factory.mktemp("nf_gates_off_raw")
     experiments = [_stage_experiment(raw_dir, "batch1", seed=42)]
     result = _run_pipeline(
-        exp_dir, experiments, run_ovwt=False, run_feature_selection=False
+        exp_dir,
+        experiments,
+        run_ovwt=False,
+        run_aggregate=False,
+        run_feature_selection=False,
     )
     return exp_dir, result
 
@@ -569,6 +573,72 @@ def test_gates_off_upstream_stages_still_run(gates_off_outputs):
     exp_dir, _ = gates_off_outputs
     assert (exp_dir / "input" / "batch1.parquet").exists()
     assert (exp_dir / "normalization" / "batch1" / "filtered_keys.parquet").exists()
+
+
+@pytest.fixture(scope="session")
+def aggregates_only_outputs(tmp_path_factory):
+    """run_aggregate without run_feature_selection: the stage-1 aggregates and ComBat on
+    them, none of the bootstrap chain."""
+    exp_dir = tmp_path_factory.mktemp("nf_aggregates_only")
+    raw_dir = tmp_path_factory.mktemp("nf_aggregates_only_raw")
+    experiments = [
+        _stage_experiment(raw_dir, "batch1", seed=42),
+        _stage_experiment(raw_dir, "batch2", seed=99),
+    ]
+    result = _run_pipeline(
+        exp_dir,
+        experiments,
+        run_ovwt=False,
+        run_aggregate=True,
+        run_feature_selection=False,
+        feature_select_types=["mean", "std"],
+        feature_select_passthrough_types=["KSnegLogP"],
+    )
+    return exp_dir, result
+
+
+def test_aggregates_only_exits_cleanly(aggregates_only_outputs):
+    _, result = aggregates_only_outputs
+    assert result.returncode == 0, result.stderr
+
+
+@pytest.mark.parametrize("batch_stem", ["batch1", "batch2"])
+def test_aggregates_only_publishes_aggregates_without_bootstrap(
+    aggregates_only_outputs, batch_stem
+):
+    exp_dir, _ = aggregates_only_outputs
+    base = exp_dir / "feature_select_batchwise" / batch_stem
+    for method in ("mean", "std"):
+        assert (base / "aggregates" / f"{method}.parquet").exists(), method
+    assert (base / "passthrough_aggregates" / "KSnegLogP.parquet").exists()
+    for skipped in (
+        "splits",
+        "half_aggregates",
+        "correlations",
+        "blocklists",
+        "blocklist.parquet",
+        "output.parquet",
+    ):
+        assert not (base / skipped).exists(), skipped
+
+
+def test_aggregates_only_runs_combat_features(aggregates_only_outputs):
+    exp_dir, _ = aggregates_only_outputs
+    df = pl.read_parquet(exp_dir / "combat" / "features.parquet")
+    assert sorted(df["meta_experiment"].unique()) == ["batch1", "batch2"]
+    assert not (exp_dir / "combat" / "ovwt_scores.parquet").exists()
+
+
+def test_feature_selection_without_aggregate_rejected(tmp_path_factory, tmp_path):
+    experiments = [_stage_experiment(tmp_path, "batch1", seed=42)]
+    out = _expect_failure(
+        tmp_path_factory,
+        "nf_fs_without_agg",
+        experiments,
+        run_aggregate=False,
+        run_feature_selection=True,
+    )
+    assert "run_feature_selection needs params.run_aggregate" in out
 
 
 # ---------------------------------------------------------------------------

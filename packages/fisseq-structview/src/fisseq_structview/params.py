@@ -28,7 +28,8 @@ class StructureSpec:
 
     path: pathlib.Path
     label: str | None = None
-    chain: str | None = None
+    #: The chains to paint, the first primary; ``None``: every copy of the first protein.
+    chain: tuple[str, ...] | None = None
     offset: int | None = None
 
     @property
@@ -71,7 +72,7 @@ class Params:
     gene: str | None = None
     cache: bool | str = False
     refresh: bool = False
-    chain: str | None = None
+    chain: tuple[str, ...] | None = None
     offset: int = 0
     check_wt: bool = True
     plddt: str = "auto"
@@ -197,6 +198,22 @@ def _bool(value: Any, where: str) -> bool:
     return value
 
 
+def _chains(value: Any, where: str) -> tuple[str, ...] | None:
+    """Chain names: one (``A``), comma-separated (``A,B``) or a list."""
+    if value is None:
+        return None
+    if isinstance(value, (str, int)):
+        value = str(value).split(",")
+    _check(
+        isinstance(value, Sequence) and all(isinstance(v, (str, int)) for v in value),
+        where,
+        "must be a chain name, comma-separated names or a list of names",
+    )
+    chains = tuple(str(v).strip() for v in value if str(v).strip())
+    _check(bool(chains), where, "names no chain")
+    return chains
+
+
 def _optional_str(value: Any, where: str) -> str | None:
     _check(
         value is None or isinstance(value, str),
@@ -217,11 +234,10 @@ def _structure(value: Any, where: str) -> StructureSpec:
         f"unknown key(s) {', '.join(unknown)}; valid: {', '.join(STRUCTURE_KEYS)}",
     )
     _check("path" in value, where, "needs a path")
-    chain = value.get("chain")
     return StructureSpec(
         path=pathlib.Path(value["path"]),
         label=_optional_str(value.get("label"), f"{where}.label"),
-        chain=None if chain is None else str(chain),
+        chain=_chains(value.get("chain"), f"{where}.chain"),
         offset=_int(value.get("offset"), f"{where}.offset", optional=True),
     )
 
@@ -340,7 +356,6 @@ def merge(
     )
     regions = values.get("regions") or []
     _check(isinstance(regions, list), f"{where}: regions", "must be a list of tracks")
-    chain = values.get("chain")
     return Params(
         pipeline_dir=str(values["pipeline_dir"]),
         structures=tuple(
@@ -354,7 +369,7 @@ def merge(
         gene=_optional_str(values.get("gene"), f"{where}: gene"),
         cache=cache,
         refresh=_bool(values.get("refresh", False), f"{where}: refresh"),
-        chain=None if chain is None else str(chain),
+        chain=_chains(values.get("chain"), f"{where}: chain"),
         offset=_int(values.get("offset", 0), f"{where}: offset"),
         check_wt=_bool(values.get("check_wt", True), f"{where}: check_wt"),
         plddt=values.get("plddt", "auto"),

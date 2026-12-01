@@ -35,7 +35,7 @@ clinvar: {path: annotations/clinvar.tsv, min_stars: 2}
     assert params.pipeline_dir == str(base / "data/run")
     assert params.structures == (
         StructureSpec(base / "structures/a.pdb"),
-        StructureSpec(Path("/abs/b.cif"), "B", "B", 3),
+        StructureSpec(Path("/abs/b.cif"), "B", ("B",), 3),
     )
     assert params.cache == str(base / "cache")
     assert params.clinvar == ClinvarSpec(
@@ -140,3 +140,17 @@ def test_gene(tmp_path):
     assert merge(load_params(path), {}, path).gene == "LMNA"
     assert merge(load_params(path), {"gene": "KRAS"}, path).gene == "KRAS"
     assert merge({"pipeline_dir": "r", "structures": ["a.pdb"]}, {}).gene is None
+
+
+def test_chains(tmp_path):
+    path = _write(
+        tmp_path,
+        "pipeline_dir: run\nchain: A,B\n"
+        "structures: [a.pdb, {path: b.pdb, chain: [C, 1]}, {path: c.pdb, chain: D}]\n",
+    )
+    params = merge(load_params(path), {}, path)
+    assert params.chain == ("A", "B")
+    assert [s.chain for s in params.structures] == [None, ("C", "1"), ("D",)]
+    assert merge(load_params(path), {"chain": "E"}, path).chain == ("E",)
+    with pytest.raises(ParamsError, match="chain"):
+        merge(load_params(path), {"chain": " , "}, path)

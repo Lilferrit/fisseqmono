@@ -31,7 +31,7 @@ experiments: []
 #                           a list of raw data files is inherently per-experiment.
 #   feature_allowlist_file  OPTIONAL, INPUT-stage. Falls back to the
 #   feature_blocklist_file  pipeline-wide default below when omitted; an
-#   csv_schema_scan_rows    entry's own value always wins.
+#   feature_pattern         entry's own value always wins.
 #   barcode_col             OPTIONAL, INPUT-stage: the raw names of the barcode,
 #   aa_changes_col          aa-changes and edit-distance columns, for experiments that
 #   edit_distance_col       renamed them. Same fallback rule.
@@ -54,7 +54,7 @@ experiments: []
 #       - /data/plate1/barcode_calls.parquet
 #   - batch_stem: plate2
 #     input_paths: [/data/plate2/cellprofiler_features.csv]
-#     csv_schema_scan_rows: null             # per-experiment override: scan every row
+#     feature_pattern: "^Cells_"             # per-experiment override: Cells_* features only
 #   - batch_stem: plate3
 #     input_paths: [/data/plate3/features.parquet]
 #     wt_label: silent                       # this plate's wildtype cells are "silent"
@@ -84,7 +84,8 @@ random_seed: 0
 # ── Run gates ───────────────────────────────────────────────────────────────
 # Pipeline-wide, not per-experiment.
 run_ovwt: true               # OVWT_BATCHWISE
-run_feature_selection: true  # the whole batchwise feature-selection chain
+run_aggregate: true          # stage-1 aggregates, every method (COMBAT_FEATURES reads them)
+run_feature_selection: true  # the bootstrap blocklist chain + FINALIZE (needs run_aggregate)
 run_combat: true             # COMBAT_FEATURES, COMBAT_OVWT
 
 # ── Label column, shared pipeline-wide ──────────────────────────────────────
@@ -94,14 +95,20 @@ run_combat: true             # COMBAT_FEATURES, COMBAT_OVWT
 filter_label_column: "meta_aa_changes"
 
 # ── INPUT stage ─────────────────────────────────────────────────────────────
-# Pipeline-wide defaults for the three optional per-experiment INPUT fields.
+# Pipeline-wide defaults for the optional per-experiment INPUT fields.
+#
+# INPUT reads only the identity columns below and the feature columns
+# feature_pattern (a regex) matches, as Float64; every other column of the
+# input files is never read, and no dtype is inferred. null = fisseq-common's
+# CELLPROFILER_FEATURE_PATTERN: CellProfiler measurements by category
+# (AreaShape, Intensity, Texture, Granularity, RadialDistribution, Correlation,
+# Neighbors), e.g. AreaShape_Area, Mean_Cytoplasm_Texture_..., or
+# Cells_AreaShape_Area -- not ImageNumber/ObjectNumber/Number_*/Location_*/
+# Parent_*/Children_*/Metadata_*. The allow/blocklists (fnmatch globs, one per
+# line) then narrow what it matched.
+feature_pattern: null
 feature_allowlist_file: null
 feature_blocklist_file: null
-# Rows of each CSV input_paths source scanned to infer column dtypes
-# (forwarded to polars scan_csv's infer_schema_length). null = scan every row
-# (slower, but avoids mis-inferred dtypes on sparse/late-appearing values). No
-# effect on parquet sources.
-csv_schema_scan_rows: 100
 # Raw names of the three identity columns. INPUT renames them to upBarcode /
 # aaChanges / editDistance and casts them (String / String / Int64), so an
 # experiment whose files use other names or odd dtypes overrides them in its
@@ -146,9 +153,10 @@ qc_downsample_classes: ["Synonymous", "Single Missense"]
 # stacked across experiments (one row per variant x experiment, meta_experiment naming the
 # experiment): combat/features.parquet and combat/ovwt_scores.parquet.
 #
-# COMBAT_FEATURES corrects the feature-selection chain's per-method aggregates
+# COMBAT_FEATURES corrects the stage-1 per-method aggregates
 # (feature_select_batchwise/<batch>/aggregates/: every method in feature_select_types,
-# every feature, before the blocklist), so it needs run_feature_selection; without it
+# every feature, before the blocklist), so it needs run_aggregate (not
+# run_feature_selection's bootstrap chain); without it
 # only COMBAT_OVWT runs.
 # true = correct only each experiment's location, not its scale.
 combat_mean_only: false

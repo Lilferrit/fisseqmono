@@ -35,6 +35,19 @@ FRACTION_RANGE: tuple[float, float] = (0.0, 1.0)
 #: Missing values: matplotlib's ``"0.6"`` gray, fisseqborn's default ``missing_color``.
 MISSING_GRAY = "#999999"
 
+#: Chains the scores aren't painted on (partners in a complex), one tone each, cycled in file
+#: order: muted, so they read as context next to the score colors and `MISSING_GRAY`.
+PARTNER_COLORS = (
+    "#c8b48c",  # tan
+    "#9cb98f",  # sage
+    "#b89cc0",  # mauve
+    "#d9a982",  # peach
+    "#8fb3b0",  # gray teal
+    "#b3b36b",  # olive
+    "#c99aa5",  # rose
+    "#a8a07a",  # khaki
+)
+
 #: Colors the viewer's scale is quantized into.
 N_BINS = 33
 

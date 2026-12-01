@@ -23,7 +23,8 @@ params.yaml (experiments: [...])
       ├──► OVWT_BATCHWISE  (per experiment; gated by run_ovwt)
       │            k-fold CV one-vs-wildtype scoring
       │
-      └──► Feature selection, batchwise (gated by run_feature_selection):
+      └──► Feature selection, batchwise (aggregates gated by run_aggregate,
+           the rest by run_feature_selection, which needs run_aggregate):
              AGGREGATE_FEATURE_TYPE_BATCHWISE   (per feature type;     ─┐
                                                  synonymous z-score)    │
              AGGREGATE_FEATURE_TYPE_PASSTHROUGH (per passthrough type; │

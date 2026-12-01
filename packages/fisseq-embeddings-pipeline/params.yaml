@@ -250,7 +250,8 @@ filter_label_column: "meta_aa_changes"
 
 # ── Run gates (after EMBED_CELLS) ───────────────────────────────────────────
 run_ovwt: true               # OVWT_BATCHWISE (both tracks)
-run_feature_selection: true  # the batchwise feature-selection chain (cellDINO track)
+run_aggregate: true          # stage-1 aggregates, every method (cellDINO track)
+run_feature_selection: true  # the bootstrap blocklist chain + FINALIZE (cellDINO track; needs run_aggregate)
 run_combat: true             # COMBAT_FEATURES, COMBAT_OVWT (both tracks)
 
 # ── ComBat across experiments (COMBAT_FEATURES, COMBAT_OVWT) ────────────────
@@ -264,8 +265,8 @@ run_combat: true             # COMBAT_FEATURES, COMBAT_OVWT (both tracks)
 # combat_cp_features/ for the CellProfiler track.
 #
 # COMBAT_FEATURES corrects each track's per-method aggregates (every
-# feature, before any blocklist): the cellDINO track's are the feature-selection chain's,
-# so they need run_feature_selection; the CP track's are
+# feature, before any blocklist): the cellDINO track's are stage 1's, so they need
+# run_aggregate (not run_feature_selection's bootstrap chain); the CP track's are
 # AGGREGATE_FEATURE_TYPE_CP_FEATURES' (feature_select_types_cp_features).
 # true = correct only each experiment's location, not its scale.
 combat_mean_only: false

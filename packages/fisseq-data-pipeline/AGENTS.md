@@ -32,7 +32,8 @@ params.yaml (experiments: [...])
       │              (fold scheme: params.ovwt_cv_mode,
       │               fold count/cap: params.ovwt_n_folds)
       │
-      └──► Feature selection, batchwise (params.run_feature_selection):
+      └──► Feature selection, batchwise (aggregates: params.run_aggregate; the rest:
+           params.run_feature_selection, which needs run_aggregate):
              AGGREGATE_FEATURE_TYPE_BATCHWISE   (per type; synonymous z-score)
              AGGREGATE_FEATURE_TYPE_PASSTHROUGH (per passthrough type; raw)
              GENERATE_SPLIT_BATCHWISE           (per bootstrap replicate)
@@ -44,7 +45,7 @@ params.yaml (experiments: [...])
                                        └─► FINALIZE_FEATURE_SELECT_BATCHWISE
 
    ComBat, across experiments (params.run_combat; skipped with < 2 experiments):
-      AGGREGATE_FEATURE_TYPE_BATCHWISE (every type; needs params.run_feature_selection)
+      AGGREGATE_FEATURE_TYPE_BATCHWISE (every type; needs params.run_aggregate)
         └─► COMBAT_FEATURES (all experiments) ──► combat/features.parquet
       OVWT_BATCHWISE results
         └─► COMBAT_OVWT     (all experiments) ──► combat/ovwt_scores.parquet

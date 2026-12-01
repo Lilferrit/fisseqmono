@@ -42,8 +42,8 @@ parameter. See [Configuration](configuration.md).
 | `QC_FILTER` | per experiment | always |
 | `NORMALIZE` | per experiment | always |
 | `OVWT_BATCHWISE` | per experiment | `run_ovwt` |
-| `AGGREGATE_FEATURE_TYPE_BATCHWISE` | per experiment × feature type | `run_feature_selection` |
-| `AGGREGATE_FEATURE_TYPE_PASSTHROUGH` | per experiment × passthrough type | `run_feature_selection` |
+| `AGGREGATE_FEATURE_TYPE_BATCHWISE` | per experiment × feature type | `run_aggregate` |
+| `AGGREGATE_FEATURE_TYPE_PASSTHROUGH` | per experiment × passthrough type | `run_aggregate` |
 | `GENERATE_SPLIT_BATCHWISE` | per experiment × bootstrap | `run_feature_selection` |
 | `AGGREGATE_HALF_BATCHWISE` | per experiment × bootstrap × half × feature type | `run_feature_selection` |
 | `CORRELATE_FEATURES_BATCHWISE` | per experiment × bootstrap × feature type | `run_feature_selection` |
@@ -121,8 +121,8 @@ A few conventions in `workflows/fisseq.nf` worth knowing before editing it.
 channel rather than a conditional. `channel.fromList(params.feature_select_passthrough_types)`
 is empty under the default `[]`, so `AGGREGATE_FEATURE_TYPE_PASSTHROUGH`
 simply runs zero tasks — no explicit gate needed. (The pipeline-wide run gates
-`run_ovwt` / `run_feature_selection` are the exception: they wrap whole
-subgraphs in an `if`.)
+`run_ovwt` / `run_aggregate` / `run_feature_selection` are the exception: they wrap
+whole subgraphs in an `if`.)
 
 **A `.join()` whose right side may be empty needs `remainder: true`.** The
 finalize stage joins the passthrough aggregates; with the default empty

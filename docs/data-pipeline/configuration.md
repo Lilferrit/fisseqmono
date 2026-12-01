@@ -38,7 +38,7 @@ experiments:
       - /data/plate1/barcode_calls.parquet
   - batch_stem: plate2
     input_paths: [/data/plate2/cellprofiler_features.csv]
-    csv_schema_scan_rows: null             # per-experiment override
+    feature_pattern: "^Cells_"             # per-experiment override
   - batch_stem: plate3
     input_paths: [/data/plate3/features.parquet]
 ```
@@ -51,7 +51,7 @@ An entry may set **only** these keys:
 | `input_paths` | yes | Raw CSV/parquet source files that INPUT merges. No pipeline-wide default exists — a list of raw files is inherently per-experiment. |
 | `feature_allowlist_file` | no | INPUT-stage; falls back to the pipeline-wide default. |
 | `feature_blocklist_file` | no | Likewise. |
-| `csv_schema_scan_rows` | no | Likewise. |
+| `feature_pattern` | no | Likewise. |
 | `barcode_col`, `aa_changes_col`, `edit_distance_col` | no | Likewise; the raw names of the identity columns, when an experiment renamed them. |
 | `wt_label` | no | Likewise; the aa-changes value of the experiment's wildtype cells (e.g. `"silent"`), relabelled `"WT"`. |
 
@@ -100,8 +100,9 @@ All pipeline-wide.
 | Parameter | Default | Effect when `false` |
 | --------- | ------- | ------------------- |
 | `run_ovwt` | `true` | Skips `OVWT_BATCHWISE`. |
-| `run_feature_selection` | `true` | Skips the whole batchwise feature-selection chain. |
-| `run_combat` | `true` | Skips ComBat (`COMBAT_FEATURES`, `COMBAT_OVWT`). Also skipped with fewer than two experiments. `COMBAT_FEATURES` corrects the feature-selection chain's aggregates, so it also needs `run_feature_selection`. |
+| `run_aggregate` | `true` | Skips the stage-1 aggregates (`AGGREGATE_FEATURE_TYPE_BATCHWISE`, `AGGREGATE_FEATURE_TYPE_PASSTHROUGH`). `run_feature_selection` needs them: with it on, `false` is an error. |
+| `run_feature_selection` | `true` | Skips the bootstrap feature selection: splits, half aggregates, correlations, blocklists and `FINALIZE_FEATURE_SELECT_BATCHWISE`. The stage-1 aggregates still run (`run_aggregate`), so `run_aggregate: true` with `run_feature_selection: false` gives the aggregates and ComBat alone. |
+| `run_combat` | `true` | Skips ComBat (`COMBAT_FEATURES`, `COMBAT_OVWT`). Also skipped with fewer than two experiments. `COMBAT_FEATURES` corrects the stage-1 aggregates, so it also needs `run_aggregate` (not `run_feature_selection`). |
 
 ComBat's own parameter: `combat_mean_only` (`false`; `true` corrects only each experiment's
 location). See
@@ -129,9 +130,9 @@ location). See
 
 | Parameter | Default | Meaning |
 | --------- | ------- | ------- |
+| `feature_pattern` | `null` | Regex picking the feature columns (read as Float64); every other column is never read and no dtype is inferred. `null` = CellProfiler measurements, not bookkeeping (`fisseq_common.starcall.CELLPROFILER_FEATURE_PATTERN`). See [Input](cli/input.md). |
 | `feature_allowlist_file` | `null` | Restrict to these feature columns. |
 | `feature_blocklist_file` | `null` | Drop these feature columns. |
-| `csv_schema_scan_rows` | `100` | Rows scanned to infer CSV dtypes; `null` scans every row. No effect on parquet sources. |
 | `barcode_col` | `"upBarcode"` | Raw name of the barcode column. INPUT renames it to `upBarcode` and casts it to String. |
 | `aa_changes_col` | `"aaChanges"` | Raw name of the aa-changes column; renamed to `aaChanges`, String. |
 | `edit_distance_col` | `"editDistance"` | Raw name of the edit-distance column; renamed to `editDistance` and cast to Int64 (whole-number floats and nulls are fine). |

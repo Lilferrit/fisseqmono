@@ -18,7 +18,7 @@ need; neither reads `starcall-workflow`'s tree directly. Per tile,
 `sequencing_dir`'s `{segtype}_reads{params}.csv` (by index value) and
 renames the reads table's genotype columns to `meta_barcode`/
 `meta_aa_changes`/`meta_edit_distance`; `build_tile_table` then appends,
-if `cp_features`, the tile's CellProfiler CSV (by row position, under
+if `cp_features`, the tile's CellProfiler measurements (by row position, under
 CellProfiler's own column names). The genotype column names come from
 `snakemake_config` (the `fisseq_*_col` keys phase 1 writes from the
 experiment's `barcode_col_name`/`aa_changes_col_name`/
@@ -29,7 +29,12 @@ disagree on a cell's metadata. It also reads
 `shards_manifest` (written by the same rule) for where each shard
 `EMBED_CELLS` reads is in starcall's tree. The segmentation CSV is read
 with `read_segmentation_table`, which [Cell Shards](tile_shard.md) shares,
-so the row order here and the mask label a shard was cut by can't drift. See
+so the row order here and the mask label a shard was cut by can't drift.
+Every CSV is read with `fisseq_common.starcall.scan_starcall_csv`: only the
+columns used (the segmentation table's index and `bbox_*`, the reads table's
+index and three genotype columns, the CellProfiler table's
+`CELLPROFILER_FEATURE_PATTERN` measurements as Float64), at stated dtypes,
+never inferred. See
 [Architecture](../architecture.md#cell-images-build_cell_images-output-from-starcall-workflow)
 for the full data-contract rationale.
 
@@ -56,8 +61,14 @@ Written to `output_dir`:
   `meta_barcode`, `meta_aa_changes`, `meta_edit_distance` and
   `meta_variant_class` (`fisseq_common.variant`'s class of
   `meta_aa_changes`, null where that is null). Then, only for
-  `cp_features: true` experiments, every CellProfiler column under its own
-  name (e.g. `Cells_AreaShape_Area`). Nothing else: no `bbox_*`,
+  `cp_features: true` experiments, every CellProfiler measurement
+  (`fisseq_common.starcall.CELLPROFILER_FEATURE_PATTERN`: categories
+  `AreaShape`, `Intensity`, `Texture`, `Granularity`, `RadialDistribution`,
+  `Correlation`, `Neighbors`, optionally behind `Mean_<Object>_` or
+  `<Object>_`) under its own name (e.g. `AreaShape_Area`,
+  `Mean_Cytoplasm_Intensity_MeanIntensity_GFP`), Float64. Nothing else: no CellProfiler
+  bookkeeping (`ImageNumber`, `ObjectNumber`, `Location_*`, `Number_*`,
+  `Parent_*`, `Children_*`, `Metadata_*`), no `bbox_*`,
   `crop_index`, raw genotype or other aux-table columns, and no
   `meta_batch` (`BUILD_CELL_METADATA`/`BUILD_CP_FEATURES` add it).
   Concatenated `how="diagonal_relaxed"` across tiles. A reads table whose

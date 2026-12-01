@@ -45,13 +45,12 @@ from omegaconf import MISSING, DictConfig, OmegaConf
 from fisseq_common.utils.log import setup_logging
 
 from .build_cell_images_table import (
+    BBOX_COLS,
     GenotypeColumns,
     read_segmentation_table,
     tile_cell_meta,
 )
 from .config import AppConfig
-
-_BBOX_COLS = ("bbox_x1", "bbox_y1", "bbox_x2", "bbox_y2")
 
 
 @dataclasses.dataclass
@@ -220,7 +219,7 @@ def write_tile_shard(cfg: TileShardConfig) -> int:
     output_tar.parent.mkdir(parents=True, exist_ok=True)
 
     with wds.TarWriter(str(output_tar)) as sink:
-        if len(seg) == 0:
+        if seg.height == 0:
             logging.info(
                 "No cells in %s/%s; writing an empty shard", cfg.well, cfg.tile
             )
@@ -237,21 +236,21 @@ def write_tile_shard(cfg: TileShardConfig) -> int:
 
         # Both are in the segmentation CSV's on-disk row order.
         for row, cell_meta in zip(
-            seg.itertuples(index=False), meta.iter_rows(named=True)
+            seg.iter_rows(named=True), meta.iter_rows(named=True)
         ):
-            bbox = tuple(int(getattr(row, c)) for c in _BBOX_COLS)
+            bbox = tuple(row[c] for c in BBOX_COLS)
             crop, crop_mask = crop_cell(
-                image, mask, bbox, int(row.crop_index) + 1, cfg.window
+                image, mask, bbox, row["crop_index"] + 1, cfg.window
             )
             sink.write(
                 {
-                    "__key__": f"{cfg.well}_{cfg.tile}_{int(row.tile_cell_index)}",
+                    "__key__": f"{cfg.well}_{cfg.tile}_{row['tile_cell_index']}",
                     "crop.npy": crop,
                     "mask.npy": crop_mask,
                     "meta.json": cell_meta,
                 }
             )
-    return len(seg)
+    return seg.height
 
 
 _cs = ConfigStore.instance()

@@ -101,7 +101,9 @@ def build_parser() -> argparse.ArgumentParser:
     )
     mapping = parser.add_argument_group("matching scores to the structure")
     mapping.add_argument(
-        "--chain", help="structure chain to color (default: the first protein chain)"
+        "--chain",
+        help="structure chain(s) to color, comma-separated, the first primary (default: "
+        "the first protein chain and every other copy of it)",
     )
     mapping.add_argument(
         "--offset",
@@ -173,9 +175,9 @@ def main(argv: Sequence[str] | None = None) -> None:
         except StructureError as err:
             parser.exit(2, f"error: {err}\n")
         logger.info(
-            "Structure %s: chain %s, residues %d-%d",
+            "Structure %s: chains %s, residues %d-%d",
             structure.path,
-            structure.chain,
+            ",".join(structure.painted),
             min(structure.residues),
             max(structure.residues),
         )
