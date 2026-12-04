@@ -13,7 +13,7 @@ import logging
 import pathlib
 from typing import List
 
-from fisseq_common.combat import combat_frame, pooled_synonymous, stack_batches
+from fisseq_common.combat import combat_frame, stack_batches
 from fisseq_common.global_aggregation import OVWT_SCORES
 
 from .config import CombatInput, read_batches, stage_main
@@ -57,7 +57,6 @@ def run_combat_ovwt(cfg: CombatOvwtParams) -> None:
         scores,
         label_column=cfg.label_column,
         batch_column=cfg.batch_column,
-        covariates=pooled_synonymous(cfg.label_column),
         mean_only=cfg.mean_only,
     )
     out_path = pathlib.Path(cfg.output_dir) / f"{prefix}ovwt_scores.parquet"

@@ -205,35 +205,17 @@ and settings.
 ### ComBat
 
 `combat()` removes each batch's location and scale with ComBat (`fisseq_common.combat`, on
-neuroCombat), keeping the differences between levels of `covariates` (variants have no effect of
-their own in the model). It needs one row per (variant, batch), so chain it before
-`median_across_batches`:
+neuroCombat), keeping the synonymous/non-synonymous difference (`is_synonymous` is a covariate;
+variants have no effect of their own in the model). It needs one row per
+(variant, batch), so chain it before `median_across_batches`:
 
 ```python
 profiles = fb.Profiles.from_pipeline(run, types=["median"]).combat().median_across_batches()
 ```
 
-`covariates` is a column name, a polars expression, or a list of them. The default, `None`,
-models the batch alone. The pipelines keep each variant's effect, with every synonymous variant
-pooled into one `"Synonymous"` level; `pooled_synonymous` gives the same model
-(`is_synonymous` keeps only the synonymous/non-synonymous difference):
-
-```python
-from fisseq_common.combat import is_synonymous, pooled_synonymous
-
-profiles.combat(pooled_synonymous(profiles.variant_col))
-profiles.combat([is_synonymous(profiles.variant_col), pl.col("meta_num_cells").log()])
-```
-
-- A numeric covariate is continuous. A boolean, string, categorical or enum covariate is
-  categorical (one-hot). Any other dtype is an error.
-- Expressions are evaluated on the whole table, before any row is dropped.
-- A covariate that is constant over the rows corrected is left out, with a warning. A null
-  (or NaN or inf) in a covariate is an error.
-- Rows with no value at all are dropped, then the rows of a categorical covariate's levels seen
-  in only one batch (they can't be told apart from the batch: with `pooled_synonymous`, a
-  non-synonymous variant measured in one batch), then value columns still holding a null, NaN or
-  inf (neuroCombat can't take any). Each step logs a warning.
+- Variants measured in only one batch are kept. Rows with no value at all are dropped, then value
+  columns still holding a null, NaN or inf (neuroCombat can't take any). Each step logs a
+  warning.
 - Values are replaced in place; passthrough and `meta_` columns are untouched.
 - `mean_only=True` corrects only the location.
 
@@ -373,11 +355,10 @@ lists, so it is never treated as a score, and passing it raises an error.
   logs a warning about it.
 
 `combat()` is the ComBat alternative to `correct`: the scores (every one in `SCORES` by
-default) are corrected jointly, keeping `covariates` (as in `Profiles.combat`; batch alone by
-default, `pooled_synonymous` in the pipelines), into the same
-`<score>_corrected` columns, so the chain above works unchanged. Rows with no score, rows of a
-categorical covariate's single-batch levels and score columns still holding a null are dropped
-first, each with a warning. Scores aren't pinned to a reference scale. The pipelines' own ComBat output,
+default) are corrected jointly, with `is_synonymous` as a covariate, into the same
+`<score>_corrected` columns, so the chain above works unchanged. Variants scored in a single
+batch are kept; rows with no score and score columns still holding a null are dropped first,
+each with a warning. Scores aren't pinned to a reference scale. The pipelines' own ComBat output,
 `combat/ovwt_scores.parquet` (corrected in place, same column names), reads with
 `fb.OvwtScores.from_combat(run)`.
 

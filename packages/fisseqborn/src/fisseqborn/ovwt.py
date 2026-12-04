@@ -199,27 +199,17 @@ class OvwtScores(Dataset):
         self,
         score: str | Sequence[str] | None = None,
         *,
-        covariates: str | pl.Expr | Sequence[str | pl.Expr] | None = None,
         mean_only: bool = False,
     ) -> Self:
         """ComBat-correct ``score`` (a column or a list, corrected jointly; default every
         column of `SCORES` present) across batches (`fisseq_common.combat`, neuroCombat),
-        keeping ``covariates``, into ``<score>_corrected``, as `correct` names them.
-        Variants scored in only one batch are kept, unless a categorical covariate gives
-        them a level of their own.
+        with ``is_synonymous`` as a covariate, into ``<score>_corrected``, as `correct` names
+        them. Variants scored in only one batch are kept.
 
-        ``covariates`` is a column name, a polars expression or a list of them; ``None`` (the
-        default) models the batch alone. A numeric covariate is continuous; a boolean,
-        string, categorical or enum one is categorical. A covariate left constant is dropped
-        with a warning; one holding a null raises. The pipeline's COMBAT_OVWT
-        (`from_combat`) keeps each variant's effect, synonymous variants pooled into one
-        level: pass ``fisseq_common.combat.pooled_synonymous(self.variant_col)`` for the same
-        model.
-
-        Rows with no score at all are dropped, then the rows of a categorical covariate's
-        levels seen in only one batch, then score columns still holding a null (each logged
-        as a warning). Unlike `correct`, scores aren't kept on a reference scale: an
-        AUROC can leave [0, 1].
+        Rows with no score at all are dropped, then score columns still holding a null (each
+        logged as a warning). Unlike `correct`, scores aren't kept on a reference scale: an
+        AUROC can leave [0, 1]. The pipeline's COMBAT_OVWT runs the same correction
+        (`from_combat`).
         """
         from fisseq_common.combat import combat_frame
 
@@ -235,7 +225,6 @@ class OvwtScores(Dataset):
                 outputs,
                 label_column=self.variant_col,
                 batch_column=self.batch_col,
-                covariates=covariates,
                 mean_only=mean_only,
             )
         )

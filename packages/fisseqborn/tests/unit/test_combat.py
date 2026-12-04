@@ -59,41 +59,6 @@ def test_ovwt_combat_one_score(pipeline_dir) -> None:
     assert out.df["auroc_pooled_corrected"].is_finite().all()
 
 
-def test_profiles_combat_passes_covariates(pipeline_dir) -> None:
-    from fisseq_common.combat import combat_frame, is_synonymous
-
-    profiles = fb.Profiles.from_pipeline(pipeline_dir, types=["median"])
-    syn = is_synonymous(profiles.variant_col)
-    out = profiles.combat(syn)
-    expected = combat_frame(
-        profiles.df,
-        profiles.values,
-        label_column=profiles.variant_col,
-        batch_column=profiles.batch_col,
-        covariates=syn,
-    )
-    assert out.df.equals(expected)
-    assert not out.df.equals(profiles.combat().df)
-
-
-def test_profiles_combat_takes_column_names(pipeline_dir) -> None:
-    profiles = fb.Profiles.from_pipeline(pipeline_dir, types=["median"]).variant_type()
-    by_name = profiles.combat("meta_variant_type")
-    by_expr = profiles.combat([pl.col("meta_variant_type")])
-    assert by_name.df.equals(by_expr.df)
-    assert by_name.columns == profiles.columns
-
-
-def test_ovwt_combat_passes_covariates(pipeline_dir) -> None:
-    from fisseq_common.combat import is_synonymous
-
-    scores = fb.OvwtScores.from_pipeline(pipeline_dir)
-    out = scores.combat("auroc_pooled", covariates=is_synonymous(scores.variant_col))
-    plain = scores.combat("auroc_pooled")
-    assert out.df["auroc_pooled_corrected"].is_finite().all()
-    assert not out.df.equals(plain.df)
-
-
 def _write_combat(root, name: str, df: pl.DataFrame) -> None:
     path = root / "combat" / name
     path.parent.mkdir(parents=True, exist_ok=True)

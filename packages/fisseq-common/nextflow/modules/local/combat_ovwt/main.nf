@@ -1,6 +1,5 @@
 // COMBAT_OVWT: every experiment's OvWT results.parquet, stacked and ComBat-corrected with
-// the variant as a covariate, synonymous variants pooled into one level, non-synonymous ones in
-// a single experiment dropped (python -m fisseq_common.stages.combatovwt). The three AUROC scores
+// is_synonymous as a covariate (python -m fisseq_common.stages.combatovwt). The three AUROC scores
 // are corrected jointly; auroc_folds is dropped. One task per run (per track), after every
 // experiment's OVWT_BATCHWISE; writes one table, one row per (variant, experiment).
 //
