@@ -85,6 +85,7 @@ nav:
   - 09 Cell table parity: diff-reports/09-cell-table-parity.md
   - 10 Published shards: diff-reports/10-published-shards.md
   - 11 Per-well embedding: diff-reports/11-per-well-embedding.md
+  - 14 ComBat variant covariate restored: diff-reports/14-combat-variant-covariate-restored.md
 theme:
   name: material
   palette:
