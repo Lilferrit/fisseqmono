@@ -831,7 +831,7 @@ def test_feature_selection_chain_end_to_end(tmp_path: Path, cells: CellsInput):
 
 def _ovwt_inputs(tmp_path: Path, track: str) -> CellsInput:
     """WT (one barcode, 15 cells) and M1K (two barcodes x 15 cells), separable on the first
-    feature. Sized for n_folds=3: each fold's inner train/calibration split wants comfortably
+    feature. Sized for n_folds=3: each fold's inner train/eval split wants comfortably
     more cells per (barcode, is_wt) stratum than there are folds."""
     rng = np.random.default_rng(3)
     labels = ["WT"] * 15 + ["M1K"] * 30
@@ -864,7 +864,6 @@ def _run_ovwt_cli(tmp_path: Path, cells: CellsInput, *args: str) -> Path:
         f"normalizer_file={cells.normalizer_file}",
         f"label_column={LABEL}",
         "wt_label=WT",
-        "calibrate=true",
         "min_cells=1",
         "downsample_wt=true",
         *args,
@@ -887,10 +886,8 @@ def test_ovwt_cli_scores_each_variant_against_wildtype(tmp_path: Path, track):
     row = results.row(0, named=True)
     assert row["meta_n_barcodes"] == 2
     assert row["meta_n_cells"] == 45  # the variant's cells and the wildtype's
-    assert row["auroc_pooled"] > 0.9
-    cell_scores = pl.read_parquet(output_dir / "cell_scores.parquet")
-    assert cell_scores.height == 45
-    assert cell_scores["score"].null_count() == 0
+    assert row["auroc_median_fold"] > 0.9
+    assert not (output_dir / "cell_scores.parquet").exists()
     with open(output_dir / "models.pkl", "rb") as f:
         assert len(pickle.load(f)["M1K"]) == 3
 

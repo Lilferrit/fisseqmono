@@ -786,7 +786,7 @@ class Profiles(Dataset):
         self,
         ovwt: "OvwtScores",
         *,
-        score: str = "auroc_pooled",
+        score: str = "auroc_median_fold",
         reference: Literal["synonymous", "all"] | None = "synonymous",
         rescale: bool = True,
         output_col: str = "meta_distinguishability_score",
@@ -798,7 +798,7 @@ class Profiles(Dataset):
         ``rescale=False`` uses a plain z-score, as the old global stage did) and then
         take the median across batches. Results that are already per variant (after
         `OvwtScores.per_variant`, or the ``global_scores.parquet`` that
-        ``fisseqborn-global`` writes, e.g. ``score="meta_median_auroc_pooled"``) are
+        ``fisseqborn-global`` writes, e.g. ``score="meta_median_auroc_median_fold"``) are
         joined as they are, reading ``score``.
         """
         if score not in ovwt.columns and "test_auroc" in ovwt.columns:

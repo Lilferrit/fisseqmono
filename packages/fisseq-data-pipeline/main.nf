@@ -30,7 +30,7 @@
 //     input/{batch_stem}.parquet                     INPUT output
 //     qc_filter/{batch_stem}/                        filtered_cells, barcode_counts, variants_per_barcode
 //     normalization/{batch_stem}/                    filtered_keys, normalizer
-//     ovwt_batchwise/{batch_stem}/                   results, cell_scores, models.pkl
+//     ovwt_batchwise/{batch_stem}/                   results, models.pkl
 //     feature_select_batchwise/{batch_stem}/         aggregates, passthrough_aggregates, splits,
 //                                                    correlations, blocklists, blocklist, output
 //     combat/                                        features, ovwt_scores (every experiment, stacked)

@@ -1,6 +1,6 @@
 // COMBAT_OVWT: every experiment's OvWT results.parquet, stacked and ComBat-corrected with the
-// variant as a covariate (python -m fisseq_common.stages.combatovwt). The three AUROC scores
-// are corrected jointly; auroc_folds is dropped. One task per run (per track), after every
+// variant as a covariate (python -m fisseq_common.stages.combatovwt). auroc_median_fold is
+// corrected; auroc_folds is dropped. One task per run (per track), after every
 // experiment's OVWT_BATCHWISE; writes one table, one row per (variant, experiment).
 //
 // batch_stems and results are in the same order (gatherBatches in ../functions.nf). Shared by

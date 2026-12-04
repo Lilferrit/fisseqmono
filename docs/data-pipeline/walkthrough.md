@@ -50,8 +50,8 @@ This chains every stage described in [Architecture](architecture.md):
    It publishes only the QC-passed keys and the normalizer; every later stage rebuilds the
    normalized cells from them.
 4. `OVWT_BATCHWISE` — k-fold cross-validated one-vs-wildtype scoring, per
-   experiment (`params.run_ovwt`). Each variant gets a pooled AUROC and a
-   median-of-per-barcode AUROC, and every cell gets one out-of-fold score.
+   experiment (`params.run_ovwt`). Each variant gets one test AUROC per fold
+   and their median, `auroc_median_fold`.
 5. Bootstrap feature selection (stage-1 aggregates: `params.run_aggregate`; the
    bootstrap blocklist on top of them: `params.run_feature_selection`) — see
    [Nextflow Workflow](nextflow.md#processes) for the stage breakdown. The
@@ -98,9 +98,8 @@ The results most analyses care about:
   — the per-feature-type inputs fisseqborn reads for cross-experiment
   aggregation (`aggregates/` synonymous-z-scored, `passthrough_aggregates/` raw).
 - `<pipeline_dir>/ovwt_batchwise/<batch_stem>/results.parquet` — per-variant
-  `auroc_pooled`, `auroc_median_barcode`, per-fold `auroc_folds` and
-  `auroc_median_fold`. Synonymous correction and the cross-experiment median of
-  these happen downstream in fisseqborn.
+  per-fold `auroc_folds` and their median `auroc_median_fold`. Synonymous
+  correction and the cross-experiment median happen downstream in fisseqborn.
 
 ## 5. Running individual steps
 

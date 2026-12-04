@@ -16,7 +16,7 @@ logger = logging.getLogger(__name__)
 
 #: Score columns in ``ovwt_batchwise/<batch>/results.parquet``. ``auroc_folds`` (the
 #: per-fold list) is not a score column.
-SCORES: tuple[str, ...] = ("auroc_pooled", "auroc_median_barcode", "auroc_median_fold")
+SCORES: tuple[str, ...] = ("auroc_median_fold",)
 
 #: Renames applied to the older ``results.parquet`` schema (``variant``, ``test_auroc``, ...).
 #: The variant column is renamed to the ``variant_col`` passed to `OvwtScores.from_pipeline`.
@@ -49,7 +49,7 @@ class OvwtScores(Dataset):
     the per-batch scores straight to `Profiles.distinguishability`, which does both:
 
     >>> scores = fb.OvwtScores.from_pipeline(run_dir)
-    >>> scores.correct("auroc_pooled").per_variant("auroc_pooled_corrected")
+    >>> scores.correct().per_variant("auroc_median_fold_corrected")
     >>> profiles.distinguishability(scores)
 
     Parameters
@@ -93,9 +93,10 @@ class OvwtScores(Dataset):
         (``"user@host:/path"``, with ``cache`` and ``refresh``), ``layout`` and
         ``track`` are handled as in `Profiles.from_pipeline`.
 
-        Columns are those the pipeline writes: ``auroc_pooled``,
-        ``auroc_median_barcode``, ``auroc_median_fold``, the per-fold ``auroc_folds``
-        list, ``meta_n_barcodes`` and ``meta_n_cells``.
+        Columns are those the pipeline writes: ``auroc_median_fold``, the per-fold
+        ``auroc_folds`` list, ``meta_n_barcodes`` and ``meta_n_cells``. Earlier runs also
+        wrote ``auroc_pooled`` and ``auroc_median_barcode``; pass them as ``score=`` to use
+        them.
 
         Older runs (e.g. 2026-08-10) wrote ``variant``, ``train_auroc`` / ``val_auroc`` /
         ``test_auroc``, ``meta_num_cells`` and ``meta_barcode_num_unique``. They are
@@ -325,7 +326,7 @@ class OvwtScores(Dataset):
 
     def per_variant(
         self,
-        score: str | Sequence[str] = "auroc_pooled",
+        score: str | Sequence[str] = "auroc_median_fold",
         *,
         agg: Literal["median", "mean"] = "median",
         n_col: str = "meta_n_experiments",

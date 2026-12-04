@@ -597,7 +597,7 @@ class Dataset:
         Parameters
         ----------
         score : str
-            Numeric score column, e.g. ``"auroc_pooled_corrected"`` after
+            Numeric score column, e.g. ``"auroc_median_fold_corrected"`` after
             `OvwtScores.per_variant`, or ``"meta_distinguishability_score"``.
         direction : {"auto", "lower_pathogenic", "higher_pathogenic", "both"}
             Which end of the score is pathogenic. ``"auto"`` compares the control means

@@ -45,9 +45,7 @@ def _results(values: np.ndarray) -> pl.DataFrame:
     return pl.DataFrame(
         {
             "meta_aa_changes": [f"p.V{i}A" for i in range(len(values))],
-            "auroc_pooled": scores[:, 0],
-            "auroc_median_barcode": scores[:, 1],
-            "auroc_median_fold": scores[:, 2],
+            "auroc_median_fold": scores[:, 0],
             "auroc_folds": [list(row) for row in scores],
             "meta_n_cells": np.arange(len(values), dtype=np.int64) + 100,
             "meta_n_barcodes": np.full(len(values), 3, dtype=np.int64),
@@ -95,7 +93,7 @@ def test_combat_ovwt_corrects_the_scores_and_drops_the_fold_list(
     )
     out = pl.read_parquet(tmp_path / "out" / "ovwt_scores.parquet")
     assert "auroc_folds" not in out.columns
-    assert {"auroc_pooled", "meta_n_cells", "meta_experiment"} <= set(out.columns)
+    assert {"auroc_median_fold", "meta_n_cells", "meta_experiment"} <= set(out.columns)
     raw = pl.concat(
         [
             pl.read_parquet(f).with_columns(meta_experiment=pl.lit(n))
@@ -104,11 +102,11 @@ def test_combat_ovwt_corrects_the_scores_and_drops_the_fold_list(
     )
     joined = out.join(raw, on=["meta_aa_changes", "meta_experiment"], suffix="_raw")
     assert (joined["meta_n_cells"] == joined["meta_n_cells_raw"]).all()
-    assert not np.allclose(joined["auroc_pooled"], joined["auroc_pooled_raw"])
+    assert not np.allclose(joined["auroc_median_fold"], joined["auroc_median_fold_raw"])
 
 
 def test_combat_ovwt_drops_variants_with_no_score(tmp_path: Path) -> None:
-    """A variant OvWT skipped in one experiment (every score null) loses that row; left in
+    """A variant OvWT skipped in one experiment (its score null) loses that row; left in
     two experiments it is still corrected."""
 
     def make(values: np.ndarray) -> pl.DataFrame:
@@ -116,9 +114,8 @@ def test_combat_ovwt_drops_variants_with_no_score(tmp_path: Path) -> None:
         return df.with_columns(
             pl.when(pl.col("meta_aa_changes") == "p.V0A")
             .then(None)
-            .otherwise(pl.col(s))
-            .alias(s)
-            for s in ("auroc_pooled", "auroc_median_barcode", "auroc_median_fold")
+            .otherwise(pl.col("auroc_median_fold"))
+            .alias("auroc_median_fold")
         )
 
     files, names = _write_batches(tmp_path, _results)
@@ -135,7 +132,7 @@ def test_combat_ovwt_drops_variants_with_no_score(tmp_path: Path) -> None:
     v0 = out.filter(pl.col("meta_aa_changes") == "p.V0A")
     assert sorted(v0["meta_experiment"]) == ["T2_R1", "T3_R1"]
     assert out.height == 59
-    assert out["auroc_pooled"].is_finite().all()
+    assert out["auroc_median_fold"].is_finite().all()
 
 
 def test_mismatched_lists_are_an_error(tmp_path: Path) -> None:

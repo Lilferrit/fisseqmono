@@ -53,8 +53,8 @@ Both pipelines write the same per-experiment layout:
     passthrough_aggregates/<type>.parquet  # KSnegLogP, AUROCnegLogP (raw)
     blocklists/<type>.parquet              # feature, median_r, feature_ok (= median_r >= min_correlation)
     output.parquet                         # per-batch selected profile + meta_num_cells etc.
-  ovwt_batchwise/<batch>/results.parquet   # auroc_pooled, auroc_median_barcode, auroc_folds,
-                                           #   auroc_median_fold, meta_n_barcodes, meta_n_cells
+  ovwt_batchwise/<batch>/results.parquet   # auroc_folds, auroc_median_fold,
+                                           #   meta_n_barcodes, meta_n_cells
 ```
 
 In the embeddings pipeline the features are the `emb_NNNN` dimensions, so the aggregate columns
@@ -331,14 +331,16 @@ Every dataset has these methods. They read the `meta_aa_changes` labels:
 ```python
 scores = fb.OvwtScores.from_pipeline(run)       # one row per (variant, batch)
 per_variant = (scores
-    .correct("auroc_pooled")                     # -> auroc_pooled_corrected
-    .per_variant("auroc_pooled_corrected"))      # median across batches
+    .correct()                                   # -> auroc_median_fold_corrected
+    .per_variant("auroc_median_fold_corrected")) # median across batches
 ```
 
 `correct` takes one score column or a list. By default it corrects every score in
-`fb.ovwt.SCORES` that is present: `auroc_pooled`, `auroc_median_barcode` and `auroc_median_fold`.
-Each score `<score>` gets its own `<score>_corrected` column. `auroc_folds` holds the per-fold
-lists, so it is never treated as a score, and passing it raises an error.
+`fb.ovwt.SCORES` that is present, which is `auroc_median_fold`. Each score `<score>` gets its
+own `<score>_corrected` column. Runs from before
+[report 15](../diff-reports/15-ovwt-median-fold-only.md) also have `auroc_pooled` and
+`auroc_median_barcode`; pass them by name to use them. `auroc_folds` holds the per-fold lists,
+so it is never treated as a score, and passing it raises an error.
 
 - With `rescale=True` (the default), `correct` shifts and scales each batch so that the mean and
   standard deviation of its synonymous variants equal the median of those statistics across
@@ -370,7 +372,7 @@ for you. It also joins per-variant scores as they are. For example, it can read 
 
 ```python
 global_scores = fb.OvwtScores.read("global/ovwt_distinguishability/global_scores.parquet")  # data pipeline
-profiles.distinguishability(global_scores, score="meta_median_auroc_pooled")
+profiles.distinguishability(global_scores, score="meta_median_auroc_median_fold")
 ```
 
 `Profiles.from_global` and `OvwtScores.from_global` still read the `global/` directory of older runs.

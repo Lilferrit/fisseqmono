@@ -12,12 +12,12 @@ It needs no JAX and does not depend on the [upstream code](https://github.com/ro
 import fisseqborn as fb
 
 cal = (fb.OvwtScores.from_pipeline(run)
-         .correct("auroc_pooled")
-         .per_variant("auroc_pooled_corrected")
+         .correct("auroc_median_fold")
+         .per_variant("auroc_median_fold_corrected")
          .variant_type()
          .gnomad(gene="LMNA", cache=True)       # from the gnomAD API, cached
          .clinvar("annotated.tsv", cache=True)  # variant-annotation output; or none to download
-         .excalibr("auroc_pooled_corrected"))
+         .excalibr("auroc_median_fold_corrected"))
 
 cal.df             # + meta_excalibr_group, _groups, _lr, _posterior, _points, _oob
 cal.calibration    # the fitted Calibration

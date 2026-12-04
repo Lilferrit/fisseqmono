@@ -1,6 +1,6 @@
 """Unit tests for the k-fold cross-validated OVWT_BATCHWISE stage.
 
-Fixture sizing note: the inner 80/20 train/calibration split
+Fixture sizing note: the inner 80/20 train/eval split
 (``split_indices_stratified``) runs *inside* each outer fold, so a
 ``(barcode, is_wt)`` stratum wants comfortably more than ``n_folds`` members
 for the folds to carry a real signal. Undersized fixtures used to send every
@@ -82,7 +82,6 @@ def _cfg(**overrides) -> OvwtParams:
         label_column=LABEL,
         wt_label=WT,
         n_folds=3,
-        calibrate=True,
         min_cells=None,
         downsample_wt=False,
         random_seed=0,
@@ -96,7 +95,6 @@ def test_config_defaults():
     cfg = OvwtParams(output_dir="o")
     assert cfg.wt_label == "WT"
     assert cfg.n_folds == 5
-    assert cfg.calibrate is True
     assert cfg.min_cells == 250
     assert cfg.downsample_wt is True
     assert cfg.label_column == "meta_aa_changes"
@@ -218,85 +216,40 @@ def test_stratification_key_never_merges_across_wt_boundary():
 
 
 def test_ovwt_batchwise_output_columns():
-    results, cell_scores, models = ovwt_batchwise(_cells().lazy(), _cfg())
+    results, models = ovwt_batchwise(_cells().lazy(), _cfg())
     assert results.columns == [
         LABEL,
-        "auroc_pooled",
-        "auroc_median_barcode",
         "auroc_folds",
         "auroc_median_fold",
         "meta_n_barcodes",
         "meta_n_cells",
     ]
-    assert "score" in cell_scores.columns
-    assert "meta_variant_scored_against" in cell_scores.columns
-    # cell_scores carries metadata only -- no feature columns leak through
-    assert all(c.startswith("meta_") or c == "score" for c in cell_scores.columns)
     assert set(models) == {"M1K", "A1A"}
 
 
 def test_normal_variant_survives():
     """Guards the fixture-too-small failure mode described in the module docstring."""
-    results, _, models = ovwt_batchwise(_cells().lazy(), _cfg())
+    results, models = ovwt_batchwise(_cells().lazy(), _cfg())
     assert len(results) == 2
     assert models
 
 
-def test_ovwt_batchwise_no_nans_in_oof_scores():
-    """StratifiedKFold partitions, so every cell is scored exactly once."""
-    _, cell_scores, _ = ovwt_batchwise(_cells().lazy(), _cfg())
-    assert cell_scores.get_column("score").is_nan().sum() == 0
-    assert cell_scores.get_column("score").null_count() == 0
-
-
-def test_ovwt_batchwise_scores_every_cell_once_per_variant():
-    df = _cells()
-    _, cell_scores, _ = ovwt_batchwise(df.lazy(), _cfg())
-    for variant in ("M1K", "A1A"):
-        subset = cell_scores.filter(pl.col("meta_variant_scored_against") == variant)
-        expected = len(df.filter(pl.col(LABEL).is_in([variant, WT])))
-        assert len(subset) == expected
-
-
 def test_ovwt_batchwise_one_model_per_fold():
     cfg = _cfg(n_folds=3)
-    _, _, models = ovwt_batchwise(_cells().lazy(), cfg)
+    _, models = ovwt_batchwise(_cells().lazy(), cfg)
     for fold_models in models.values():
         assert len(fold_models) == cfg.n_folds
 
 
-def test_ovwt_batchwise_calibrators_present_when_enabled():
-    _, _, models = ovwt_batchwise(_cells().lazy(), _cfg(calibrate=True))
-    for fold_models in models.values():
-        assert all(calibrator is not None for _, calibrator in fold_models)
-
-
-def test_ovwt_batchwise_no_calibrators_when_disabled():
-    _, _, models = ovwt_batchwise(_cells().lazy(), _cfg(calibrate=False))
-    for fold_models in models.values():
-        assert all(calibrator is None for _, calibrator in fold_models)
-
-
-def test_ovwt_batchwise_recovers_separable_signal():
-    """A well-separated variant should score near 1."""
-    results, _, _ = ovwt_batchwise(_cells().lazy(), _cfg())
-    assert results.get_column("auroc_pooled").min() > 0.9
-
-
 def test_ovwt_batchwise_barcode_counts_are_per_variant():
-    results, _, _ = ovwt_batchwise(_cells(barcodes_per_variant=2).lazy(), _cfg())
+    results, _ = ovwt_batchwise(_cells(barcodes_per_variant=2).lazy(), _cfg())
     # meta_n_barcodes counts the variant's OWN barcodes, not the WT ones
     assert set(results.get_column("meta_n_barcodes").to_list()) == {2}
 
 
-def test_ovwt_batchwise_median_barcode_auroc_is_not_null():
-    results, _, _ = ovwt_batchwise(_cells().lazy(), _cfg())
-    assert results.get_column("auroc_median_barcode").null_count() == 0
-
-
 def test_ovwt_batchwise_one_fold_auroc_per_fold():
     cfg = _cfg(n_folds=3)
-    results, _, models = ovwt_batchwise(_cells().lazy(), cfg)
+    results, models = ovwt_batchwise(_cells().lazy(), cfg)
     assert results.schema["auroc_folds"] == pl.List(pl.Float64)
     for row in results.iter_rows(named=True):
         assert len(row["auroc_folds"]) == cfg.n_folds
@@ -304,14 +257,14 @@ def test_ovwt_batchwise_one_fold_auroc_per_fold():
 
 
 def test_ovwt_batchwise_median_fold_is_median_of_fold_aurocs():
-    results, _, _ = ovwt_batchwise(_cells().lazy(), _cfg())
+    results, _ = ovwt_batchwise(_cells().lazy(), _cfg())
     for row in results.iter_rows(named=True):
         defined = [a for a in row["auroc_folds"] if a is not None]
         assert row["auroc_median_fold"] == pytest.approx(float(np.median(defined)))
 
 
 def test_ovwt_batchwise_median_fold_recovers_separable_signal():
-    results, _, _ = ovwt_batchwise(_cells().lazy(), _cfg())
+    results, _ = ovwt_batchwise(_cells().lazy(), _cfg())
     assert results.get_column("auroc_median_fold").min() > 0.9
 
 
@@ -329,7 +282,7 @@ def test_single_class_fold_is_null_not_fatal(monkeypatch):
         return real_safe_auroc(is_wt, scores)
 
     monkeypatch.setattr(ovwt_mod, "_safe_auroc", _first_fold_undefined)
-    results, _, _ = ovwt_batchwise(_cells().lazy(), _cfg(n_folds=3))
+    results, _ = ovwt_batchwise(_cells().lazy(), _cfg(n_folds=3))
     first = results.row(0, named=True)
     assert first["auroc_folds"][0] is None
     assert first["auroc_median_fold"] == pytest.approx(
@@ -341,15 +294,15 @@ def test_all_folds_undefined_gives_null_median(monkeypatch):
     import fisseq_common.stages.ovwt as ovwt_mod
 
     monkeypatch.setattr(ovwt_mod, "_safe_auroc", lambda is_wt, scores: None)
-    results, _, _ = ovwt_batchwise(_cells().lazy(), _cfg())
+    results, _ = ovwt_batchwise(_cells().lazy(), _cfg())
     assert results.schema["auroc_median_fold"] == pl.Float64
     assert results.schema["auroc_folds"] == pl.List(pl.Float64)
     assert results.get_column("auroc_median_fold").null_count() == len(results)
 
 
 def test_ovwt_batchwise_is_reproducible():
-    a, _, _ = ovwt_batchwise(_cells().lazy(), _cfg(random_seed=5))
-    b, _, _ = ovwt_batchwise(_cells().lazy(), _cfg(random_seed=5))
+    a, _ = ovwt_batchwise(_cells().lazy(), _cfg(random_seed=5))
+    b, _ = ovwt_batchwise(_cells().lazy(), _cfg(random_seed=5))
     assert a.sort(LABEL).equals(b.sort(LABEL))
 
 
@@ -360,7 +313,7 @@ def test_rare_barcode_variant_is_scored_not_skipped():
     and get dropped. It now trains: singleton strata go to the train half.
     """
     df = _cells(variants={"GOOD": 15, "TINY": 1}, barcodes_per_variant=2)
-    results, _, models = ovwt_batchwise(df.lazy(), _cfg())
+    results, models = ovwt_batchwise(df.lazy(), _cfg())
     labels = results.get_column(LABEL).to_list()
     assert "GOOD" in labels
     assert "TINY" in labels
@@ -381,39 +334,33 @@ def test_variant_failure_is_isolated_not_fatal(monkeypatch):
     monkeypatch.setattr(ovwt_mod, "train_binary_xgboost", _fail_on_small_variant)
 
     df = _cells(variants={"GOOD": 15, "TINY": 3}, barcodes_per_variant=2)
-    results, _, models = ovwt_batchwise(df.lazy(), _cfg())
+    results, models = ovwt_batchwise(df.lazy(), _cfg())
     labels = results.get_column(LABEL).to_list()
     assert "GOOD" in labels
     assert "TINY" not in labels
     assert "TINY" not in models
 
 
-def test_all_variants_filtered_out_yields_empty_but_typed_frames():
+def test_all_variants_filtered_out_yields_empty_but_typed_frame():
     df = _cells(variants={"M1K": 15})
-    results, cell_scores, models = ovwt_batchwise(df.lazy(), _cfg(min_cells=10_000))
+    results, models = ovwt_batchwise(df.lazy(), _cfg(min_cells=10_000))
     assert len(results) == 0
-    assert len(cell_scores) == 0
     assert models == {}
     assert results.columns == [
         LABEL,
-        "auroc_pooled",
-        "auroc_median_barcode",
         "auroc_folds",
         "auroc_median_fold",
         "meta_n_barcodes",
         "meta_n_cells",
     ]
-    assert results.schema["auroc_pooled"] == pl.Float64
     assert results.schema["auroc_folds"] == pl.List(pl.Float64)
     assert results.schema["auroc_median_fold"] == pl.Float64
-    assert cell_scores.schema["score"] == pl.Float64
-    assert cell_scores.schema["meta_variant_scored_against"] == pl.String
 
 
 def test_predict_binary_returns_one_score_per_row():
     df = _cells()
-    _, _, models = ovwt_batchwise(df.lazy(), _cfg())
-    model, _ = models["M1K"][0]
+    _, models = ovwt_batchwise(df.lazy(), _cfg())
+    model = models["M1K"][0]
     subset = df.filter(pl.col(LABEL).is_in(["M1K", WT]))
     features = subset.select([LABEL, "Intensity_Mean", "Texture_Var"])
     scores = predict_binary(features, model, LABEL, WT)
@@ -423,8 +370,8 @@ def test_predict_binary_returns_one_score_per_row():
 def test_predict_binary_scores_wildtype_higher():
     """Models predict P(wildtype), so WT rows must score above variant rows."""
     df = _cells()
-    _, _, models = ovwt_batchwise(df.lazy(), _cfg())
-    model, _ = models["M1K"][0]
+    _, models = ovwt_batchwise(df.lazy(), _cfg())
+    model = models["M1K"][0]
     subset = df.filter(pl.col(LABEL).is_in(["M1K", WT]))
     features = subset.select([LABEL, "Intensity_Mean", "Texture_Var"])
     scores = predict_binary(features, model, LABEL, WT)
@@ -622,14 +569,14 @@ def test_unknown_cv_mode_raises():
 def test_holdout_n_folds_above_barcode_count_gives_one_fold_per_barcode():
     """n_folds caps rather than fixes: 3 barcodes under n_folds=99 -> 3 folds."""
     cells = _cells(barcodes_per_variant=3)
-    _, _, models = ovwt_batchwise(cells.lazy(), _holdout_cfg(n_folds=99))
+    _, models = ovwt_batchwise(cells.lazy(), _holdout_cfg(n_folds=99))
     assert models
     assert all(len(folds) == 3 for folds in models.values())
 
 
 def test_holdout_one_fold_auroc_per_barcode():
     cells = _cells(barcodes_per_variant=3)
-    results, _, _ = ovwt_batchwise(cells.lazy(), _holdout_cfg())
+    results, _ = ovwt_batchwise(cells.lazy(), _holdout_cfg())
     assert len(results) > 0
     assert all(len(folds) == 3 for folds in results.get_column("auroc_folds"))
     assert results.get_column("auroc_median_fold").null_count() == 0
@@ -638,19 +585,9 @@ def test_holdout_one_fold_auroc_per_barcode():
 def test_holdout_n_folds_caps_the_model_count():
     """Below the barcode count, n_folds fixes the fold count exactly."""
     cells = _cells(barcodes_per_variant=4)
-    _, _, models = ovwt_batchwise(cells.lazy(), _holdout_cfg(n_folds=2))
+    _, models = ovwt_batchwise(cells.lazy(), _holdout_cfg(n_folds=2))
     assert models
     assert all(len(folds) == 2 for folds in models.values())
-
-
-def test_holdout_grouped_run_scores_every_cell_exactly_once():
-    cells = _cells(barcodes_per_variant=4)
-    results, cell_scores, _ = ovwt_batchwise(cells.lazy(), _holdout_cfg(n_folds=2))
-    for variant in results.get_column(LABEL).to_list():
-        scored = cell_scores.filter(pl.col("meta_variant_scored_against") == variant)
-        assert len(scored) == len(cells.filter(pl.col(LABEL).is_in([variant, WT])))
-        assert scored.get_column("score").null_count() == 0
-        assert not np.isnan(scored.get_column("score").to_numpy()).any()
 
 
 def test_null_n_folds_rejected_under_kfold():
@@ -663,39 +600,24 @@ def test_n_folds_below_two_rejected():
         ovwt_batchwise(_cells().lazy(), _cfg(n_folds=1))
 
 
-def test_holdout_scores_every_cell_exactly_once_per_variant():
-    cells = _cells(barcodes_per_variant=3)
-    results, cell_scores, _ = ovwt_batchwise(cells.lazy(), _holdout_cfg())
-    assert len(results) == 2
-    for variant in results.get_column(LABEL).to_list():
-        scored = cell_scores.filter(pl.col("meta_variant_scored_against") == variant)
-        n_expected = len(cells.filter(pl.col(LABEL).is_in([variant, WT])))
-        assert len(scored) == n_expected
-        assert scored.get_column("score").null_count() == 0
-        assert not np.isnan(scored.get_column("score").to_numpy()).any()
-
-
 def test_holdout_recovers_separable_signal():
     """The synthetic variants sit far from WT, so barcode holdout should still separate them."""
-    results, _, _ = ovwt_batchwise(
-        _cells(barcodes_per_variant=3).lazy(), _holdout_cfg()
-    )
-    assert results.get_column("auroc_pooled").min() > 0.7
-    assert results.get_column("auroc_median_barcode").min() > 0.7
+    results, _ = ovwt_batchwise(_cells(barcodes_per_variant=3).lazy(), _holdout_cfg())
+    assert results.get_column("auroc_median_fold").min() > 0.7
 
 
 def test_holdout_output_schema_matches_kfold():
     cells = _cells(barcodes_per_variant=3)
-    kfold, _, _ = ovwt_batchwise(cells.lazy(), _cfg())
-    holdout, _, _ = ovwt_batchwise(cells.lazy(), _holdout_cfg())
+    kfold, _ = ovwt_batchwise(cells.lazy(), _cfg())
+    holdout, _ = ovwt_batchwise(cells.lazy(), _holdout_cfg())
     assert kfold.columns == holdout.columns
     assert kfold.schema == holdout.schema
 
 
 def test_holdout_is_reproducible_end_to_end():
     cells = _cells(barcodes_per_variant=3)
-    a, _, _ = ovwt_batchwise(cells.lazy(), _holdout_cfg())
-    b, _, _ = ovwt_batchwise(cells.lazy(), _holdout_cfg())
+    a, _ = ovwt_batchwise(cells.lazy(), _holdout_cfg())
+    b, _ = ovwt_batchwise(cells.lazy(), _holdout_cfg())
     assert a.equals(b)
 
 
@@ -717,7 +639,7 @@ def test_holdout_skips_single_barcode_variant_without_losing_peers(caplog):
         ]
     )
     with caplog.at_level(logging.WARNING):
-        results, _, models = ovwt_batchwise(cells.lazy(), _holdout_cfg())
+        results, models = ovwt_batchwise(cells.lazy(), _holdout_cfg())
     labels = results.get_column(LABEL).to_list()
     assert "SOLO" not in labels
     assert "SOLO" not in models
@@ -732,11 +654,8 @@ def test_logs_progress_per_variant_and_per_fold(caplog, cv_mode):
     assert f"cv_mode={cv_mode}" in caplog.text
     assert "[1/2]" in caplog.text and "[2/2]" in caplog.text
     assert "fold 0" in caplog.text
-    assert (
-        "train=" in caplog.text and "calib=" in caplog.text and "test=" in caplog.text
-    )
-    assert "done: pooled=" in caplog.text
-    assert "median_barcode=" in caplog.text
+    assert "train=" in caplog.text and "eval=" in caplog.text and "test=" in caplog.text
+    assert "done: median_fold=" in caplog.text
 
 
 def test_holdout_fold_log_names_the_held_out_barcode(caplog):

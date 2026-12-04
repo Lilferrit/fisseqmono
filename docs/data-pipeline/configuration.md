@@ -82,7 +82,7 @@ random_seed: 0
 
 This is the only seed in the pipeline. Every stochastic step derives from it:
 QC pseudo-variant downsampling, the feature-selection bootstrap splits and their
-wildtype subsampling, OvWT's fold shuffle / inner calibration split / XGBoost
+wildtype subsampling, OvWT's fold shuffle / inner train/eval split / XGBoost
 `seed`. Changing it moves all of them coherently.
 
 Stages that must differ from one another derive a fixed offset rather than
@@ -158,7 +158,6 @@ location). See
 | `ovwt_wt_label` | `"WT"` | Label identifying wildtype cells. |
 | `ovwt_cv_mode` | `"kfold"` | Fold scheme: `"kfold"` or `"barcode_holdout"`. |
 | `ovwt_n_folds` | `5` | Cross-validation folds per variant. Under `"kfold"` the fold count outright; under `"barcode_holdout"` a cap — the variant's barcodes are packed into at most this many cell-count-balanced groups, one held out per fold. `null` = one fold per barcode, and is an error under `"kfold"`. |
-| `ovwt_calibrate` | `true` | Per-fold sigmoid (Platt) calibration. |
 | `ovwt_min_cells` | `250` | Minimum cells for a variant to be scored; wildtype always kept. `null` disables. |
 | `ovwt_downsample_wt` | `true` | Barcode-proportional wildtype downsampling to the largest remaining variant group. |
 

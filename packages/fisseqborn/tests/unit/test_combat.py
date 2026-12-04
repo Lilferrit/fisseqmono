@@ -45,20 +45,21 @@ def test_profiles_combat_drops_single_batch_variants(pipeline_dir, caplog) -> No
 def test_ovwt_combat_writes_corrected_columns(pipeline_dir) -> None:
     scores = fb.OvwtScores.from_pipeline(pipeline_dir)
     out = scores.combat()
-    for s in ("auroc_pooled", "auroc_median_barcode", "auroc_median_fold"):
-        assert f"{s}_corrected" in out.columns
-        assert s in out.columns
+    assert "auroc_median_fold_corrected" in out.columns
+    assert "auroc_median_fold" in out.columns
     assert out.df.height == len(PIPELINE_VARIANTS) * len(PIPELINE_BATCHES)
     # chains like correct() does
-    per_variant = out.per_variant("auroc_pooled_corrected")
+    per_variant = out.per_variant("auroc_median_fold_corrected")
     assert per_variant.df.height == len(PIPELINE_VARIANTS)
 
 
 def test_ovwt_combat_one_score(pipeline_dir) -> None:
-    out = fb.OvwtScores.from_pipeline(pipeline_dir).combat("auroc_pooled")
-    assert "auroc_pooled_corrected" in out.columns
-    assert "auroc_median_barcode_corrected" not in out.columns
-    assert out.df["auroc_pooled_corrected"].is_finite().all()
+    scores = fb.OvwtScores.from_pipeline(pipeline_dir)
+    two = scores.with_columns(auroc_pooled=pl.col("auroc_median_fold") * 2)
+    out = two.combat("auroc_median_fold")
+    assert "auroc_median_fold_corrected" in out.columns
+    assert "auroc_pooled_corrected" not in out.columns
+    assert out.df["auroc_median_fold_corrected"].is_finite().all()
 
 
 def _write_combat(root, name: str, df: pl.DataFrame) -> None:

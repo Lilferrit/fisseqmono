@@ -93,7 +93,7 @@ class AppConfig:
         The one seed every stochastic pipeline stage reads from -- QC
         pseudo-variant downsampling, the feature-selection bootstrap splits and
         their wildtype subsampling, OvWT's ``StratifiedKFold`` shuffle / inner
-        calibration split / XGBoost ``seed``, PCA's solver, and UMAP's fit.
+        train/eval split / XGBoost ``seed``, PCA's solver, and UMAP's fit.
         Defaults to ``0``.
 
         Never add a stage-local ``random_state``/``seed`` field to a config

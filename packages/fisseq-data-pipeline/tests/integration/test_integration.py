@@ -260,7 +260,6 @@ def test_ovwt_batchwise_outputs(pipeline_outputs, batch_stem):
     exp_dir, _ = pipeline_outputs
     d = exp_dir / "ovwt_batchwise" / batch_stem
     assert (d / "results.parquet").exists()
-    assert (d / "cell_scores.parquet").exists()
     assert (d / "models.pkl").exists()
 
 
@@ -270,8 +269,6 @@ def test_ovwt_results_schema(pipeline_outputs, batch_stem):
     df = pl.read_parquet(exp_dir / "ovwt_batchwise" / batch_stem / "results.parquet")
     assert df.columns == [
         "meta_aa_changes",
-        "auroc_pooled",
-        "auroc_median_barcode",
         "auroc_folds",
         "auroc_median_fold",
         "meta_n_barcodes",
@@ -284,28 +281,9 @@ def test_ovwt_results_schema(pipeline_outputs, batch_stem):
 def test_ovwt_aurocs_in_unit_interval(pipeline_outputs, batch_stem):
     exp_dir, _ = pipeline_outputs
     df = pl.read_parquet(exp_dir / "ovwt_batchwise" / batch_stem / "results.parquet")
-    for col in ("auroc_pooled", "auroc_median_barcode", "auroc_median_fold"):
-        vals = df[col].drop_nulls()
-        assert vals.min() >= 0.0
-        assert vals.max() <= 1.0
-
-
-@pytest.mark.parametrize("batch_stem", ["batch1", "batch2"])
-def test_ovwt_cell_scores_every_cell_scored_once(pipeline_outputs, batch_stem):
-    """
-    K-fold CV partitions, so every cell carries exactly one out-of-fold score
-    per variant it was scored against -- no nulls, no NaNs.
-    """
-    exp_dir, _ = pipeline_outputs
-    df = pl.read_parquet(
-        exp_dir / "ovwt_batchwise" / batch_stem / "cell_scores.parquet"
-    )
-    assert "score" in df.columns
-    assert "meta_variant_scored_against" in df.columns
-    assert df["score"].null_count() == 0
-    assert df["score"].is_nan().sum() == 0
-    # Metadata only -- no feature columns leak into cell_scores.
-    assert all(c.startswith("meta_") or c == "score" for c in df.columns)
+    vals = df["auroc_median_fold"].drop_nulls()
+    assert vals.min() >= 0.0
+    assert vals.max() <= 1.0
 
 
 @pytest.mark.parametrize("batch_stem", ["batch1", "batch2"])
@@ -366,23 +344,19 @@ def test_ovwt_barcode_holdout_mode(tmp_path_factory, n_folds):
             assert barcode_counts[variant] > n_folds, variant
             assert len(fold_models) == n_folds, variant
 
-    # Every cell still carries exactly one out-of-fold score.
-    cell_scores = pl.read_parquet(ovwt_dir / "cell_scores.parquet")
-    assert cell_scores["score"].null_count() == 0
-    assert cell_scores["score"].is_nan().sum() == 0
-
-    aurocs = results.get_column("auroc_pooled").to_list()
+    aurocs = results.get_column("auroc_median_fold").drop_nulls().to_list()
     assert all(0.0 <= a <= 1.0 for a in aurocs)
 
 
 def test_no_removed_ovwt_artifacts(pipeline_outputs):
-    """The old split-index and feature-importance outputs are gone."""
+    """The old split-index, feature-importance and per-cell score outputs are gone."""
     exp_dir, _ = pipeline_outputs
     d = exp_dir / "ovwt_batchwise" / "batch1"
     for gone in (
         "test_index.parquet",
         "train_index.parquet",
         "feature_importance.parquet",
+        "cell_scores.parquet",
     ):
         assert not (d / gone).exists()
 
@@ -426,7 +400,7 @@ def test_combat_ovwt_drops_the_fold_list(pipeline_outputs):
     exp_dir, _ = pipeline_outputs
     df = pl.read_parquet(exp_dir / "combat" / "ovwt_scores.parquet")
     assert "auroc_folds" not in df.columns
-    assert "auroc_pooled" in df.columns
+    assert "auroc_median_fold" in df.columns
 
 
 # ---------------------------------------------------------------------------

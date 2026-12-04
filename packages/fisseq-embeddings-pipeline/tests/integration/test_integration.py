@@ -121,7 +121,6 @@ _EXTRA_PARAMS = {
     "edit_distance_threshold": 5,
     "feature_select_bootstrap_reps": 3,
     "ovwt_n_folds": 2,
-    "ovwt_calibrate": "false",
     "ovwt_min_cells": 2,
     "ovwt_downsample_wt": "false",
     "cell_dino_arch": "vit_small",
@@ -1038,14 +1037,10 @@ def test_aggregates_are_zscored_to_the_synonymous_variants(pipeline_outputs):
 def test_ovwt_scores_every_variant_against_wildtype(pipeline_outputs):
     exp_dir, _ = pipeline_outputs
     results = pl.read_parquet(exp_dir / "ovwt_batchwise" / "batch1" / "results.parquet")
-    assert {
-        "auroc_pooled",
-        "auroc_median_barcode",
-        "auroc_folds",
-        "auroc_median_fold",
-    }.issubset(results.columns)
+    assert {"auroc_folds", "auroc_median_fold"}.issubset(results.columns)
     assert sorted(results["meta_aa_changes"].to_list()) == ["A1A", "A2A", "M1K"]
-    assert (exp_dir / "ovwt_batchwise" / "batch1" / "cell_scores.parquet").exists()
+    assert (exp_dir / "ovwt_batchwise" / "batch1" / "models.pkl").exists()
+    assert not (exp_dir / "ovwt_batchwise" / "batch1" / "cell_scores.parquet").exists()
 
 
 # ---------------------------------------------------------------------------
@@ -1418,12 +1413,7 @@ def test_aggregate_and_ovwt_cp_features_outputs_exist(pipeline_outputs):
     results = pl.read_parquet(
         exp_dir / "ovwt_batchwise_cp_features" / "batch1" / "results.parquet"
     )
-    assert {
-        "auroc_pooled",
-        "auroc_median_barcode",
-        "auroc_folds",
-        "auroc_median_fold",
-    }.issubset(results.columns)
+    assert {"auroc_folds", "auroc_median_fold"}.issubset(results.columns)
 
 
 @pytest.fixture(scope="session")
@@ -1476,7 +1466,7 @@ def test_rerunning_with_same_seed_reproduces_ovwt_scores(reproducibility_outputs
     per-variant AUROC scores exactly reproducible across independent runs
     -- not merely structurally identical (same columns, same row count),
     the actual numeric scores must match, since it's the numbers
-    (auroc_pooled/auroc_median_barcode/auroc_median_fold) downstream analyses actually
+    (auroc_median_fold) downstream analyses actually
     compare across pipeline versions/reruns."""
     first, second = (r["ovwt"] for r in reproducibility_outputs)
     first = first.sort("meta_aa_changes")
@@ -1485,10 +1475,9 @@ def test_rerunning_with_same_seed_reproduces_ovwt_scores(reproducibility_outputs
     assert first["meta_aa_changes"].to_list() == second["meta_aa_changes"].to_list()
     assert first["meta_n_barcodes"].to_list() == second["meta_n_barcodes"].to_list()
     assert first["meta_n_cells"].to_list() == second["meta_n_cells"].to_list()
-    for col in ("auroc_pooled", "auroc_median_barcode", "auroc_median_fold"):
-        np.testing.assert_allclose(
-            first[col].to_numpy(), second[col].to_numpy(), err_msg=col
-        )
+    np.testing.assert_allclose(
+        first["auroc_median_fold"].to_numpy(), second["auroc_median_fold"].to_numpy()
+    )
 
 
 def test_rerunning_with_same_seed_reproduces_the_blocklist(reproducibility_outputs):

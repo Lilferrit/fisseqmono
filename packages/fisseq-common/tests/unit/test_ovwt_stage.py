@@ -2,7 +2,7 @@
 normalized cells from the filter stage's outputs and scores them. The command-line tests moved
 from the data pipeline's ``ovwt`` wrapper.
 
-Fixture sizing note: the inner 80/20 train/calibration split runs *inside* each outer fold, so
+Fixture sizing note: the inner 80/20 train/eval split runs *inside* each outer fold, so
 a ``(barcode, is_wt)`` stratum wants comfortably more than ``n_folds`` members for the folds to
 carry a real signal (see ``test_ovwt.py``). These fixtures use ``n_folds`` <= 3 with 15 cells
 per barcode for that reason.
@@ -104,7 +104,7 @@ def _models(tmp_path: pathlib.Path) -> dict:
 def test_cli_end_to_end(tmp_path: pathlib.Path):
     _run_cli(tmp_path, _write_inputs(tmp_path, _cells()), "n_folds=3")
 
-    for name in ("results.parquet", "cell_scores.parquet", "models.pkl"):
+    for name in ("results.parquet", "models.pkl"):
         assert (tmp_path / "out" / name).exists(), f"{name} missing"
     results = pl.read_parquet(tmp_path / "out" / "results.parquet")
     assert set(results[LABEL]) == {"M1K", "A1A"}
@@ -137,8 +137,6 @@ def test_cli_barcode_holdout(
     models = _models(tmp_path)
     assert models
     assert all(len(folds) == expected_folds for folds in models.values())
-    cell_scores = pl.read_parquet(tmp_path / "out" / "cell_scores.parquet")
-    assert cell_scores["score"].null_count() == 0
 
 
 def test_main_passes_the_named_feature_selector(tmp_path: pathlib.Path):

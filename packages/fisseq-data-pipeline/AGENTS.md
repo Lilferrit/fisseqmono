@@ -298,7 +298,7 @@ Lowercase verb, optional scope, PR number in parentheses:
 
 5. **`split_indices_stratified` is a two-way split that tolerates singleton
    strata.** It splits each outer fold's fit rows 80/20 into train and
-   calibration — no third slot. It was an 80/10/10 train/test/val split whose
+   eval (XGBoost's early-stopping set) — no third slot. It was an 80/10/10 train/test/val split whose
    only caller used two of the three slots, silently discarding 10% of every
    fold. Rows in a 1-member stratum can't be stratified, so they are assigned
    to the train half with a logged warning rather than raising (the production
@@ -363,13 +363,14 @@ Lowercase verb, optional scope, PR number in parentheses:
     cell-count-balanced groups, and a value above the barcode count degrades
     back to one per barcode — so fold counts differ per variant, and
     `len(models[variant])` is not `n_folds`. Both modes emit the same columns,
-    so downstream consumers are mode-blind — but `auroc_median_barcode` means
+    so downstream consumers are mode-blind — but `auroc_median_fold` means
     *in-sample separability* under the first and *generalization to an unseen
     barcode* under the second. Never compare the two modes' numbers.
-    `auroc_folds` (a `List(Float64)`, per-fold test AUROC) and
-    `auroc_median_fold` score each fold under its own model only. Unlike
-    `auroc_pooled`/`auroc_median_barcode`, they never mix scores from different
-    fold models into a single ROC curve. `auroc_folds` is a non-`meta_` list
+    `auroc_folds` (a `List(Float64)`, per-fold test AUROC) and its median
+    `auroc_median_fold` score each fold under its own model only; never pool
+    scores from different fold models into one ROC curve (the removed
+    `auroc_pooled`/`auroc_median_barcode` did, and a per-fold Platt calibrator
+    didn't make them comparable). `auroc_folds` is a non-`meta_` list
     column, so any downstream consumer (fisseqborn) must drop or handle it
     before normalizing `results.parquet` as features — the `Normalizer` would
     otherwise treat it as a feature.

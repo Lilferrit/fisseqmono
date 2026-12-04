@@ -1,7 +1,7 @@
 """OvWT scoring on embedding-shaped features (``emb_*`` columns, ``EMBEDDING_SELECTOR``).
 
 Complements test_ovwt.py, which scores CellProfiler-shaped columns. Fixture sizing note: the
-inner 80/20 train/calibration split runs *inside* each outer fold, so a ``(barcode, is_wt)``
+inner 80/20 train/eval split runs *inside* each outer fold, so a ``(barcode, is_wt)``
 stratum wants comfortably more than ``n_folds`` members for the folds to carry a real signal.
 Fixtures here use ``n_folds=3`` with ~15 cells per barcode for that reason.
 """
@@ -155,70 +155,25 @@ def _ovwt_cfg(**overrides) -> OvwtParams:
 
 
 def test_ovwt_batchwise_output_columns_exact():
-    results, cell_scores, _ = ovwt_batchwise(_kfold_fixture_lf(), _ovwt_cfg())
+    results, _ = ovwt_batchwise(_kfold_fixture_lf(), _ovwt_cfg())
     assert set(results.columns) == {
         "meta_aa_changes",
-        "auroc_pooled",
-        "auroc_median_barcode",
         "auroc_folds",
         "auroc_median_fold",
         "meta_n_barcodes",
         "meta_n_cells",
     }
-    assert "score" in cell_scores.columns
-    assert "meta_variant_scored_against" in cell_scores.columns
 
 
-def test_ovwt_batchwise_auroc_pooled_in_valid_range_and_separable():
-    results, _, _ = ovwt_batchwise(_kfold_fixture_lf(separable=True), _ovwt_cfg())
+def test_ovwt_batchwise_auroc_median_fold_in_valid_range_and_separable():
+    results, _ = ovwt_batchwise(_kfold_fixture_lf(separable=True), _ovwt_cfg())
     row = results.filter(pl.col("meta_aa_changes") == "M1K").row(0, named=True)
-    assert 0.0 <= row["auroc_pooled"] <= 1.0
-    assert row["auroc_pooled"] > 0.7  # clearly separable synthetic data
-
-
-def test_ovwt_batchwise_auroc_median_barcode_excludes_wt():
-    """One variant barcode is clearly separable from WT, the other
-    overlaps heavily with WT -- auroc_median_barcode (computed only over
-    the variant's own barcodes) should sit meaningfully below the
-    perfectly-separable single-barcode AUROC, confirming the median is
-    computed per-barcode and WT's own barcode never enters that set."""
-    rng = np.random.default_rng(1)
-    rows = []
-    for i in range(15):
-        rows.append(
-            {
-                "meta_aa_changes": "WT",
-                "meta_barcode": "bc_wt",
-                "emb_0000": 1.0 + rng.normal(scale=0.05),
-            }
-        )
-    for i in range(15):
-        rows.append(
-            {
-                "meta_aa_changes": "M1K",
-                "meta_barcode": "bc_v0",
-                "emb_0000": 0.0 + rng.normal(scale=0.05),
-            }
-        )
-    for i in range(15):
-        rows.append(
-            {
-                "meta_aa_changes": "M1K",
-                "meta_barcode": "bc_v1",
-                "emb_0000": 1.0 + rng.normal(scale=0.05),
-            }
-        )
-    lf = pl.DataFrame(rows).lazy()
-
-    results, _, _ = ovwt_batchwise(lf, _ovwt_cfg())
-    row = results.filter(pl.col("meta_aa_changes") == "M1K").row(0, named=True)
-    assert row["meta_n_barcodes"] == 2
-    assert row["auroc_median_barcode"] is not None
-    assert 0.0 <= row["auroc_median_barcode"] <= 1.0
+    assert 0.0 <= row["auroc_median_fold"] <= 1.0
+    assert row["auroc_median_fold"] > 0.7  # clearly separable synthetic data
 
 
 def test_ovwt_batchwise_meta_n_cells_and_barcodes():
-    results, _, _ = ovwt_batchwise(
+    results, _ = ovwt_batchwise(
         _kfold_fixture_lf(n_variant_barcodes=2, variant_n=15, wt_n=15), _ovwt_cfg()
     )
     row = results.filter(pl.col("meta_aa_changes") == "M1K").row(0, named=True)
@@ -227,21 +182,9 @@ def test_ovwt_batchwise_meta_n_cells_and_barcodes():
 
 
 def test_ovwt_batchwise_models_shape_matches_n_folds():
-    _, _, models = ovwt_batchwise(_kfold_fixture_lf(), _ovwt_cfg())
+    _, models = ovwt_batchwise(_kfold_fixture_lf(), _ovwt_cfg())
     assert "M1K" in models
     assert len(models["M1K"]) == 3  # n_folds=3
-
-
-def test_ovwt_batchwise_calibrate_false_gives_none_calibrators():
-    _, _, models = ovwt_batchwise(_kfold_fixture_lf(), _ovwt_cfg(calibrate=False))
-    for _model, calibrator in models["M1K"]:
-        assert calibrator is None
-
-
-def test_ovwt_batchwise_calibrate_true_gives_calibrators():
-    _, _, models = ovwt_batchwise(_kfold_fixture_lf(), _ovwt_cfg(calibrate=True))
-    for _model, calibrator in models["M1K"]:
-        assert calibrator is not None
 
 
 def test_ovwt_batchwise_rare_barcode_variant_is_scored_not_skipped():
@@ -279,11 +222,10 @@ def test_ovwt_batchwise_rare_barcode_variant_is_scored_not_skipped():
         )
     lf = pl.DataFrame(rows).lazy()
 
-    results, cell_scores, models = ovwt_batchwise(lf, _ovwt_cfg())
+    results, models = ovwt_batchwise(lf, _ovwt_cfg())
 
     assert {"M1K", "M2L"} <= set(results["meta_aa_changes"].to_list())
     assert {"M1K", "M2L"} <= set(models)
-    assert cell_scores["score"].null_count() == 0
 
 
 def test_ovwt_batchwise_variant_failure_is_isolated_not_fatal(monkeypatch):
@@ -304,24 +246,22 @@ def test_ovwt_batchwise_variant_failure_is_isolated_not_fatal(monkeypatch):
             .filter(pl.col("meta_aa_changes") == "M2L"),
         ]
     ).lazy()
-    results, _, models = ovwt_batchwise(lf, _ovwt_cfg())
+    results, models = ovwt_batchwise(lf, _ovwt_cfg())
     assert "M1K" in results["meta_aa_changes"].to_list()
     assert "M2L" not in results["meta_aa_changes"].to_list()
     assert "M2L" not in models
 
 
-def test_ovwt_batchwise_all_variants_filtered_out_returns_empty_frames():
+def test_ovwt_batchwise_all_variants_filtered_out_returns_empty_frame():
     """min_cells set higher than any variant's cell count filters every
     non-WT variant out before the per-variant loop even starts -- must
-    return correctly-schema'd empty DataFrames, not raise on pl.concat([])."""
+    return a correctly-schema'd empty DataFrame, not raise."""
     lf = _kfold_fixture_lf()
-    results, cell_scores, models = ovwt_batchwise(lf, _ovwt_cfg(min_cells=10_000))
+    results, models = ovwt_batchwise(lf, _ovwt_cfg(min_cells=10_000))
 
     assert results.height == 0
     assert set(results.columns) == {
         "meta_aa_changes",
-        "auroc_pooled",
-        "auroc_median_barcode",
         "auroc_folds",
         "auroc_median_fold",
         "meta_n_barcodes",
@@ -331,8 +271,6 @@ def test_ovwt_batchwise_all_variants_filtered_out_returns_empty_frames():
     # the Null dtype.
     assert results.schema["auroc_folds"] == pl.List(pl.Float64)
     assert results.schema["auroc_median_fold"] == pl.Float64
-    assert cell_scores.height == 0
-    assert "score" in cell_scores.columns
     assert models == {}
 
 
@@ -364,13 +302,12 @@ def _cp_style_kfold_fixture_lf(wt_n: int = 15, variant_n: int = 15) -> pl.LazyFr
 def test_ovwt_batchwise_with_feature_selector_matches_cp_style_columns():
     from fisseq_common.schema import FEATURE_SELECTOR
 
-    results, cell_scores, _ = ovwt_batchwise(
+    results, _ = ovwt_batchwise(
         _cp_style_kfold_fixture_lf(), _ovwt_cfg(), feature_selector=FEATURE_SELECTOR
     )
     row = results.filter(pl.col("meta_aa_changes") == "M1K").row(0, named=True)
-    assert 0.0 <= row["auroc_pooled"] <= 1.0
-    assert row["auroc_pooled"] > 0.7  # clearly separable synthetic data
-    assert cell_scores["score"].null_count() == 0
+    assert 0.0 <= row["auroc_median_fold"] <= 1.0
+    assert row["auroc_median_fold"] > 0.7  # clearly separable synthetic data
 
 
 LABEL = "meta_aa_changes"
@@ -417,11 +354,9 @@ def _port_cfg(**overrides) -> OvwtParams:
 
 
 def test_results_column_order():
-    results, _, _ = ovwt_batchwise(_cells().lazy(), _port_cfg())
+    results, _ = ovwt_batchwise(_cells().lazy(), _port_cfg())
     assert results.columns == [
         LABEL,
-        "auroc_pooled",
-        "auroc_median_barcode",
         "auroc_folds",
         "auroc_median_fold",
         "meta_n_barcodes",
@@ -431,7 +366,7 @@ def test_results_column_order():
 
 def test_one_fold_auroc_per_fold():
     cfg = _port_cfg(n_folds=3)
-    results, _, models = ovwt_batchwise(_cells().lazy(), cfg)
+    results, models = ovwt_batchwise(_cells().lazy(), cfg)
     assert results.schema["auroc_folds"] == pl.List(pl.Float64)
     for row in results.iter_rows(named=True):
         assert len(row["auroc_folds"]) == cfg.n_folds
@@ -439,14 +374,14 @@ def test_one_fold_auroc_per_fold():
 
 
 def test_median_fold_is_median_of_fold_aurocs():
-    results, _, _ = ovwt_batchwise(_cells().lazy(), _port_cfg())
+    results, _ = ovwt_batchwise(_cells().lazy(), _port_cfg())
     for row in results.iter_rows(named=True):
         defined = [a for a in row["auroc_folds"] if a is not None]
         assert row["auroc_median_fold"] == pytest.approx(float(np.median(defined)))
 
 
 def test_median_fold_recovers_separable_signal():
-    results, _, _ = ovwt_batchwise(_cells().lazy(), _port_cfg())
+    results, _ = ovwt_batchwise(_cells().lazy(), _port_cfg())
     assert results.get_column("auroc_median_fold").min() > 0.9
 
 

@@ -1,17 +1,12 @@
 """One-vs-wildtype (OvWT) distinguishability scoring: the OVWT_BATCHWISE stage.
 
 For every variant in an experiment, XGBoost classifiers separate its cells from wildtype cells
-under k-fold cross-validation stratified jointly on ``(meta_barcode, is_wt)``, giving an
-out-of-fold score for every cell and several distinguishability numbers per variant:
+under k-fold cross-validation stratified jointly on ``(meta_barcode, is_wt)``. Each fold's test
+slice is scored by that fold's own model, so an AUROC only ever ranks one model's scores:
 
-- ``auroc_pooled`` -- over all of the variant's cells at once.
-- ``auroc_median_barcode`` -- each of the variant's barcodes scored separately against the full
-  wildtype set, then medianed; surfaces whether the signal is broad-based across barcodes or
-  driven by one or two outliers.
-- ``auroc_folds`` / ``auroc_median_fold`` -- each fold's test slice scored by that fold's own
-  model (one entry per fold, ``null`` for a single-class slice), and the median of the defined
-  entries. The pooled and per-barcode numbers mix scores from different fold models, which do
-  not share a scale, into one ROC curve; a per-fold AUROC only ever ranks one model's scores.
+- ``auroc_folds`` -- the per-fold test AUROCs (``null`` for a single-class slice).
+- ``auroc_median_fold`` -- the median of the defined ``auroc_folds``: the variant's
+  distinguishability score.
 
 **Two cross-validation schemes**, selected by ``cv_mode``:
 
@@ -22,9 +17,9 @@ out-of-fold score for every cell and several distinguishability numbers per vari
   whole set of barcodes) out of training, so no model is ever trained on a barcode it later
   scores. ``n_folds = None`` gives one fold per barcode; an integer packs the barcodes into that
   many cell-count-balanced groups; a value above the barcode count degrades back to one fold per
-  barcode. Wildtype cells are still split across the folds, so every cell still gets exactly one
-  out-of-fold score and every output column keeps its meaning -- what changes is that they
-  measure whether a variant's signal *generalizes to an unseen barcode*.
+  barcode. Wildtype cells are still split across the folds, so every cell is still tested
+  exactly once and the output columns keep their meaning -- what changes is that they measure
+  whether a variant's signal *generalizes to an unseen barcode*.
 
 Which columns are features is the ``feature_selector`` field: the data pipeline and the
 embeddings pipeline's CellProfiler track score CellProfiler features (``"features"``), the
@@ -45,13 +40,12 @@ from typing import Optional
 
 import numpy as np
 import polars as pl
-import sklearn.calibration
 import sklearn.metrics
 import sklearn.model_selection
 import xgboost as xgb
 from omegaconf import OmegaConf
 
-from fisseq_common.schema import FEATURE_SELECTOR, META_BARCODE_COL, META_SELECTOR
+from fisseq_common.schema import FEATURE_SELECTOR, META_BARCODE_COL
 
 from .config import AppConfig, CellsInput, feature_selector, stage_main
 from .filter import load_cells
@@ -89,7 +83,7 @@ class OvwtParams(AppConfig):
     The OvWT settings both pipelines share; each pipeline's config adds its inputs.
 
     Extends AppConfig (output_dir, output_root, log_level, random_seed). Every stochastic step
-    (StratifiedKFold's shuffle, split_indices_stratified's inner fit/calibration split, and
+    (StratifiedKFold's shuffle, split_indices_stratified's inner train/eval split, and
     train_binary_xgboost's own ``params["seed"]``) consumes the shared ``random_seed``.
 
     Attributes
@@ -105,9 +99,6 @@ class OvwtParams(AppConfig):
         barcode-group count under ``"barcode_holdout"``. ``None`` is valid only under
         ``"barcode_holdout"``, where it means one fold per barcode. Values below 2 are rejected.
         Defaults to ``5``.
-    calibrate : bool
-        If ``True``, fit a per-fold sigmoid (Platt) probability calibrator on a slice held out of
-        that fold's training data before scoring its test slice. Defaults to ``True``.
     min_cells : Optional[int]
         Minimum number of cells a variant must have to be scored; variants below this are dropped
         before the per-variant loop (wildtype is always kept regardless of count). ``None``
@@ -129,7 +120,6 @@ class OvwtParams(AppConfig):
     wt_label: str = "WT"
     cv_mode: str = CV_MODE_KFOLD
     n_folds: Optional[int] = 5
-    calibrate: bool = True
     min_cells: Optional[int] = 250
     downsample_wt: bool = True
     xgboost: XGBoostConfig = dataclasses.field(default_factory=XGBoostConfig)
@@ -142,7 +132,7 @@ def predict_binary(
     Raw predicted P(wildtype) scores for every row of ``df``.
 
     Thin wrapper around :func:`get_dmatrix` + ``model.predict`` -- no metric
-    computation, since every cell gets exactly one raw out-of-fold score. Reuses
+    computation. Reuses
     ``get_dmatrix``'s own feature-column handling and non-finite-to-NaN masking, so
     scoring stays identical to what :func:`train_binary_xgboost` used to fit the
     model.
@@ -324,10 +314,8 @@ def _safe_auroc(is_wt: np.ndarray, scores: np.ndarray) -> Optional[float]:
 
     ``roc_auc_score`` raises on a single-class slice. That is a real
     possibility for an individual fold's test rows, and it must not be able to
-    kill a variant that would otherwise score fine -- this helper exists so the
-    per-fold log line can report ``n/a`` instead. It is deliberately not used
-    for the published ``auroc_pooled``, which is computed over every cell at
-    once and whose failure genuinely means the variant cannot be scored.
+    kill a variant that would otherwise score fine: the fold's entry in
+    ``auroc_folds`` is ``null`` instead and its log line reports ``n/a``.
 
     Parameters
     ----------
@@ -456,9 +444,8 @@ def _barcode_holdout_splits(
     ``_MIN_STRATUM_SIZE`` cells degrades into the shared ``rare|wt`` bucket
     rather than destabilizing the split).
 
-    Every position therefore appears in exactly one fold's test set, which is
-    what keeps ``oof_scores`` free of NaN and leaves ``auroc_pooled`` and
-    ``cell_scores`` directly comparable with the k-fold mode's output.
+    Every position therefore appears in exactly one fold's test set, as under
+    the k-fold mode.
 
     Parameters
     ----------
@@ -519,13 +506,11 @@ def ovwt_batchwise(
     cells_lf: pl.LazyFrame,
     cfg: OvwtParams,
     feature_selector: pl.Expr = FEATURE_SELECTOR,
-) -> "tuple[pl.DataFrame, pl.DataFrame, dict[str, list[tuple[xgb.Booster, Optional[object]]]]]":
+) -> "tuple[pl.DataFrame, dict[str, list[xgb.Booster]]]":
     """
     Cross-validated one-vs-wildtype scoring per variant, on normalized cell features.
 
-    Every cell in a variant's vs.-WT subset gets exactly one out-of-fold
-    (OOF) score, required for the per-barcode median metric below. Under
-    ``cfg.cv_mode == "kfold"`` folds are stratified jointly on
+    Under ``cfg.cv_mode == "kfold"`` folds are stratified jointly on
     ``(meta_barcode, is_wt)`` via a composite key (see
     :func:`_stratification_key`), so barcode composition and the WT/variant
     balance are both preserved fold-to-fold. Under ``"barcode_holdout"``
@@ -545,8 +530,8 @@ def ovwt_batchwise(
         QC-passed, normalized cell-level features, one row per cell.
     cfg : OvwtParams
         Supplies ``label_column``, ``wt_label``, ``cv_mode``, ``n_folds``,
-        ``calibrate``, ``min_cells``, ``downsample_wt``, ``xgboost``, and
-        ``random_seed`` (inherited from ``AppConfig``).
+        ``min_cells``, ``downsample_wt``, ``xgboost``, and ``random_seed``
+        (inherited from ``AppConfig``).
     feature_selector : pl.Expr
         Polars selector identifying feature columns. Defaults to
         ``FEATURE_SELECTOR`` (every non-``meta_`` column); the embeddings
@@ -554,26 +539,18 @@ def ovwt_batchwise(
 
     Returns
     -------
-    tuple[pl.DataFrame, pl.DataFrame, dict[str, list[tuple[xgb.Booster, Optional[object]]]]]
-        ``(results, cell_scores, models)``:
+    tuple[pl.DataFrame, dict[str, list[xgb.Booster]]]
+        ``(results, models)``:
 
         - ``results``: one row per surviving variant, columns
-          ``cfg.label_column``, ``auroc_pooled``, ``auroc_median_barcode``
-          (``None`` if the variant has no barcodes of its own to compute a
-          per-barcode AUROC over), ``auroc_folds`` (``List(Float64)``,
-          per-fold test AUROC in fold order, ``null`` for a single-class
-          fold), ``auroc_median_fold`` (median of the non-null
-          ``auroc_folds``, ``null`` if none are defined),
-          ``meta_n_barcodes``, ``meta_n_cells``.
-        - ``cell_scores``: ``META_SELECTOR`` columns plus ``score`` (the
-          OOF score) and ``meta_variant_scored_against`` -- one row per
-          cell per variant it was scored against.
-        - ``models``: one entry per surviving variant, a list of
-          ``(model, calibrator_or_None)`` tuples, one per fold.
-
-        If no variant survives pre-filtering or every variant's loop
-        raises, both DataFrames are returned empty but with the correct
-        schema.
+          ``cfg.label_column``, ``auroc_folds`` (``List(Float64)``, per-fold
+          test AUROC in fold order, ``null`` for a single-class fold),
+          ``auroc_median_fold`` (median of the non-null ``auroc_folds``,
+          ``null`` if none are defined), ``meta_n_barcodes``,
+          ``meta_n_cells``. Empty, with this schema, if no variant survives
+          pre-filtering or every variant's loop raises.
+        - ``models``: one entry per surviving variant, its boosters, one per
+          fold.
 
     Raises
     ------
@@ -625,8 +602,7 @@ def ovwt_batchwise(
     xgb_cfg = OmegaConf.structured(cfg)
 
     per_variant_results: list[dict] = []
-    per_cell_scores: list[pl.DataFrame] = []
-    models: "dict[str, list[tuple[xgb.Booster, Optional[object]]]]" = {}
+    models: "dict[str, list[xgb.Booster]]" = {}
 
     for variant_num, variant in enumerate(variants, start=1):
         started_at = time.perf_counter()
@@ -677,57 +653,34 @@ def ovwt_batchwise(
                 int(is_wt.sum()),
             )
 
-            oof_scores = np.full(len(subset), np.nan)
-            fold_models: "list[tuple[xgb.Booster, Optional[object]]]" = []
+            fold_models: "list[xgb.Booster]" = []
             fold_aurocs: "list[Optional[float]]" = []
 
             for fold_idx, (fit_idx, test_idx) in enumerate(splits):
                 fit_df, test_df = subset[fit_idx], subset[test_idx]
-                # An 80/20 train/calibration split of the fold's fit rows.
-                # There is no third (test) slot: the fold's own test_idx above
-                # already serves that role.
-                train_pos, calib_pos = split_indices_stratified(
+                # An 80/20 train/eval split of the fold's fit rows; the eval
+                # rows are XGBoost's early-stopping set. The fold's own
+                # test_idx above is the test set.
+                train_pos, eval_pos = split_indices_stratified(
                     strata[fit_idx], cfg.random_seed + fold_idx
                 )
                 train_df = fit_df[train_pos].select([label_col, *feature_cols])
-                calib_df = fit_df[calib_pos].select([label_col, *feature_cols])
+                eval_df = fit_df[eval_pos].select([label_col, *feature_cols])
 
-                # calib_df does double duty: XGBoost's early-stopping eval set
-                # AND the calibrator's fitting set. Not an independent
-                # calibration set.
                 model = train_binary_xgboost(
-                    train_df, calib_df, label_col, wt_label, xgb_cfg
+                    train_df, eval_df, label_col, wt_label, xgb_cfg
                 )
+                fold_models.append(model)
 
-                calibrator = None
-                if cfg.calibrate:
-                    calib_raw = predict_binary(calib_df, model, label_col, wt_label)
-                    calib_is_wt = (
-                        calib_df.get_column(label_col) == wt_label
-                    ).to_numpy()
-                    # Private sklearn API. There is no public single-feature
-                    # Platt scaler; CalibratedClassifierCV wraps an estimator,
-                    # not a raw score vector. Pinned by test coverage rather
-                    # than by a version bound -- if a sklearn upgrade breaks
-                    # this import, tests/unit/test_ovwt.py fails loudly.
-                    calibrator = sklearn.calibration._SigmoidCalibration().fit(
-                        calib_raw, calib_is_wt
-                    )
-
-                test_raw = predict_binary(
+                test_scores = predict_binary(
                     test_df.select([label_col, *feature_cols]),
                     model,
                     label_col,
                     wt_label,
                 )
-                oof_scores[test_idx] = (
-                    calibrator.predict(test_raw) if calibrator is not None else test_raw
-                )
-                fold_models.append((model, calibrator))
-                # Calibrated or not, the AUROC is the same: Platt scaling is
-                # monotonic. _safe_auroc gives None for a single-class test
-                # slice, which lands in auroc_folds as a null.
-                fold_auroc = _safe_auroc(is_wt[test_idx], oof_scores[test_idx])
+                # None for a single-class test slice, which lands in
+                # auroc_folds as a null.
+                fold_auroc = _safe_auroc(is_wt[test_idx], test_scores)
                 fold_aurocs.append(fold_auroc)
 
                 held_out = "-"
@@ -736,67 +689,32 @@ def ovwt_batchwise(
                     held_out = ",".join(held_out_barcodes.tolist())
                 logging.info(
                     "[%d/%d] %r fold %d (held-out barcode(s) %s): "
-                    "train=%d calib=%d test=%d auroc=%s",
+                    "train=%d eval=%d test=%d auroc=%s",
                     variant_num,
                     len(variants),
                     variant,
                     fold_idx,
                     held_out,
                     len(train_pos),
-                    len(calib_pos),
+                    len(eval_pos),
                     len(test_idx),
                     _format_auroc(fold_auroc),
                 )
 
             models[variant] = fold_models
 
-            auroc_pooled = float(sklearn.metrics.roc_auc_score(is_wt, oof_scores))
-
-            variant_barcodes = (
-                subset.filter(pl.col(label_col) != wt_label)
-                .get_column(META_BARCODE_COL)
-                .unique()
-                .to_list()
-            )
-            barcode_aurocs = []
-            for barcode in variant_barcodes:
-                mask = (barcodes == str(barcode)) | is_wt
-                barcode_auroc = sklearn.metrics.roc_auc_score(
-                    is_wt[mask], oof_scores[mask]
-                )
-                barcode_aurocs.append(barcode_auroc)
-                logging.info(
-                    "[%d/%d] %r barcode %s: %d cells, auroc=%s",
-                    variant_num,
-                    len(variants),
-                    variant,
-                    barcode,
-                    int((~is_wt & mask).sum()),
-                    _format_auroc(barcode_auroc),
-                )
-            # None, not float("nan"), so the cross-experiment median in
-            # global_distinguishability.py excludes this cleanly instead of being poisoned by
-            # a NaN. Defensive only -- a variant only enters this loop with at
-            # least one barcode of its own.
-            auroc_median_barcode = (
-                float(np.median(barcode_aurocs)) if barcode_aurocs else None
-            )
-
-            # None rather than NaN when every fold is single-class, for the
-            # same reason as auroc_median_barcode above.
+            # None rather than NaN when every fold is single-class, so the
+            # cross-experiment median excludes it instead of being poisoned.
             defined_fold_aurocs = [a for a in fold_aurocs if a is not None]
             auroc_median_fold = (
                 float(np.median(defined_fold_aurocs)) if defined_fold_aurocs else None
             )
 
             logging.info(
-                "[%d/%d] %r done: pooled=%s median_barcode=%s median_fold=%s "
-                "over %d fold(s) in %.1fs",
+                "[%d/%d] %r done: median_fold=%s over %d fold(s) in %.1fs",
                 variant_num,
                 len(variants),
                 variant,
-                _format_auroc(auroc_pooled),
-                _format_auroc(auroc_median_barcode),
                 _format_auroc(auroc_median_fold),
                 len(fold_models),
                 time.perf_counter() - started_at,
@@ -805,19 +723,11 @@ def ovwt_batchwise(
             per_variant_results.append(
                 {
                     label_col: variant,
-                    "auroc_pooled": auroc_pooled,
-                    "auroc_median_barcode": auroc_median_barcode,
                     "auroc_folds": fold_aurocs,
                     "auroc_median_fold": auroc_median_fold,
-                    "meta_n_barcodes": len(variant_barcodes),
+                    "meta_n_barcodes": n_variant_barcodes,
                     "meta_n_cells": len(subset),
                 }
-            )
-            per_cell_scores.append(
-                subset.select(META_SELECTOR).with_columns(
-                    pl.Series("score", oof_scores),
-                    pl.lit(variant).alias("meta_variant_scored_against"),
-                )
             )
         except Exception:
             logging.warning(
@@ -830,28 +740,17 @@ def ovwt_batchwise(
             )
             continue
 
-    # Explicit in both branches: an all-null auroc_median_fold or auroc_folds
-    # would otherwise be inferred as the Null dtype.
+    # Explicit: an all-null auroc_median_fold or auroc_folds would otherwise
+    # be inferred as the Null dtype.
     results_schema = {
         label_col: pl.String,
-        "auroc_pooled": pl.Float64,
-        "auroc_median_barcode": pl.Float64,
         "auroc_folds": pl.List(pl.Float64),
         "auroc_median_fold": pl.Float64,
         "meta_n_barcodes": pl.Int64,
         "meta_n_cells": pl.Int64,
     }
-    if not per_variant_results:
-        results_df = pl.DataFrame(schema=results_schema)
-        cell_scores_schema = {c: df.schema[c] for c in df.select(META_SELECTOR).columns}
-        cell_scores_schema["score"] = pl.Float64
-        cell_scores_schema["meta_variant_scored_against"] = pl.String
-        cell_scores_df = pl.DataFrame(schema=cell_scores_schema)
-    else:
-        results_df = pl.DataFrame(per_variant_results, schema=results_schema)
-        cell_scores_df = pl.concat(per_cell_scores)
-
-    return results_df, cell_scores_df, models
+    results_df = pl.DataFrame(per_variant_results, schema=results_schema)
+    return results_df, models
 
 
 def log_cv_plan(cfg: OvwtParams) -> None:
@@ -864,23 +763,20 @@ def log_cv_plan(cfg: OvwtParams) -> None:
     Parameters
     ----------
     cfg : OvwtParams
-        Any config carrying ``cv_mode``, ``n_folds``, ``calibrate`` and ``min_cells``.
+        Any config carrying ``cv_mode``, ``n_folds`` and ``min_cells``.
     """
     if cfg.cv_mode == CV_MODE_BARCODE_HOLDOUT:
         logging.info(
-            "Running barcode-holdout one-vs-wildtype scoring (%s; "
-            "calibrate=%s, min_cells=%s)",
+            "Running barcode-holdout one-vs-wildtype scoring (%s; min_cells=%s)",
             "one fold per variant barcode"
             if cfg.n_folds is None
             else f"barcodes packed into at most {cfg.n_folds} fold(s)",
-            cfg.calibrate,
             cfg.min_cells,
         )
     else:
         logging.info(
-            "Running %s-fold one-vs-wildtype scoring (calibrate=%s, min_cells=%s)",
+            "Running %s-fold one-vs-wildtype scoring (min_cells=%s)",
             cfg.n_folds,
-            cfg.calibrate,
             cfg.min_cells,
         )
 
@@ -895,24 +791,19 @@ def run_ovwt(
     ``output_root`` is set:
 
     - ``{prefix}results.parquet`` -- one row per scored variant.
-    - ``{prefix}cell_scores.parquet`` -- one out-of-fold score per cell.
-    - ``{prefix}models.pkl`` -- every fold's ``(booster, calibrator)`` per variant.
+    - ``{prefix}models.pkl`` -- every fold's booster per variant.
     """
     output_dir = pathlib.Path(cfg.output_dir)
     prefix = f"{cfg.output_root}." if cfg.output_root is not None else ""
 
     log_cv_plan(cfg)
-    results_df, cell_scores_df, models = ovwt_batchwise(
+    results_df, models = ovwt_batchwise(
         cells_lf, cfg, feature_selector=feature_selector
     )
 
     results_path = output_dir / f"{prefix}results.parquet"
     logging.info("Writing %s", results_path)
     results_df.write_parquet(results_path)
-
-    cell_scores_path = output_dir / f"{prefix}cell_scores.parquet"
-    logging.info("Writing %s", cell_scores_path)
-    cell_scores_df.write_parquet(cell_scores_path)
 
     models_path = output_dir / f"{prefix}models.pkl"
     logging.info("Writing %s", models_path)

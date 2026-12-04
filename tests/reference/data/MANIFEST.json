@@ -1,6 +1,6 @@
 {
   "scenario": "data",
-  "commit": "334adbcf0a74c1f3df2ab623ac00c8517ddea07e+dirty",
+  "commit": "8b2ea175b29b627e6b81328889f75ad074634dbd+dirty",
   "files": [
     "feature_select_batchwise/batch1/aggregates/AUROC.parquet",
     "feature_select_batchwise/batch1/aggregates/KS.parquet",
@@ -178,9 +178,7 @@
     "normalization/batch1/normalizer.parquet",
     "normalization/batch2/filtered_keys.parquet",
     "normalization/batch2/normalizer.parquet",
-    "ovwt_batchwise/batch1/cell_scores.parquet",
     "ovwt_batchwise/batch1/results.parquet",
-    "ovwt_batchwise/batch2/cell_scores.parquet",
     "ovwt_batchwise/batch2/results.parquet",
     "qc_filter/batch1/barcode_counts.parquet",
     "qc_filter/batch1/filtered_cells.parquet",

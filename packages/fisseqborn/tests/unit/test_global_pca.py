@@ -84,8 +84,6 @@ def _results_df(labels: list[str], auroc: list[float]) -> pl.DataFrame:
     return pl.DataFrame(
         {
             LABEL_COLUMN: labels,
-            "auroc_pooled": auroc,
-            "auroc_median_barcode": auroc,
             "auroc_median_fold": auroc,
         }
     )
@@ -324,8 +322,6 @@ def test_write_global_writes_each_tracks_outputs(tmp_path: pathlib.Path) -> None
         global_scores = pl.read_parquet(out / ovwt_dir / "global_scores.parquet")
         assert set(global_scores.columns) == {
             LABEL_COLUMN,
-            "meta_median_auroc_pooled",
-            "meta_median_auroc_median_barcode",
             "meta_median_auroc_median_fold",
             "meta_num_experiments",
         }

@@ -26,7 +26,8 @@ from fisseq_structview.structure import load_structure
 def test_loads_every_score_corrected_and_raw(run_dir):
     run = load_distinguishability(run_dir)
     assert run.batches == ("batch1", "batch2")
-    assert run.scores == ["auroc_pooled", "auroc_median_barcode", "auroc_median_fold"]
+    # fisseqborn's SCORES first, then other numeric columns (an older run's auroc_pooled)
+    assert run.scores == ["auroc_median_fold", "auroc_pooled"]
     assert set(run.tables) == {(s, c) for s in run.scores for c in (True, False)}
     raw = run.table("auroc_median_fold", corrected=False)
     a4v = raw.filter(pl.col(VARIANT) == "A4V").row(0, named=True)

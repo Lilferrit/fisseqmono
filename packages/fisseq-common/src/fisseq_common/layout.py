@@ -100,10 +100,6 @@ class PipelineLayout(abc.ABC):
         """Per-variant OvWT AUROCs."""
         return f"{self.batch_dir('ovwt', batch)}/results.parquet"
 
-    def ovwt_cell_scores(self, batch: str) -> str:
-        """Per-cell out-of-fold OvWT scores."""
-        return f"{self.batch_dir('ovwt', batch)}/cell_scores.parquet"
-
     def ovwt_models(self, batch: str) -> str:
         """The pickled per-fold OvWT models."""
         return f"{self.batch_dir('ovwt', batch)}/models.pkl"
