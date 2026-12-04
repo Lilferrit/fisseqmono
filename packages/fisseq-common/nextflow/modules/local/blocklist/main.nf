@@ -1,10 +1,9 @@
-// BLOCKLIST: one method's verdict per feature -- the median correlation across every
-// bootstrap replicate against a minimum (python -m fisseq_common.stages.blocklist). The one
-// synchronization point across replicates: every other task in the chain fans out per
-// replicate, this one gathers them.
+// BLOCKLIST: one method's median correlation per feature across every bootstrap replicate
+// (python -m fisseq_common.stages.blocklist). No threshold: fisseqborn turns median_r into
+// the verdict. The one synchronization point across replicates: every other task in the
+// chain fans out per replicate, this one gathers them.
 //
-// Shared by both pipelines. conf/modules.config sets ext.args (each pipeline's
-// minimum_correlation param) and publishDir.
+// Shared by both pipelines. conf/modules.config sets publishDir.
 
 include { threadEnv } from '../functions'
 

@@ -97,7 +97,6 @@ def pipeline_dir(tmp_path):
                 {
                     "feature": names,
                     "median_r": median_r,
-                    "feature_ok": [r > 0.5 for r in median_r],
                 }
             ).write_parquet(fs / "blocklists" / f"{stat}.parquet")
 

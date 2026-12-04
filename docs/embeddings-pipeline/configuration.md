@@ -152,7 +152,6 @@ over the global default. All four route to `BUILD_CELL_IMAGES` only.
 | `feature_select_passthrough_types` | `[]` | `AGGREGATE_FEATURE_TYPE_PASSTHROUGH`, `FINALIZE_FEATURE_SELECT_BATCHWISE` |
 | `feature_select_bootstrap_reps` | `10` | `GENERATE_SPLIT_BATCHWISE`, and the fan-out of every stage downstream of it |
 | `feature_select_downsample_wt` | `null` | `AGGREGATE_FEATURE_TYPE_*`, `AGGREGATE_HALF_BATCHWISE` (wildtype downsampling; float fraction or int count) |
-| `feature_select_min_correlation` | `0.5` | `BLOCKLIST_BATCHWISE` |
 | `aggregate_feature_chunk_size` | `32` | every `AGGREGATE_*` process |
 | `feature_select_types_cp_features` | `["median"]` | `AGGREGATE_FEATURE_TYPE_CP_FEATURES` |
 | `ovwt_wt_label` | `"WT"` | `OVWT_BATCHWISE`, `OVWT_BATCHWISE_CP_FEATURES` |
@@ -170,10 +169,12 @@ The parameters this pipeline used to have under its own names were renamed to th
 pipeline's: `aggregate_methods` → `feature_select_types`, `aggregate_methods_passthrough` →
 `feature_select_passthrough_types`, `aggregate_methods_cp_features` →
 `feature_select_types_cp_features`, `reproducibility_bootstrap_reps` →
-`feature_select_bootstrap_reps`, `reproducibility_min_correlation` →
-`feature_select_min_correlation` (`RENAMED_PARAMS` in `config/experiments.py`). An old
+`feature_select_bootstrap_reps` (`RENAMED_PARAMS` in `config/experiments.py`). An old
 `params.yaml` that still sets an old name runs, with a warning that it is ignored: set the new
-name instead.
+name instead. `feature_select_min_correlation` (and its old name
+`reproducibility_min_correlation`) was removed: the blocklists report each feature's `median_r`
+with no threshold, and `fisseqborn-global --min-correlation` applies one. Setting it is warned
+about and ignored.
 
 The cross-experiment (global) stages and their params
 (`reproducibility_global_min_batches_ok`,

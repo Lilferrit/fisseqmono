@@ -1,5 +1,5 @@
 """FINALIZE_FEATURE_SELECT (``python -m fisseq_common.stages.finalize``): per-method
-aggregates -> the blocklisted, synonymous-normalized per-variant table, plus the impact score,
+aggregates -> the synonymous-normalized per-variant table, plus the impact score,
 per-variant metadata and passthrough aggregates. The entry-point tests moved from the data
 pipeline's ``featureselect`` wrapper."""
 
@@ -19,7 +19,7 @@ LABEL = "meta_aa_changes"
 
 
 # ---------------------------------------------------------------------------
-# apply_blocklist / join_passthrough
+# join_passthrough
 # ---------------------------------------------------------------------------
 
 
@@ -33,59 +33,6 @@ def _aggregate() -> pl.DataFrame:
             "meta_num_cells": [10, 20],
         }
     )
-
-
-def _blocklist(ok: "dict[str, bool]") -> pl.DataFrame:
-    return pl.DataFrame(
-        {
-            "feature": list(ok),
-            "median_r": [0.9 if v else 0.1 for v in ok.values()],
-            "feature_ok": list(ok.values()),
-        }
-    )
-
-
-def test_blocked_columns_are_dropped() -> None:
-    out = m.apply_blocklist(
-        _aggregate(),
-        _blocklist(
-            {"emb_0000_median": True, "emb_0001_median": False, "emb_0000_KS": True}
-        ),
-    )
-    assert "emb_0001_median" not in out.columns
-    assert "emb_0000_median" in out.columns
-    assert "emb_0000_KS" in out.columns
-
-
-def test_metadata_columns_are_never_dropped() -> None:
-    out = m.apply_blocklist(_aggregate(), _blocklist({"emb_0000_median": False}))
-    assert LABEL in out.columns
-    assert "meta_num_cells" in out.columns
-
-
-def test_columns_absent_from_the_blocklist_are_kept() -> None:
-    """A partial blocklist must never silently delete data -- only columns
-    explicitly marked not-ok go."""
-    out = m.apply_blocklist(_aggregate(), _blocklist({"emb_0000_median": False}))
-    assert "emb_0001_median" in out.columns
-    assert "emb_0000_KS" in out.columns
-
-
-def test_blocklist_entries_absent_from_the_aggregate_are_ignored() -> None:
-    out = m.apply_blocklist(_aggregate(), _blocklist({"emb_9999_median": False}))
-    assert out.columns == _aggregate().columns
-
-
-def test_null_feature_ok_counts_as_blocked() -> None:
-    bl = pl.DataFrame(
-        {
-            "feature": ["emb_0000_median"],
-            "median_r": [None],
-            "feature_ok": [None],
-        },
-        schema={"feature": pl.String, "median_r": pl.Float64, "feature_ok": pl.Boolean},
-    )
-    assert m.blocked_features(bl) == {"emb_0000_median"}
 
 
 def test_passthrough_is_left_joined(tmp_path: Path) -> None:
@@ -200,29 +147,20 @@ def write_feature_type_aggregate(tmp_path: Path) -> None:
     ).write_parquet(ft_dir / "mean.parquet")
 
 
-def write_blocklist(tmp_path: Path, ok: "dict[str, bool] | None" = None) -> None:
-    ok = ok or {"f1_mean": True, "f2_mean": True}
-    pl.DataFrame({"feature": list(ok), "feature_ok": list(ok.values())}).write_parquet(
-        tmp_path / "blocklist.parquet"
-    )
-
-
 def make_cfg(tmp_path: Path, **overrides) -> OmegaConf:
     fields = dict(
         output_dir=str(tmp_path / "out"),
         feature_type_files=str(tmp_path / "ft" / "*.parquet"),
-        block_list_file=str(tmp_path / "blocklist.parquet"),
         filtered_keys_file=str(tmp_path / "filtered_keys.parquet"),
     )
     fields.update(overrides)
     return OmegaConf.structured(m.FinalizeConfig(**fields))
 
 
-def _run(tmp_path: Path, *, blocklist=None, **overrides) -> pl.DataFrame:
+def _run(tmp_path: Path, **overrides) -> pl.DataFrame:
     """Write the default fixtures, run the entry point and return its output."""
     write_filtered_keys(tmp_path)
     write_feature_type_aggregate(tmp_path)
-    write_blocklist(tmp_path, blocklist)
     with patch("fisseq_common.stages.config.setup_logging"):
         m.main.__wrapped__(make_cfg(tmp_path, **overrides))
     return pl.read_parquet(tmp_path / "out" / "output.parquet")
@@ -236,7 +174,6 @@ def test_main_writes_output_parquet(tmp_path: Path) -> None:
 def test_main_output_root_and_name(tmp_path: Path) -> None:
     write_filtered_keys(tmp_path)
     write_feature_type_aggregate(tmp_path)
-    write_blocklist(tmp_path)
     with patch("fisseq_common.stages.config.setup_logging"):
         m.main.__wrapped__(make_cfg(tmp_path, output_root="b1", output_name="selected"))
     assert (tmp_path / "out" / "b1.selected.parquet").exists()
@@ -255,10 +192,10 @@ def test_main_keeps_meta_is_control_marking_the_synonymous_variants(
     assert marked == ["A1A", "A2A", "A3A"]
 
 
-def test_main_blocked_feature_absent_from_output(tmp_path: Path) -> None:
-    result = _run(tmp_path, blocklist={"f1_mean": True, "f2_mean": False})
-    assert "f2_mean" not in result.columns
-    assert "f1_mean" in result.columns
+def test_main_keeps_every_feature(tmp_path: Path) -> None:
+    """FINALIZE applies no blocklist: fisseqborn decides which features to drop."""
+    result = _run(tmp_path)
+    assert {"f1_mean", "f2_mean"} <= set(result.columns)
 
 
 def test_main_joins_multiple_feature_type_files(tmp_path: Path) -> None:
@@ -270,7 +207,6 @@ def test_main_joins_multiple_feature_type_files(tmp_path: Path) -> None:
             "f1_std": [0.0, 1.0, 3.0, 2.0, 5.0],
         }
     ).write_parquet(tmp_path / "ft" / "std.parquet")
-    write_blocklist(tmp_path, {"f1_mean": True, "f2_mean": True, "f1_std": True})
     with patch("fisseq_common.stages.config.setup_logging"):
         m.main.__wrapped__(make_cfg(tmp_path))
     result = pl.read_parquet(tmp_path / "out" / "output.parquet")
@@ -367,15 +303,6 @@ def test_main_passthrough_values_are_not_normalized(tmp_path: Path) -> None:
     # are not an artifact of a no-op normalizer.
     ft_values = pl.read_parquet(tmp_path / "ft" / "mean.parquet").sort(LABEL)
     assert result["f1_mean"].to_list() != pytest.approx(ft_values["f1_mean"].to_list())
-
-
-def test_main_passthrough_column_survives_the_blocklist(tmp_path: Path) -> None:
-    """A passthrough column named in the blocklist is still kept: the blocklist is a
-    reproducibility verdict, and passthrough methods never had a bootstrap to earn one."""
-    result = _run_with_passthrough(
-        tmp_path, blocklist={"f1_mean": True, "f2_mean": True, "f1_KSnegLogP": False}
-    )
-    assert "f1_KSnegLogP" in result.columns
 
 
 def test_main_passthrough_excluded_from_impact_score(tmp_path: Path) -> None:

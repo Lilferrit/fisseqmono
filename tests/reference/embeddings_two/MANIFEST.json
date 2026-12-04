@@ -1,6 +1,6 @@
 {
   "scenario": "embeddings_two",
-  "commit": "8b2ea175b29b627e6b81328889f75ad074634dbd+dirty",
+  "commit": "f1272f24924016be75a33feb16377095412d6dbb+dirty",
   "files": [
     "cell_images/batch1/cell_table.parquet",
     "cell_images/batch2/cell_table.parquet",

@@ -132,6 +132,7 @@ def _emb_run(
 
 
 def _write_global(run: pathlib.Path, out: pathlib.Path, **kw) -> dict:
+    kw.setdefault("min_correlation", 0.5)
     return fb.write_global(run, out, layout="embeddings", **kw)
 
 
@@ -264,7 +265,6 @@ def _blocklist(ok: dict[str, bool]) -> pl.DataFrame:
         {
             "feature": list(ok),
             "median_r": [0.9 if v else 0.1 for v in ok.values()],
-            "feature_ok": list(ok.values()),
         }
     )
 

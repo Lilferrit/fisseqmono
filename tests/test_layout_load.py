@@ -229,7 +229,9 @@ def test_fisseqborn_global_runs_on_the_embeddings_run(tmp_path):
     """The cross-experiment step over both tracks of a two-experiment run. One experiment's
     verdict is enough to keep a feature: the fixture is too small for most to be
     reproducible in both."""
-    written = fb.write_global(EMB_RUN, tmp_path, min_batches=1, metadata=True)
+    written = fb.write_global(
+        EMB_RUN, tmp_path, min_batches=1, min_correlation=0.5, metadata=True
+    )
     for name in (
         "embeddings/blocklist",
         "embeddings/median_aggregate",

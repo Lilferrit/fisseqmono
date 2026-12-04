@@ -51,8 +51,8 @@ Both pipelines write the same per-experiment layout:
     aggregates/<type>.parquet              # median, KS, AUROC: meta_aa_changes + <feature>_<type>,
                                            #   already z-scored to the batch's synonymous controls
     passthrough_aggregates/<type>.parquet  # KSnegLogP, AUROCnegLogP (raw)
-    blocklists/<type>.parquet              # feature, median_r, feature_ok (= median_r >= min_correlation)
-    output.parquet                         # per-batch selected profile + meta_num_cells etc.
+    blocklists/<type>.parquet              # feature, median_r (no threshold: rethreshold sets feature_ok)
+    output.parquet                         # per-batch profile (every feature) + meta_num_cells etc.
   ovwt_batchwise/<batch>/results.parquet   # auroc_folds, auroc_median_fold,
                                            #   meta_n_barcodes, meta_n_cells
 ```
@@ -139,7 +139,7 @@ outputs that can add up to tens of GB, so this matters.
 `--cache [DIR]` / `cache` (a bare `--cache` is the user cache directory):
 
 ```bash
-fisseqborn-global me@cluster:/data/fisseq/2026-10-01 --out global --cache data
+fisseqborn-global me@cluster:/data/fisseq/2026-10-01 --out global --min-correlation 0.5 --cache data
 ```
 
 ## Laziness
@@ -232,8 +232,8 @@ profiles = profiles.drop_nonfinite()           # drop columns with any null / Na
 profiles = profiles.drop_nonfinite_rows()      # drop rows whose values are all null / NaN / inf
 ```
 
-- `rethreshold(min_r)` recomputes `feature_ok` as `median_r >= min_r`, the pipeline's
-  `min_correlation` rule.
+- `rethreshold(min_r)` sets `feature_ok` to `median_r >= min_r` (a null `median_r` is not OK).
+  The pipelines report `median_r` only, so `consensus`, `table` and `tile_table` need it first.
 - `consensus(min_batches=None, missing="ignore")` returns the features that are OK in every batch
   that reports them, or in at least `min_batches` batches: the vote `fisseqborn-global` uses.
     - With `missing="fail"`, a batch whose blocklist doesn't list a feature counts as a failure
@@ -386,7 +386,7 @@ global stages (GLOBAL_BLOCKLIST, GLOBAL_VARIANT_EMBEDDINGS, GLOBAL_VARIANT_DISTI
 their CellProfiler-track twins; `fisseq_common.global_aggregation`).
 
 ```bash
-fisseqborn-global /path/to/pipeline_dir --out /path/to/global \
+fisseqborn-global /path/to/pipeline_dir --out /path/to/global --min-correlation 0.5 \
     --exclude 'T10_*' --exclude-regex '_R3$'
 ```
 
@@ -412,8 +412,9 @@ Per track:
 
 1. **Vote.** Each experiment's combined `blocklist.parquet` (or its per-method blocklists, in an
    older run). A feature is reproducible when every experiment that reports it marks it OK, or at
-   least `--min-batches N` do. `--min-correlation R` first recomputes each experiment's verdict as
-   `median_r >= R`; `--missing fail` counts an experiment that doesn't report a feature against it.
+   least `--min-batches N` do. An experiment marks a feature OK when its `median_r` is at least
+   `--min-correlation R` (required unless `--no-blocklist`: the pipelines apply no threshold);
+   `--missing fail` counts an experiment that doesn't report a feature against it.
    With `--tilewise` the vote is per tile (`T{tile}_R{replicate}` names): a feature is OK in a
    tile when at least `--replicate-fraction F` (default 0.5) of its replicates mark it OK, and
    reproducible when it is OK in every tile (`Blocklists.table(tilewise=True)`).
@@ -447,9 +448,9 @@ once per group, leaving the others out with `--exclude`.
 | `Normalizer.from_lazyframe(lf, fit_only_on_control=True).apply(lf)` per batch | not needed on current runs (aggregates are pre-normalized); `.variant_type().normalize(by="meta_experiment")` for older ones |
 | `group_by("meta_aa_changes").agg((~cs.starts_with("meta")).median())` | `.median_across_batches()` |
 | `median_with_p(feature)` | `.median_across_batches(paired={"_median": "_KSnegLogP"})` |
-| per-batch blocklists → `n_ok == 15` | `Blocklists.from_pipeline(run).consensus()` |
+| per-batch blocklists → `n_ok == 15` | `Blocklists.from_pipeline(run).rethreshold(0.5).consensus()` |
 | `scp -r cluster:/run .` | `from_pipeline("me@cluster:/run", cache=...)` (only the needed files) |
-| `global/<channel>/...` from the pipeline | `fisseqborn-global run --out global` or `fb.write_global(run, "global")` |
+| `global/<channel>/...` from the pipeline | `fisseqborn-global run --out global --min-correlation 0.5` or `fb.write_global(run, "global", min_correlation=0.5)` |
 | `bad_mask = ... is_null() \| is_nan() \| is_infinite()` | `.drop_nonfinite()` |
 | `pycytominer.feature_select(profiles=..., operation=[...])` | `.feature_select(operations=[...])` |
 | `map_elements(variant_classification, ...)` | `.variant_type()` |

@@ -89,8 +89,15 @@ REMOVED_EXPERIMENT_FIELDS = {
 
 #: Global parameters that no longer do anything, and why. Each is warned
 #: about when set.
+_MIN_CORRELATION_REMOVED = (
+    "the pipeline reports each feature's median_r and applies no threshold; pass "
+    "--min-correlation to fisseqborn-global (or Blocklists.rethreshold)"
+)
+
 REMOVED_PARAMS = {
     "shard_size": _SHARD_SIZE_REMOVED,
+    "feature_select_min_correlation": _MIN_CORRELATION_REMOVED,
+    "reproducibility_min_correlation": _MIN_CORRELATION_REMOVED,
 }
 
 #: Global ``params.yaml`` defaults an ``experiments:`` entry inherits when it
@@ -265,22 +272,6 @@ def _validate_reproducibility(config: Mapping[str, Any]) -> None:
             "replicate is not a reproducibility test."
         )
 
-    min_corr = config.get("feature_select_min_correlation")
-    if isinstance(min_corr, str):
-        try:
-            min_corr = float(min_corr)
-        except ValueError:
-            pass
-    if not isinstance(min_corr, (int, float)) or isinstance(min_corr, bool):
-        raise ValueError(
-            f"feature_select_min_correlation must be a number, got {min_corr!r}."
-        )
-    if not (-1.0 <= float(min_corr) <= 1.0):
-        raise ValueError(
-            "feature_select_min_correlation must be a Pearson r in [-1, 1], got "
-            f"{min_corr!r}."
-        )
-
 
 #: Parameters of the removed cross-experiment (global) stages, and the ``fisseqborn-global``
 #: option that replaces each. Still accepted, with a warning.
@@ -318,7 +309,6 @@ RENAMED_PARAMS = {
     "aggregate_methods_passthrough": "feature_select_passthrough_types",
     "aggregate_methods_cp_features": "feature_select_types_cp_features",
     "reproducibility_bootstrap_reps": "feature_select_bootstrap_reps",
-    "reproducibility_min_correlation": "feature_select_min_correlation",
 }
 
 

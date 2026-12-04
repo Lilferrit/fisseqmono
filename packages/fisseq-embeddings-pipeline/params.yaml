@@ -288,7 +288,6 @@ feature_select_bootstrap_reps: 10
 # Optional float (0,1) or int; null = no wildtype downsampling in
 # AGGREGATE_HALF / AGGREGATE_FEATURE_TYPE.
 feature_select_downsample_wt: null
-feature_select_min_correlation: 0.5
 # Number of feature columns AGGREGATE_FEATURE_TYPE / AGGREGATE_HALF evaluate
 # per Polars query. Aggregating all ~1731 features in one query is what
 # OOM-killed (exit 137) every KS/AUROC/QQ task on the 111925 run; chunking caps

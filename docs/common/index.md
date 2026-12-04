@@ -34,7 +34,7 @@ of their own. What differs between the pipelines is a config field, set in each 
 | `stages.aggregate` | AGGREGATE_FEATURE_TYPE_BATCHWISE, AGGREGATE_FEATURE_TYPE_PASSTHROUGH, AGGREGATE_HALF_BATCHWISE (+ AGGREGATE_FEATURE_TYPE_CP_FEATURES) | `downsample_wt`; `normalize_to_synonymous`; `ext.seed` | the same, plus `join_keys`; `feature_selector` |
 | `stages.generatesplit` | GENERATE_SPLIT_BATCHWISE | — | `join_keys` |
 | `stages.correlatefeatures` | CORRELATE_FEATURES_BATCHWISE | — | — |
-| `stages.blocklist` | BLOCKLIST_BATCHWISE | `minimum_correlation` | `minimum_correlation` |
+| `stages.blocklist` | BLOCKLIST_BATCHWISE | — | — |
 | `stages.combineblocklists` | COMBINE_BLOCKLISTS_BATCHWISE | — | — |
 | `stages.finalize` | FINALIZE_FEATURE_SELECT_BATCHWISE | — | — |
 | `stages.combatfeatures` | COMBAT_FEATURES (+ COMBAT_FEATURES_CP_FEATURES) | — | — |

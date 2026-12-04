@@ -86,7 +86,7 @@ file's columns mean.
 
 Add another map to `params.yaml`'s `experiments:` list (with its own
 unique `batch_stem`) -- every stage runs once per entry. To pool the
-experiments, run `fisseqborn-global <pipeline_dir> --out <dir>` (the
-fisseqborn package) on the finished run: it votes the blocklists across
-experiments, takes each variant's median and runs the PCA, for both tracks,
+experiments, run `fisseqborn-global <pipeline_dir> --out <dir> --min-correlation 0.5` (the
+fisseqborn package) on the finished run: it thresholds each experiment's blocklist
+(`median_r`) and votes across experiments, takes each variant's median and runs the PCA, for both tracks,
 and pools the OvWT scores.

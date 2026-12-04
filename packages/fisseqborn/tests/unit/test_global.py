@@ -23,7 +23,9 @@ def _files(out):
 
 def test_cli_writes_the_global_outputs(pipeline_dir, tmp_path, capsys):
     out = tmp_path / "global"
-    global_aggregate.main([str(pipeline_dir), "--out", str(out)])
+    global_aggregate.main(
+        [str(pipeline_dir), "--out", str(out), "--min-correlation", "0.5"]
+    )
     assert _files(out) == {f"feature_select/{f}.parquet" for f in TRACK_FILES} | {
         "ovwt_distinguishability/global_scores.parquet"
     }
@@ -107,12 +109,16 @@ def test_pooling_is_vote_then_drop_then_median(pipeline_dir, tmp_path):
     """median_aggregate: the per-experiment aggregates, minus the features the vote marks
     not OK, medianed across experiments."""
     written = fb.write_global(
-        pipeline_dir, tmp_path / "global", types=["median"], ovwt=False
+        pipeline_dir,
+        tmp_path / "global",
+        types=["median"],
+        min_correlation=0.5,
+        ovwt=False,
     )
     blocklists = [
         pl.read_parquet(
             pipeline_dir / "feature_select_batchwise" / b / "blocklists" / f
-        )
+        ).with_columns((pl.col("median_r") >= 0.5).alias("feature_ok"))
         for b in PIPELINE_BATCHES
         for f in ("median.parquet", "KS.parquet")
     ]
@@ -169,7 +175,12 @@ def test_min_batches_and_missing(pipeline_dir, tmp_path):
 
     def area(**kw):
         written = fb.write_global(
-            pipeline_dir, tmp_path / str(kw), types=["median"], ovwt=False, **kw
+            pipeline_dir,
+            tmp_path / str(kw),
+            types=["median"],
+            min_correlation=0.5,
+            ovwt=False,
+            **kw,
         )
         vote = pl.read_parquet(written["feature_select/blocklist"])
         return vote.filter(pl.col("feature") == "AreaShape_Area_median").row(0)[1:]
@@ -216,7 +227,13 @@ def test_tilewise_vote(pipeline_dir, tmp_path):
     assert intensity not in median.columns
 
     with pytest.raises(ValueError, match="min_batches"):
-        fb.write_global(pipeline_dir, tmp_path / "x", tilewise=True, min_batches=2)
+        fb.write_global(
+            pipeline_dir,
+            tmp_path / "x",
+            tilewise=True,
+            min_batches=2,
+            min_correlation=0.5,
+        )
 
 
 def test_cli_tilewise(pipeline_dir, tmp_path):
@@ -229,6 +246,8 @@ def test_cli_tilewise(pipeline_dir, tmp_path):
             "--tilewise",
             "--replicate-fraction",
             "1",
+            "--min-correlation",
+            "0.5",
         ]
     )
     # Every tile here has one replicate, so the vote matches the experiment-wise one.
@@ -236,7 +255,16 @@ def test_cli_tilewise(pipeline_dir, tmp_path):
     assert vote["n_tiles"].to_list() == [3] * vote.height
     with pytest.raises(SystemExit):
         global_aggregate.main(
-            [str(pipeline_dir), "--out", str(out), "--tilewise", "--min-batches", "2"]
+            [
+                str(pipeline_dir),
+                "--out",
+                str(out),
+                "--tilewise",
+                "--min-batches",
+                "2",
+                "--min-correlation",
+                "0.5",
+            ]
         )
 
 
@@ -252,6 +280,7 @@ def test_opt_in_extras(pipeline_dir, tmp_path):
         impact_score=True,
         impact_metric="pearson",
         metadata=True,
+        min_correlation=0.5,
         ovwt=False,
     )
     median = pl.read_parquet(written["feature_select/median_aggregate"])
@@ -265,16 +294,46 @@ def test_opt_in_extras(pipeline_dir, tmp_path):
 def test_cli_exclude_regex_and_bad_paired(pipeline_dir, tmp_path):
     out = tmp_path / "global"
     global_aggregate.main(
-        [str(pipeline_dir), "--out", str(out), "--exclude-regex", "^T1_"]
+        [
+            str(pipeline_dir),
+            "--out",
+            str(out),
+            "--exclude-regex",
+            "^T1_",
+            "--min-correlation",
+            "0.5",
+        ]
     )
     scores = pl.read_parquet(out / "ovwt_distinguishability" / "global_scores.parquet")
     assert scores["meta_num_experiments"].to_list() == [2] * len(PIPELINE_VARIANTS)
     with pytest.raises(SystemExit):
         global_aggregate.main(
-            [str(pipeline_dir), "--out", str(out), "--paired", "median"]
+            [
+                str(pipeline_dir),
+                "--out",
+                str(out),
+                "--paired",
+                "median",
+                "--min-correlation",
+                "0.5",
+            ]
         )
 
 
 def test_pca_argument_is_deprecated(pipeline_dir, tmp_path):
     with pytest.warns(DeprecationWarning, match="pca"):
-        fb.write_global(pipeline_dir, tmp_path / "global", pca=2, ovwt=False)
+        fb.write_global(
+            pipeline_dir, tmp_path / "global", pca=2, min_correlation=0.5, ovwt=False
+        )
+
+
+def test_blocklist_vote_needs_a_threshold(pipeline_dir, tmp_path):
+    """The pipelines report median_r only: the vote has no verdict to count without one."""
+    with pytest.raises(ValueError, match="min_correlation"):
+        fb.write_global(pipeline_dir, tmp_path / "global", ovwt=False)
+    with pytest.raises(SystemExit):
+        global_aggregate.main([str(pipeline_dir), "--out", str(tmp_path / "cli")])
+    written = fb.write_global(
+        pipeline_dir, tmp_path / "pooled", blocklist=False, ovwt=False
+    )
+    assert "feature_select/blocklist" not in written

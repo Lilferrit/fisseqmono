@@ -1108,9 +1108,9 @@ def test_halves_partition_the_qc_passed_rows(pipeline_outputs):
 
 def test_blocklist_covers_every_aggregate_column(pipeline_outputs):
     """The blocklist keys features by column name, so its coverage of the
-    aggregates' feature columns is what makes FINALIZE_FEATURE_SELECT's drop
-    meaningful. A mismatch here (a different suffix, say) would silently
-    filter nothing at all."""
+    aggregates' feature columns is what makes fisseqborn's drop meaningful. A
+    mismatch here (a different suffix, say) would silently filter nothing at
+    all."""
     exp_dir, _ = pipeline_outputs
     blocklist = pl.read_parquet(_feature_select_dir(exp_dir) / "blocklist.parquet")
 
@@ -1122,13 +1122,14 @@ def test_blocklist_covers_every_aggregate_column(pipeline_outputs):
     }
     assert feature_cols == set(blocklist["feature"].to_list())
     assert blocklist["feature"].to_list() == sorted(blocklist["feature"].to_list())
+    assert blocklist.columns == ["feature", "median_r"]
 
 
-def test_output_is_the_aggregates_after_the_blocklist(pipeline_outputs):
+def test_output_is_every_aggregate_column(pipeline_outputs):
     """output.parquet (FINALIZE_FEATURE_SELECT): one row per aggregated
-    variant, exactly the reproducible aggregate columns plus the passthrough
-    ones, the synonymous variants flagged meta_is_control, and the impact
-    score and per-variant metadata."""
+    variant, every aggregate column (the pipeline applies no blocklist) plus the
+    passthrough ones, the synonymous variants flagged meta_is_control, and the
+    impact score and per-variant metadata."""
     exp_dir, _ = pipeline_outputs
     base = _feature_select_dir(exp_dir)
     blocklist = pl.read_parquet(base / "blocklist.parquet")
@@ -1147,8 +1148,7 @@ def test_output_is_the_aggregates_after_the_blocklist(pipeline_outputs):
         for c in output.columns
         if not c.startswith("meta_") and not c.endswith(f"_{_PASSTHROUGH_TYPE}")
     }
-    reproducible = set(blocklist.filter(pl.col("feature_ok"))["feature"].to_list())
-    assert selected == reproducible
+    assert selected == set(blocklist["feature"].to_list())
 
 
 def test_passthrough_columns_reach_only_the_output(pipeline_outputs):
@@ -1483,8 +1483,8 @@ def test_rerunning_with_same_seed_reproduces_ovwt_scores(reproducibility_outputs
 def test_rerunning_with_same_seed_reproduces_the_blocklist(reproducibility_outputs):
     """The reproducibility chain is itself reproducible. Each replicate's
     50/50 split is drawn at random_seed + bootstrap_idx, so two independent
-    from-scratch runs at the same seed must reach the same verdict -- the
-    same median r per dimension, not merely the same set of dimensions.
+    from-scratch runs at the same seed must reach the same blocklist --
+    the same median r per dimension, not merely the same set of dimensions.
 
     This is the assertion that would catch the split silently depending on
     row order, or an unsorted group_by leaking into a correlation."""
@@ -1493,7 +1493,6 @@ def test_rerunning_with_same_seed_reproduces_the_blocklist(reproducibility_outpu
     second = second.sort("feature")
 
     assert first["feature"].to_list() == second["feature"].to_list()
-    assert first["feature_ok"].to_list() == second["feature_ok"].to_list()
     np.testing.assert_allclose(
         first["median_r"].to_numpy(), second["median_r"].to_numpy()
     )

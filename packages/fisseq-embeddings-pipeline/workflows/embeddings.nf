@@ -160,8 +160,8 @@ workflow EmbeddingsPipeline {
         //   Stage 1:    per-feature-type full aggregation (params.run_aggregate).
         //   Stage 2a-d: per-bootstrap split -> per-half aggregation -> correlation
         //               -> per-feature-type blocklist (gathered over bootstraps).
-        //   Stage 3:    combine per-feature-type blocklists.
-        //   Stage 4:    join stage-1 aggregates, apply combined blocklist,
+        //   Stage 3:    combine per-feature-type blocklists (median_r; no threshold).
+        //   Stage 4:    join stage-1 aggregates (every feature),
         //               z-score to the synonymous variants.
         // Stages 2-4 are params.run_feature_selection, which needs run_aggregate.
         if (runAggregate) {
@@ -263,11 +263,10 @@ workflow EmbeddingsPipeline {
             // Stage 3: group by batch_stem -- gathers all feature types.
             combine_bl_input_ch = bl_ch.groupTuple(by: 0)
             COMBINE_BLOCKLISTS_BATCHWISE(combine_bl_input_ch)
-            combined_bl_ch = COMBINE_BLOCKLISTS_BATCHWISE.out.blocklist  // (batch_stem, combined_blocklist_file)
+            // Published only: FINALIZE keeps every feature, and fisseqborn applies the threshold.
 
             // Stage 4: group stage-1 output by batch_stem (all feature types'
-            // full aggregates), join NORMALIZE's keys (for the per-variant metadata) and
-            // stage-3's combined blocklist.
+            // full aggregates) and join NORMALIZE's keys (for the per-variant metadata).
             // groupTuple() on an empty channel emits nothing, so with an empty
             // params.feature_select_passthrough_types this side of the join has no
             // entry for any batch. `remainder: true` is what keeps that from
@@ -280,10 +279,9 @@ workflow EmbeddingsPipeline {
                 .map { batch_stem, _feature_type, agg_file -> tuple(batch_stem, agg_file) }
                 .groupTuple(by: 0)
                 .join(norm_ch.map { batch_stem, _cells, keys, _normalizer -> tuple(batch_stem, keys) })
-                .join(combined_bl_ch)
                 .join(pt_files_ch, remainder: true)
-                .map { batch_stem, agg_files, keys, combined_bl_file, pt_files ->
-                    tuple(batch_stem, agg_files, pt_files ?: [], keys, combined_bl_file)
+                .map { batch_stem, agg_files, keys, pt_files ->
+                    tuple(batch_stem, agg_files, pt_files ?: [], keys)
                 }
             FINALIZE_FEATURE_SELECT_BATCHWISE(finalize_input_ch)
         }

@@ -40,13 +40,12 @@ def compute_feature_correlations(
         **null** for a dimension that is constant in either half -- Polars'
         ``corr`` of a zero-variance column is NaN, which is normalized to
         null here on purpose. NaN would propagate through BLOCKLIST's
-        median and condemn a dimension outright on the strength of one
+        median and spoil a dimension's ``median_r`` on the strength of one
         degenerate replicate; null is skipped by ``median``, so the
         dimension is judged on the replicates that actually produced a
         number. A dimension that was degenerate in *every* replicate gets a
-        null median, which fails the threshold comparison and is blocked --
-        the right verdict, since it carried no variant-to-variant signal at
-        all.
+        null median, which fisseqborn counts as not reproducible -- the
+        right verdict, since it carried no variant-to-variant signal at all.
 
     Notes
     -----
