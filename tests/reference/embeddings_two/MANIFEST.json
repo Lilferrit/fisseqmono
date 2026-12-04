@@ -1,6 +1,6 @@
 {
   "scenario": "embeddings_two",
-  "commit": "19e74492e58a99ae0fe5547d74322de07887e34b+dirty",
+  "commit": "8b2ea175b29b627e6b81328889f75ad074634dbd+dirty",
   "files": [
     "cell_images/batch1/cell_table.parquet",
     "cell_images/batch2/cell_table.parquet",
@@ -196,13 +196,9 @@
     "normalization_cp_features/batch1/normalizer.parquet",
     "normalization_cp_features/batch2/filtered_keys.parquet",
     "normalization_cp_features/batch2/normalizer.parquet",
-    "ovwt_batchwise/batch1/cell_scores.parquet",
     "ovwt_batchwise/batch1/results.parquet",
-    "ovwt_batchwise/batch2/cell_scores.parquet",
     "ovwt_batchwise/batch2/results.parquet",
-    "ovwt_batchwise_cp_features/batch1/cell_scores.parquet",
     "ovwt_batchwise_cp_features/batch1/results.parquet",
-    "ovwt_batchwise_cp_features/batch2/cell_scores.parquet",
     "ovwt_batchwise_cp_features/batch2/results.parquet",
     "qc_filter/batch1/barcode_counts.parquet",
     "qc_filter/batch1/filtered_cells.parquet",

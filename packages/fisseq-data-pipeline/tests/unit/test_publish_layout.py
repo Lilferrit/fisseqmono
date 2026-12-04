@@ -21,7 +21,7 @@ EXPECTED = {
         LAYOUT.variants_per_barcode(B),
     ],
     "NORMALIZE": [LAYOUT.filtered_keys(B), LAYOUT.normalizer(B)],
-    "OVWT_BATCHWISE": [LAYOUT.ovwt_results(B), LAYOUT.ovwt_cell_scores(B)],
+    "OVWT_BATCHWISE": [LAYOUT.ovwt_results(B), LAYOUT.ovwt_models(B)],
     "AGGREGATE_FEATURE_TYPE_BATCHWISE": [LAYOUT.aggregate(B, METHOD)],
     "AGGREGATE_FEATURE_TYPE_PASSTHROUGH": [LAYOUT.passthrough_aggregate(B, METHOD)],
     "AGGREGATE_HALF_BATCHWISE": [LAYOUT.half_aggregate(B, REP, HALF, METHOD)],

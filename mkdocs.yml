@@ -86,6 +86,7 @@ nav:
   - 10 Published shards: diff-reports/10-published-shards.md
   - 11 Per-well embedding: diff-reports/11-per-well-embedding.md
   - 14 ComBat variant covariate restored: diff-reports/14-combat-variant-covariate-restored.md
+  - 15 OvWT median-fold only: diff-reports/15-ovwt-median-fold-only.md
 theme:
   name: material
   palette:

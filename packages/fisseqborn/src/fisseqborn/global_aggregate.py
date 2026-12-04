@@ -163,7 +163,7 @@ def write_global(
        ``cumulative_variance_explained``, with ``meta_is_control`` and an impact score
        computed on them.
     4. **Distinguishability** (unless ``ovwt=False``): each experiment's OvWT ``scores``
-       (default ``auroc_pooled``, ``auroc_median_barcode``, ``auroc_median_fold``)
+       (default ``auroc_median_fold``)
        z-scored against its own synonymous variants, then the median across experiments
        → ``global_scores.parquet``.
 
@@ -703,8 +703,7 @@ def _parser() -> argparse.ArgumentParser:
     parser.add_argument(
         "--scores",
         nargs="+",
-        help="OvWT score columns (default: auroc_pooled, auroc_median_barcode, "
-        "auroc_median_fold)",
+        help="OvWT score columns (default: auroc_median_fold)",
     )
     parser.add_argument(
         "--no-ovwt",

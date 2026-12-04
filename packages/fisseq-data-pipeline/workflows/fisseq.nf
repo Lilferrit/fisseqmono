@@ -457,7 +457,7 @@ workflow FisseqPipeline {
         }
         if (asBool(params.run_ovwt)) {
             COMBAT_OVWT(gatherBatches(
-                OVWT_BATCHWISE.out.ovwt.map { batch_stem, results, _cell_scores, _models -> tuple(batch_stem, results) },
+                OVWT_BATCHWISE.out.ovwt.map { batch_stem, results, _models -> tuple(batch_stem, results) },
                 'COMBAT_OVWT'
             ))
         }

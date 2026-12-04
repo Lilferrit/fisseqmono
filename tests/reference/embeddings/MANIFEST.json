@@ -1,6 +1,6 @@
 {
   "scenario": "embeddings",
-  "commit": "5aa9965bec5f9611bc4373d875133a61016a9986+dirty",
+  "commit": "8b2ea175b29b627e6b81328889f75ad074634dbd+dirty",
   "files": [
     "cell_images/batch1/cell_table.parquet",
     "cell_metadata/batch1/metadata.parquet",
@@ -97,9 +97,7 @@
     "normalization/batch1/normalizer.parquet",
     "normalization_cp_features/batch1/filtered_keys.parquet",
     "normalization_cp_features/batch1/normalizer.parquet",
-    "ovwt_batchwise/batch1/cell_scores.parquet",
     "ovwt_batchwise/batch1/results.parquet",
-    "ovwt_batchwise_cp_features/batch1/cell_scores.parquet",
     "ovwt_batchwise_cp_features/batch1/results.parquet",
     "qc_filter/batch1/barcode_counts.parquet",
     "qc_filter/batch1/filtered_cells.parquet",

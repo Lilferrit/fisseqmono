@@ -28,7 +28,7 @@ class CombatOvwtParams(CombatInput):
     ----------
     scores : list of str
         The score columns to correct; those missing from the results are skipped. Defaults
-        to ``auroc_pooled``, ``auroc_median_barcode`` and ``auroc_median_fold``.
+        to ``auroc_median_fold``.
     """
 
     scores: List[str] = dataclasses.field(default_factory=lambda: list(OVWT_SCORES))

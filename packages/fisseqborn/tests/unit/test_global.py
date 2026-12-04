@@ -75,8 +75,6 @@ def test_cli_writes_the_global_outputs(pipeline_dir, tmp_path, capsys):
     )
     assert global_scores.columns == [
         "meta_aa_changes",
-        "meta_median_auroc_pooled",
-        "meta_median_auroc_median_barcode",
         "meta_median_auroc_median_fold",
         "meta_num_experiments",
     ]
@@ -89,19 +87,19 @@ def test_cli_writes_the_global_outputs(pipeline_dir, tmp_path, capsys):
         raw.filter("meta_is_control")
         .group_by("meta_experiment")
         .agg(
-            pl.col("auroc_pooled").mean().alias("mean"),
-            pl.col("auroc_pooled").std().alias("std"),
+            pl.col("auroc_median_fold").mean().alias("mean"),
+            pl.col("auroc_median_fold").std().alias("std"),
         )
     )
     expected = (
         raw.join(controls, on="meta_experiment")
         .group_by("meta_aa_changes")
-        .agg(((pl.col("auroc_pooled") - pl.col("mean")) / pl.col("std")).median())
+        .agg(((pl.col("auroc_median_fold") - pl.col("mean")) / pl.col("std")).median())
         .sort("meta_aa_changes")
     )
     np.testing.assert_allclose(
-        global_scores["meta_median_auroc_pooled"].to_numpy(),
-        expected["auroc_pooled"].to_numpy(),
+        global_scores["meta_median_auroc_median_fold"].to_numpy(),
+        expected["auroc_median_fold"].to_numpy(),
     )
 
 

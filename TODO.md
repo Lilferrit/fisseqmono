@@ -52,14 +52,11 @@ row for every pseudo-variant.
       `test_publish_layout.py`, `docs/embeddings-pipeline/` and the Docker workflow's `paths`
       filter.
 
-### 3. OvWT `cell_scores.parquet`: keys + score only
+### 3. OvWT `models.pkl`
 
-It holds every `meta_*` column per scored row, and every wildtype cell once per variant.
+`cell_scores.parquet` is gone (report 15); `models.pkl` holds variants × folds boosters.
 
-- [ ] `stages/ovwt.py`: write `row_keys(join_keys)` + `score` +
-      `meta_variant_scored_against` and drop the other `META_SELECTOR` columns. Consumers
-      rejoin `filtered_keys.parquet`. fisseqborn doesn't read this file today.
-- [ ] Maybe: a `params.ovwt_save_models` gate for `models.pkl` (variants × folds boosters).
+- [ ] Maybe: a `params.ovwt_save_models` gate for `models.pkl`.
 
 ### 4. Bootstrap splits: no per-replicate key files
 

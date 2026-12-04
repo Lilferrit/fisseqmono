@@ -1,7 +1,7 @@
 """Shared XGBoost configuration, DMatrix construction, and split helpers for OvWT.
 
 Defines :class:`XGBoostParams` / :class:`XGBoostConfig` (the training-loop configuration),
-:func:`get_dmatrix`, :func:`split_indices_stratified` (a two-way train/calibration split that
+:func:`get_dmatrix`, :func:`split_indices_stratified` (a two-way train/eval split that
 tolerates singleton strata) and :func:`train_binary_xgboost`, which seeds XGBoost from the
 stage config's ``random_seed``.
 """

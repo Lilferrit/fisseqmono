@@ -78,7 +78,7 @@ and `ovwt_batchwise/<batch_stem>/results.parquet`.
 
 `params.random_seed` is the only seed in the pipeline. Every stochastic step
 reads it: QC pseudo-variant downsampling, the feature-selection bootstrap splits
-and their wildtype subsampling, OvWT's fold shuffle / inner calibration split /
+and their wildtype subsampling, OvWT's fold shuffle / inner train/eval split /
 XGBoost `seed`.
 
 Stages that must differ from one another derive a fixed offset rather than
@@ -144,12 +144,9 @@ it creates. A pseudo-variant row is a copy of its source cell with the same
     filtered_keys.parquet    # QC-passed cells' meta_* columns + meta_is_control
     normalizer.parquet       # wildtype-fitted per-feature mean/std
   ovwt_batchwise/<batch_stem>/
-    results.parquet          # per variant: auroc_pooled, auroc_median_barcode,
-                             # auroc_folds, auroc_median_fold,
+    results.parquet          # per variant: auroc_folds, auroc_median_fold,
                              # meta_n_barcodes, meta_n_cells
-    cell_scores.parquet      # per cell per variant scored against: meta_* +
-                             # score + meta_variant_scored_against
-    models.pkl               # dict[variant -> list[(Booster, calibrator|None)]]
+    models.pkl               # dict[variant -> list[Booster]], one per fold
   feature_select_batchwise/<batch_stem>/
     aggregates/<feature_type>.parquet              # z-scored to synonymous variants
     passthrough_aggregates/<feature_type>.parquet  # raw scale (passthrough types)

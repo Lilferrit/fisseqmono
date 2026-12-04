@@ -71,7 +71,7 @@ publish_mode: link
 # THE seed. Every stochastic step in the pipeline derives from this single
 # value: QC pseudo-variant downsampling, the feature-selection bootstrap
 # splits and their per-half wildtype subsampling, OvWT's StratifiedKFold
-# shuffle / inner calibration split / XGBoost `seed`. There is deliberately no stage-local `random_state` anywhere -- see
+# shuffle / inner train/eval split / XGBoost `seed`. There is deliberately no stage-local `random_state` anywhere -- see
 # AGENTS.md.
 #
 # Stages that need to differ from each other still do, by deriving a fixed
@@ -184,9 +184,6 @@ ovwt_cv_mode: "kfold"
 # null = one fold per barcode always (pure leave-one-barcode-out); it is an
 # error under "kfold", which has no barcode count to fall back on.
 ovwt_n_folds: 5
-# Per-fold sigmoid (Platt) calibration, fit on a slice held out of that fold's
-# own training data.
-ovwt_calibrate: true
 # Minimum cells a variant needs to be scored at all; wildtype is always kept
 # regardless of count. null disables the filter.
 ovwt_min_cells: 250

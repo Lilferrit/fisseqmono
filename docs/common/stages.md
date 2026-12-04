@@ -199,13 +199,14 @@ wildtype, one experiment at a time. It rebuilds the normalized cells from the
 
 For each non-wildtype variant it cross-validates XGBoost binary classifiers over the variant's
 cells plus the (optionally downsampled) wildtype pool. The folds partition the data, so every
-cell gets exactly one *out-of-fold* score, from a model that never saw it. Wildtype is the
-positive class: the models predict P(wildtype).
+cell is tested exactly once, by a model that never saw it. Wildtype is the positive class: the
+models predict P(wildtype). Each fold's model scores only its own test slice, so an AUROC never
+mixes scores from different models.
 
 ### Two cross-validation modes
 
-`cv_mode` selects how the folds are cut. Both give every cell one out-of-fold score and the
-same output columns; what changes is the question they answer.
+`cv_mode` selects how the folds are cut. Both test every cell once and give the same output
+columns; what changes is the question they answer.
 
 - **`"kfold"`** (default): `n_folds` folds, stratified jointly on `(meta_barcode, is_wt)`. A
   stratum with fewer than 10 members collapses into a shared `rare|wt` / `rare|variant`
@@ -223,28 +224,27 @@ same output columns; what changes is the question they answer.
 
 | Column | Meaning |
 | ------ | ------- |
-| `auroc_pooled` | AUROC over all of the variant's out-of-fold scores at once. |
-| `auroc_median_barcode` | Each of the variant's barcodes scored separately against the full wildtype set, then medianed. Shows whether the signal is broad-based or driven by one or two barcodes. |
 | `auroc_folds` | Per-fold test AUROCs, each from that fold's own model; `null` where a fold's test slice holds one class. |
-| `auroc_median_fold` | Median of the non-null `auroc_folds`. |
+| `auroc_median_fold` | Median of the non-null `auroc_folds`: the variant's distinguishability score. |
 
-`auroc_pooled` and `auroc_median_barcode` put scores from different fold models (each with its
-own calibrator) into one ROC curve. Those scores don't share a scale, which can inflate the
-AUROC. A per-fold AUROC only ranks one model's scores.
+Earlier versions also wrote `auroc_pooled` and `auroc_median_barcode`, and fitted a per-fold
+Platt calibrator so that scores from different fold models could share one ROC curve. Those
+scores didn't share a scale even so, and only `auroc_median_fold` gave reasonable results, so
+the others, the calibrator and the per-cell `cell_scores.parquet` were removed (see
+[report 15](../diff-reports/15-ovwt-median-fold-only.md)).
 
 ### Wildtype downsampling
 
 `downsample_wt: true` shrinks the wildtype pool to the size of the largest remaining variant
 group, barcode-proportionally: a wildtype barcode holding fraction `p` of the pool keeps about
-`p × target` of its cells. `auroc_median_barcode` measures every variant barcode against this
-same wildtype set, so a uniform draw could skew it.
+`p × target` of its cells, so every fold's wildtype keeps the pool's barcode mix.
 
 ### Resilience
 
 A variant whose folds raise (most often a stratum too small for the inner
-train/calibration split) is skipped with a warning instead of aborting the run. If no variant
+train/eval split) is skipped with a warning instead of aborting the run. If no variant
 survives, the outputs are still written, empty but typed. Each variant logs a `[i/N]` header,
-one line per fold and per barcode, and a summary.
+one line per fold, and a summary.
 
 The cells come in z-scored against wildtype. The synonymous re-centering of the AUROCs happens
 across experiments, in [fisseqborn](../fisseqborn/index.md); don't add a second normalization
@@ -259,26 +259,25 @@ here.
 | `wt_label` | `"WT"` | Label of the wildtype cells. |
 | `cv_mode` | `"kfold"` | `"kfold"` or `"barcode_holdout"`. |
 | `n_folds` | `5` | Folds per variant (`"kfold"`), or a cap on the barcode groups (`"barcode_holdout"`). `null` is valid only under `"barcode_holdout"`; otherwise at least 2. |
-| `calibrate` | `true` | Fit a per-fold sigmoid (Platt) calibrator on a slice held out of that fold's training data. |
 | `min_cells` | `250` | Drop variants with fewer cells before scoring; wildtype is always kept. `null` disables it. |
 | `downsample_wt` | `true` | Barcode-proportional wildtype downsampling. |
 | `xgboost.*` | see `XGBoostConfig` | `num_boost_round`, `early_stopping_rounds`, `weigh_samples` and the booster `params` (`fisseq_common.stages.xgbparams`). |
 
-`random_seed` drives the fold shuffle, the inner split, the wildtype downsample and XGBoost's
+`random_seed` drives the fold shuffle, the inner train/eval split (the eval rows are XGBoost's
+early-stopping set), the wildtype downsample and XGBoost's
 own `seed`.
 
 ### Outputs
 
 | File | Contents |
 | ---- | -------- |
-| `results.parquet` | One row per scored variant: `label_column`, `auroc_pooled`, `auroc_median_barcode`, `auroc_folds`, `auroc_median_fold`, `meta_n_barcodes`, `meta_n_cells`. |
-| `cell_scores.parquet` | One row per cell per variant it was scored against: every `meta_*` column, `score` (out-of-fold) and `meta_variant_scored_against`. Wildtype cells appear once per variant. |
-| `models.pkl` | `dict[variant, list[(Booster, calibrator or None)]]`, one tuple per fold. |
+| `results.parquet` | One row per scored variant: `label_column`, `auroc_folds`, `auroc_median_fold`, `meta_n_barcodes`, `meta_n_cells`. |
+| `models.pkl` | `dict[variant, list[Booster]]`, one booster per fold. |
 
 ### What each pipeline sets
 
 The Nextflow module passes the `ovwt_*` params (`ovwt_wt_label`, `ovwt_cv_mode`,
-`ovwt_n_folds`, `ovwt_calibrate`, `ovwt_min_cells`, `ovwt_downsample_wt`), the same in both
+`ovwt_n_folds`, `ovwt_min_cells`, `ovwt_downsample_wt`), the same in both
 pipelines. The embeddings pipeline sets `join_keys` and `feature_selector=embeddings`
 (`OVWT_BATCHWISE`) or `feature_selector=features` (`OVWT_BATCHWISE_CP_FEATURES`).
 
@@ -534,8 +533,8 @@ correcting, each logged as a warning:
   runs only with `params.run_aggregate`, with or without the bootstrap chain that
   `params.run_feature_selection` adds (the CellProfiler track's twin reads
   `AGGREGATE_FEATURE_TYPE_CP_FEATURES`, which always runs).
-- `combatovwt` (COMBAT_OVWT) corrects the OvWT `results.parquet` scores (`scores`, default the
-  three AUROCs) jointly, drops `auroc_folds` and keeps the `meta_` counts. Published to
+- `combatovwt` (COMBAT_OVWT) corrects the OvWT `results.parquet` scores (`scores`, default
+  `auroc_median_fold`), drops `auroc_folds` and keeps the `meta_` counts. Published to
   `combat/ovwt_scores.parquet`. AUROCs aren't clipped, so a corrected one can leave [0, 1].
 
 The CellProfiler track's twins publish to `combat_cp_features/`. Both pipelines gate the step

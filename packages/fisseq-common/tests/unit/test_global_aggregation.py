@@ -198,25 +198,20 @@ def test_median_across_batches_one_row_per_distinct_variant() -> None:
 
 def _results_df(
     labels: list[str],
-    auroc_pooled: list[float],
-    auroc_median_barcode: list[float],
+    auroc_median_fold: list[float],
     with_folds: bool = True,
 ) -> pl.DataFrame:
     """One experiment's OVWT_BATCHWISE results.parquet -- includes
     synonymous-labeled rows (OVWT scores every non-WT variant, synonymous
-    ones included, against WT). ``auroc_median_fold`` reuses the barcode
-    value, and ``with_folds=False`` omits the ``auroc_folds`` list column."""
+    ones included, against WT). ``with_folds=False`` omits the ``auroc_folds``
+    list column."""
     n = len(labels)
-    cols = {
-        LABEL_COLUMN: labels,
-        "auroc_pooled": auroc_pooled,
-        "auroc_median_barcode": auroc_median_barcode,
-    }
+    cols: dict = {LABEL_COLUMN: labels}
     if with_folds:
         cols["auroc_folds"] = pl.Series(
-            [[a, None, a] for a in auroc_median_barcode], dtype=pl.List(pl.Float64)
+            [[a, None, a] for a in auroc_median_fold], dtype=pl.List(pl.Float64)
         )
-    cols["auroc_median_fold"] = auroc_median_barcode
+    cols["auroc_median_fold"] = auroc_median_fold
     cols["meta_n_barcodes"] = [1] * n
     cols["meta_n_cells"] = [10] * n
     return pl.DataFrame(cols)
@@ -228,12 +223,10 @@ def test_ovwt_global_scores_raises_on_empty_input() -> None:
 
 
 def test_ovwt_global_scores_output_columns() -> None:
-    df = _results_df(["A1A", "A2A", "M1K"], [0.5, 0.6, 0.9], [0.5, 0.55, 0.85])
+    df = _results_df(["A1A", "A2A", "M1K"], [0.5, 0.6, 0.9])
     result = ovwt_global_scores([df], LABEL_COLUMN)
     assert set(result.columns) == {
         LABEL_COLUMN,
-        "meta_median_auroc_pooled",
-        "meta_median_auroc_median_barcode",
         "meta_median_auroc_median_fold",
         "meta_num_experiments",
     }
@@ -241,29 +234,23 @@ def test_ovwt_global_scores_output_columns() -> None:
 
 def test_ovwt_global_scores_without_fold_list() -> None:
     """A results file with no auroc_folds column is still accepted."""
-    df = _results_df(
-        ["A1A", "A2A", "M1K"], [0.5, 0.6, 0.9], [0.5, 0.55, 0.85], with_folds=False
-    )
+    df = _results_df(["A1A", "A2A", "M1K"], [0.5, 0.6, 0.9], with_folds=False)
     result = ovwt_global_scores([df], LABEL_COLUMN)
     assert "meta_median_auroc_median_fold" in result.columns
     assert len(result) == 3
 
 
 def test_ovwt_global_scores_raises_on_missing_score_column() -> None:
-    df = _results_df(["A1A", "A2A", "M1K"], [0.5, 0.6, 0.9], [0.5, 0.55, 0.85]).drop(
-        "auroc_median_fold"
-    )
+    df = _results_df(["A1A", "A2A", "M1K"], [0.5, 0.6, 0.9]).drop("auroc_median_fold")
     with pytest.raises(ValueError, match="auroc_median_fold"):
         ovwt_global_scores([df], LABEL_COLUMN)
 
 
 def test_ovwt_global_scores_median_fold_is_zscored() -> None:
-    """auroc_median_fold goes through the same synonymous z-score as the
-    other two columns, and the auroc_folds list column never reaches the
+    """auroc_median_fold goes through the synonymous z-score, and the
+    auroc_folds list column never reaches the
     Normalizer (it would otherwise be swept in as a "feature")."""
-    df = _results_df(
-        ["A1A", "A2A", "A3A", "M1K"], [0.5, 0.55, 0.6, 0.95], [0.5, 0.55, 0.6, 0.93]
-    )
+    df = _results_df(["A1A", "A2A", "A3A", "M1K"], [0.5, 0.55, 0.6, 0.95])
     result = ovwt_global_scores([df], LABEL_COLUMN)
     m1k = result.filter(pl.col(LABEL_COLUMN) == "M1K").row(0, named=True)
     # Synonymous mean 0.55 -> M1K sits well above it once z-scored.
@@ -284,12 +271,12 @@ def test_ovwt_global_scores_synonymous_lands_near_zero() -> None:
     )
     result = ovwt_global_scores([df], LABEL_COLUMN)
     syn_rows = result.filter(pl.col(LABEL_COLUMN).is_in(["A1A", "A2A", "A3A", "A4A"]))
-    for val in syn_rows["meta_median_auroc_pooled"].to_list():
+    for val in syn_rows["meta_median_auroc_median_fold"].to_list():
         assert val == pytest.approx(0.0, abs=1.5)
     variant_row = result.filter(pl.col(LABEL_COLUMN) == "M1K").row(0, named=True)
     # The real variant's z-score should clearly exceed the synonymous rows'.
-    assert variant_row["meta_median_auroc_pooled"] > max(
-        syn_rows["meta_median_auroc_pooled"].to_list()
+    assert variant_row["meta_median_auroc_median_fold"] > max(
+        syn_rows["meta_median_auroc_median_fold"].to_list()
     )
 
 
@@ -301,14 +288,10 @@ def test_ovwt_global_scores_medians_zscored_not_raw_auroc() -> None:
     # Experiment 1: synonymous cluster tight around 0.5 (small real spread,
     # not exactly identical -- an exactly-zero-variance column degrades to
     # null per the graceful-degradation test below); M1K is far above it.
-    df1 = _results_df(
-        ["A1A", "A2A", "A3A", "M1K"], [0.45, 0.5, 0.55, 0.9], [0.45, 0.5, 0.55, 0.9]
-    )
+    df1 = _results_df(["A1A", "A2A", "A3A", "M1K"], [0.45, 0.5, 0.55, 0.9])
     # Experiment 2: synonymous cluster around 0.7 (a shifted/noisier batch);
     # M1K sits only slightly above it in raw terms.
-    df2 = _results_df(
-        ["A1A", "A2A", "A3A", "M1K"], [0.65, 0.7, 0.75, 0.8], [0.65, 0.7, 0.75, 0.8]
-    )
+    df2 = _results_df(["A1A", "A2A", "A3A", "M1K"], [0.65, 0.7, 0.75, 0.8])
     result = ovwt_global_scores([df1, df2], LABEL_COLUMN)
     m1k = result.filter(pl.col(LABEL_COLUMN) == "M1K").row(0, named=True)
     # If this were a direct median of raw AUROC, M1K would land at
@@ -316,7 +299,7 @@ def test_ovwt_global_scores_medians_zscored_not_raw_auroc() -> None:
     # reflects that M1K was clearly, comparably separable in *both*
     # experiments (a positive z-score, not literally 0.85).
     assert m1k["meta_num_experiments"] == 2
-    assert m1k["meta_median_auroc_pooled"] > 0
+    assert m1k["meta_median_auroc_median_fold"] > 0
 
 
 def test_ovwt_global_scores_graceful_degradation_zero_variance() -> None:
@@ -324,28 +307,22 @@ def test_ovwt_global_scores_graceful_degradation_zero_variance() -> None:
     nulls that column out entirely rather than raising or corrupting the pooled
     median -- polars' .median() silently excludes the null."""
     # Experiment 1: normal spread.
-    df1 = _results_df(
-        ["A1A", "A2A", "A3A", "M1K"], [0.4, 0.5, 0.6, 0.9], [0.4, 0.5, 0.6, 0.9]
-    )
+    df1 = _results_df(["A1A", "A2A", "A3A", "M1K"], [0.4, 0.5, 0.6, 0.9])
     # Experiment 2: exactly one synonymous row (zero variance -- std < EPS
     # is stored as None by Normalizer.from_lazyframe) -- this whole
-    # experiment's auroc_pooled column should degrade to null, not raise.
-    df2 = _results_df(["A1A", "M1K"], [0.5, 0.5], [0.5, 0.5])
+    # experiment's auroc_median_fold column should degrade to null, not raise.
+    df2 = _results_df(["A1A", "M1K"], [0.5, 0.5])
 
     result = ovwt_global_scores([df1, df2], LABEL_COLUMN)
     m1k = result.filter(pl.col(LABEL_COLUMN) == "M1K").row(0, named=True)
     # Only experiment 1 contributes a non-null z-score for M1K.
     assert m1k["meta_num_experiments"] == 1
-    assert m1k["meta_median_auroc_pooled"] is not None
+    assert m1k["meta_median_auroc_median_fold"] is not None
 
 
 def test_ovwt_global_scores_two_experiments_count_both() -> None:
-    df1 = _results_df(
-        ["A1A", "A2A", "A3A", "M1K"], [0.45, 0.5, 0.55, 0.9], [0.45, 0.5, 0.55, 0.9]
-    )
-    df2 = _results_df(
-        ["A1A", "A2A", "A3A", "M1K"], [0.4, 0.5, 0.6, 0.85], [0.4, 0.5, 0.6, 0.85]
-    )
+    df1 = _results_df(["A1A", "A2A", "A3A", "M1K"], [0.45, 0.5, 0.55, 0.9])
+    df2 = _results_df(["A1A", "A2A", "A3A", "M1K"], [0.4, 0.5, 0.6, 0.85])
     result = ovwt_global_scores([df1, df2], LABEL_COLUMN)
     m1k = result.filter(pl.col(LABEL_COLUMN) == "M1K").row(0, named=True)
     assert m1k["meta_num_experiments"] == 2

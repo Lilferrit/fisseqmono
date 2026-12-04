@@ -107,8 +107,6 @@ def pipeline_dir(tmp_path):
         pl.DataFrame(
             {
                 "meta_aa_changes": PIPELINE_VARIANTS,
-                "auroc_pooled": auroc,
-                "auroc_median_barcode": auroc - 0.01,
                 "auroc_folds": [[a, a] for a in auroc],
                 "auroc_median_fold": auroc,
                 "meta_n_barcodes": rng.integers(1, 5, n),

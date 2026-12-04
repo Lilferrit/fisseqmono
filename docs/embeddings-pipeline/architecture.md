@@ -123,9 +123,8 @@ The CellProfiler track runs the same shared modules on the CellProfiler columns
    [below](#embed_cells-cell-dino-inference-internals)).
 4. **OvWT distinguish-ability metric**: one binary XGBoost classifier per
    variant vs. wildtype, run on embedding columns instead of CellProfiler
-   feature columns -- *k*-fold cross-validated, producing an out-of-fold
-   score for every cell and several summary numbers per variant (pooled,
-   median-across-barcodes and median-across-folds AUROCs) -- the shared
+   feature columns -- *k*-fold cross-validated, giving each variant one test
+   AUROC per fold and their median (`auroc_median_fold`) -- the shared
    [OvWT stage](../common/stages.md#ovwt).
 5. **Cells are z-scored against wildtype, aggregates against the synonymous variants**, as
    in fisseq-data-pipeline. `NORMALIZE` fits a per-dimension `Normalizer` on the wildtype
@@ -143,7 +142,7 @@ The CellProfiler track runs the same shared modules on the CellProfiler columns
    methods.
 9. **Cross-experiment distinguish-ability pooling is two steps, not one**
    (now in fisseqborn): each experiment's
-   `auroc_pooled`/`auroc_median_barcode`/`auroc_median_fold` is first z-scored against that same experiment's
+   `auroc_median_fold` is first z-scored against that same experiment's
    own synonymous variants, *then* the z-scored values are medianed across
    experiments -- rather than medianing raw AUROC directly.
 10. **No pipeline stage copies another stage's data wholesale -- outputs
@@ -157,7 +156,7 @@ The CellProfiler track runs the same shared modules on the CellProfiler columns
     `random_state`/seed field owned by each stage's own config. A single
     pipeline-level `--random_seed` override therefore reproduces an
     entire run's stochastic stages (`OVWT_BATCHWISE`'s CV/XGBoost/
-    calibration, `GENERATE_SPLIT_BATCHWISE`'s halves, the wildtype and pseudo-variant
+    train-eval split, `GENERATE_SPLIT_BATCHWISE`'s halves, the wildtype and pseudo-variant
     downsampling) at once.
 12. **Default pipeline parameters live in a YAML file (`params.yaml`,
     package root), not in a profile**. Profiles carry executor/deployment

@@ -36,11 +36,7 @@ from .utils.vectors import compute_impact_score
 from .variant import control_expr, variant_type_expr
 
 #: The scalar OvWT score columns pooled by :func:`ovwt_global_scores`.
-OVWT_SCORES: tuple[str, ...] = (
-    "auroc_pooled",
-    "auroc_median_barcode",
-    "auroc_median_fold",
-)
+OVWT_SCORES: tuple[str, ...] = ("auroc_median_fold",)
 
 
 def mark_controls(lf: pl.LazyFrame, label_column: str) -> pl.LazyFrame:

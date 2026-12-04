@@ -34,7 +34,7 @@ class CalibrationPlot(Plot):
     """Score distributions of the calibration's control groups, over shaded bands for the
     score range of each evidence point (as Fig. 4a of Tejura et al.).
 
-    >>> cal = scores.variant_type().gnomad().clinvar().excalibr("auroc_pooled_corrected")
+    >>> cal = scores.variant_type().gnomad().clinvar().excalibr("auroc_median_fold_corrected")
     >>> fb.CalibrationPlot(cal).save("vis/calibration.png")
 
     Parameters

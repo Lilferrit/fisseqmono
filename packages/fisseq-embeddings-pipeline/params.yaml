@@ -357,7 +357,6 @@ ovwt_cv_mode: "kfold"
 # null = one fold per barcode always (pure leave-one-barcode-out); it is an
 # error under "kfold", which has no barcode count to fall back on. Must be >= 2.
 ovwt_n_folds: 5
-ovwt_calibrate: true
 ovwt_min_cells: 250
 ovwt_downsample_wt: true
 

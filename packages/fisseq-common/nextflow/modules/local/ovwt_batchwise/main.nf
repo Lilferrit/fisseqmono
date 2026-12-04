@@ -1,7 +1,6 @@
 // OVWT_BATCHWISE: k-fold (or barcode-holdout) one-vs-wildtype XGBoost scoring of one
-// experiment's normalized cells (python -m fisseq_common.stages.ovwt). Every cell gets one
-// out-of-fold score; each variant gets auroc_pooled, auroc_median_barcode and per-fold
-// AUROCs.
+// experiment's normalized cells (python -m fisseq_common.stages.ovwt). Each variant gets its
+// per-fold test AUROCs (auroc_folds) and their median (auroc_median_fold).
 //
 // ovwt_cv_mode is "kfold" (ovwt_n_folds folds, every barcode in every fold's training set)
 // or "barcode_holdout" (whole barcodes held out, one barcode group per fold, so a
@@ -25,7 +24,7 @@ process OVWT_BATCHWISE {
     tuple val(batch_stem), path(cells), path(filtered_keys), path(normalizer)
 
     output:
-    tuple val(batch_stem), path("results.parquet"), path("cell_scores.parquet"), path("models.pkl"), emit: ovwt
+    tuple val(batch_stem), path("results.parquet"), path("models.pkl"), emit: ovwt
 
     when:
     task.ext.when == null || task.ext.when
@@ -43,7 +42,6 @@ process OVWT_BATCHWISE {
         wt_label=${params.ovwt_wt_label} \\
         cv_mode=${params.ovwt_cv_mode} \\
         n_folds=${params.ovwt_n_folds} \\
-        calibrate=${params.ovwt_calibrate} \\
         min_cells=${params.ovwt_min_cells} \\
         downsample_wt=${params.ovwt_downsample_wt} \\
         ${args} \\

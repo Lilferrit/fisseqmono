@@ -52,7 +52,6 @@ def _patterns(layout: PipelineLayout) -> list[re.Pattern[str]]:
         layout.filtered_keys(b),
         layout.normalizer(b),
         layout.ovwt_results(b),
-        layout.ovwt_cell_scores(b),
         layout.ovwt_models(b),
         layout.aggregate(b, m),
         layout.passthrough_aggregate(b, m),
@@ -62,6 +61,8 @@ def _patterns(layout: PipelineLayout) -> list[re.Pattern[str]]:
         layout.half_aggregate(b, r, h, m),
         layout.correlations(b, r, m),
         layout.selected(b),
+        layout.combat_features(),
+        layout.combat_ovwt(),
     ]
     if isinstance(layout, DataPipelineLayout):
         paths += [layout.input(b)]
@@ -147,7 +148,7 @@ def test_data_blocklists_and_ovwt_load():
         ).iterdir()
     )
     scores = fb.OvwtScores.from_pipeline(DATA_RUN).collect()
-    assert {"auroc_pooled", "auroc_median_barcode"} <= set(scores.columns)
+    assert {"auroc_median_fold", "auroc_folds"} <= set(scores.columns)
     assert sorted(scores["meta_experiment"].unique()) == ["batch1", "batch2"]
 
 

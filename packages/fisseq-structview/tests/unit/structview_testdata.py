@@ -65,8 +65,8 @@ def write_complex(
 def write_run(
     root: pathlib.Path, batches: Mapping[str, Mapping[str, float]]
 ) -> pathlib.Path:
-    """``ovwt_batchwise/<batch>/results.parquet`` with every score column set to the
-    batch's ``{label: auroc}`` value (``auroc_pooled`` 0.01 lower)."""
+    """``ovwt_batchwise/<batch>/results.parquet`` with ``auroc_median_fold`` set to the
+    batch's ``{label: auroc}`` value, plus an older run's ``auroc_pooled`` 0.01 lower."""
     for batch, scores in batches.items():
         d = root / "ovwt_batchwise" / batch
         d.mkdir(parents=True)
@@ -76,7 +76,6 @@ def write_run(
             {
                 "meta_aa_changes": labels,
                 "auroc_pooled": [v - 0.01 for v in values],
-                "auroc_median_barcode": values,
                 "auroc_folds": [[v, v] for v in values],
                 "auroc_median_fold": values,
                 "meta_n_barcodes": [5] * len(labels),

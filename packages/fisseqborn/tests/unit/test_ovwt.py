@@ -14,7 +14,7 @@ def batch_scores() -> fb.OvwtScores:
             {
                 "meta_aa_changes": ["A1A", "C2C", "D3V"] * 3,
                 "meta_experiment": ["b0"] * 3 + ["b1"] * 3 + ["b2"] * 3,
-                "auroc_pooled": [0.5, 0.6, 0.9, 0.7, 0.8, 1.0, 0.4, 0.6, 0.8],
+                "auroc_median_fold": [0.5, 0.6, 0.9, 0.7, 0.8, 1.0, 0.4, 0.6, 0.8],
                 "meta_n_cells": [10] * 9,
             }
         )
@@ -30,7 +30,7 @@ def test_from_pipeline(pipeline_dir):
         "T2_R1",
         "T10_R1",
     ]
-    assert {"auroc_pooled", "auroc_median_barcode", "auroc_folds"} <= set(df.columns)
+    assert {"auroc_median_fold", "auroc_folds"} <= set(df.columns)
 
 
 def test_correct_matches_hand_computation(batch_scores):
@@ -41,16 +41,16 @@ def test_correct_matches_hand_computation(batch_scores):
     target_mean, target_std = 0.55, np.sqrt(0.005)
     expected = [
         (v - means[b]) / stds[b] * target_std + target_mean
-        for v, b in zip(df["auroc_pooled"], df["meta_experiment"])
+        for v, b in zip(df["auroc_median_fold"], df["meta_experiment"])
     ]
-    np.testing.assert_allclose(df["auroc_pooled_corrected"].to_numpy(), expected)
+    np.testing.assert_allclose(df["auroc_median_fold_corrected"].to_numpy(), expected)
 
 
 def test_correct_reference_all(batch_scores):
     df = batch_scores.correct(reference="all", output_col="c").df
     stats = df.group_by("meta_experiment").agg(
-        pl.col("auroc_pooled").mean().alias("raw_mean"),
-        pl.col("auroc_pooled").std().alias("raw_std"),
+        pl.col("auroc_median_fold").mean().alias("raw_mean"),
+        pl.col("auroc_median_fold").std().alias("raw_std"),
         pl.col("c").mean().alias("mean"),
         pl.col("c").std().alias("std"),
     )
@@ -64,17 +64,17 @@ def test_correct_reference_all(batch_scores):
 def test_per_variant(batch_scores):
     df = batch_scores.per_variant().df
     assert df["meta_aa_changes"].to_list() == ["A1A", "C2C", "D3V"]
-    assert df["auroc_pooled"].to_list() == pytest.approx([0.5, 0.6, 0.9])
+    assert df["auroc_median_fold"].to_list() == pytest.approx([0.5, 0.6, 0.9])
     assert df["meta_n_experiments"].to_list() == [3, 3, 3]
     assert df["meta_n_cells"].to_list() == [30, 30, 30]
 
 
 def test_distinguishability_join(batch_scores):
     profiles = fb.Profiles(pl.DataFrame({"meta_aa_changes": ["D3V", "A1A", "Z9Z"]}))
-    corrected = batch_scores.correct().per_variant("auroc_pooled_corrected").df
+    corrected = batch_scores.correct().per_variant("auroc_median_fold_corrected").df
     joined = profiles.distinguishability(batch_scores).df
     expected = dict(
-        zip(corrected["meta_aa_changes"], corrected["auroc_pooled_corrected"])
+        zip(corrected["meta_aa_changes"], corrected["auroc_median_fold_corrected"])
     )
     assert joined["meta_distinguishability_score"].to_list()[:2] == pytest.approx(
         [expected["D3V"], expected["A1A"]]
@@ -213,12 +213,12 @@ def test_correct_defaults_to_every_score(pipeline_dir):
     assert {f"{s}_corrected" for s in fb.ovwt.SCORES} <= set(corrected.columns)
     assert "auroc_folds_corrected" not in corrected.columns
     # each score is corrected as it would be on its own
-    alone = scores.correct("auroc_median_barcode").df["auroc_median_barcode_corrected"]
-    assert corrected.df["auroc_median_barcode_corrected"].to_list() == pytest.approx(
-        alone.to_list()
-    )
+    two = scores.with_columns(auroc_pooled=pl.col("auroc_median_fold") * 2)
+    both = two.correct(["auroc_median_fold", "auroc_pooled"]).df
+    alone = two.correct("auroc_pooled").df["auroc_pooled_corrected"]
+    assert both["auroc_pooled_corrected"].to_list() == pytest.approx(alone.to_list())
     with pytest.raises(ValueError, match="output_col"):
-        scores.correct(["auroc_pooled", "auroc_median_fold"], output_col="x")
+        two.correct(["auroc_pooled", "auroc_median_fold"], output_col="x")
 
 
 def test_correct_without_rescale_is_a_zscore(batch_scores):
@@ -227,9 +227,9 @@ def test_correct_without_rescale_is_a_zscore(batch_scores):
     stds = {"b0": np.sqrt(0.005), "b1": np.sqrt(0.005), "b2": np.sqrt(0.02)}  # ddof=1
     expected = [
         (v - means[b]) / stds[b]
-        for v, b in zip(df["auroc_pooled"], df["meta_experiment"])
+        for v, b in zip(df["auroc_median_fold"], df["meta_experiment"])
     ]
-    np.testing.assert_allclose(df["auroc_pooled_corrected"].to_numpy(), expected)
+    np.testing.assert_allclose(df["auroc_median_fold_corrected"].to_numpy(), expected)
 
 
 def test_correct_constant_and_missing_controls_give_null(caplog):
@@ -247,7 +247,7 @@ def test_correct_constant_and_missing_controls_give_null(caplog):
                     "D3V",
                 ],
                 "meta_experiment": ["flat"] * 3 + ["one"] * 2 + ["ok"] * 3,
-                "auroc_pooled": [0.6, 0.6, 0.9, 0.5, 0.9, 0.5, 0.7, 0.9],
+                "auroc_median_fold": [0.6, 0.6, 0.9, 0.5, 0.9, 0.5, 0.7, 0.9],
             }
         )
     )
@@ -255,7 +255,7 @@ def test_correct_constant_and_missing_controls_give_null(caplog):
         df = scores.correct(rescale=False).df
     by_batch = dict(
         df.group_by("meta_experiment")
-        .agg(pl.col("auroc_pooled_corrected").is_null().all())
+        .agg(pl.col("auroc_median_fold_corrected").is_null().all())
         .iter_rows()
     )
     assert by_batch == {"flat": True, "one": True, "ok": False}
@@ -266,12 +266,12 @@ def test_correct_constant_and_missing_controls_give_null(caplog):
     # the rescaled correction also gives null rather than inf for a zero std
     assert (
         df.filter(pl.col("meta_experiment") == "flat")[
-            "auroc_pooled_corrected"
+            "auroc_median_fold_corrected"
         ].null_count()
         == 3
     )
     rescaled = scores.correct().df.filter(pl.col("meta_experiment") == "flat")
-    assert rescaled["auroc_pooled_corrected"].null_count() == 3
+    assert rescaled["auroc_median_fold_corrected"].null_count() == 3
 
 
 def test_auroc_folds_is_not_a_score(pipeline_dir):
@@ -279,7 +279,7 @@ def test_auroc_folds_is_not_a_score(pipeline_dir):
     with pytest.raises(ValueError, match="auroc_folds"):
         scores.correct("auroc_folds")
     with pytest.raises(ValueError, match="auroc_folds"):
-        scores.per_variant(["auroc_pooled", "auroc_folds"])
+        scores.per_variant(["auroc_median_fold", "auroc_folds"])
     legacy = fb.OvwtScores(
         pl.DataFrame({"meta_aa_changes": ["A1A"], "test_auroc": [0.5]})
     )
@@ -289,13 +289,11 @@ def test_auroc_folds_is_not_a_score(pipeline_dir):
 
 def test_per_variant_several_scores(batch_scores):
     two = batch_scores.with_columns(
-        (pl.col("auroc_pooled") * 2).alias("auroc_median_fold")
-    )
-    two = two.with_columns(
         pl.when(pl.col("meta_experiment") == "b2")
         .then(None)
-        .otherwise(pl.col("auroc_pooled"))
-        .alias("auroc_pooled")
+        .otherwise(pl.col("auroc_median_fold"))
+        .alias("auroc_pooled"),
+        (pl.col("auroc_median_fold") * 2).alias("auroc_median_fold"),
     )
     df = two.per_variant(["auroc_pooled", "auroc_median_fold"]).df
     assert df["auroc_pooled"].to_list() == pytest.approx([0.6, 0.7, 0.95])
@@ -308,8 +306,12 @@ def test_distinguishability_without_rescale(batch_scores):
     profiles = fb.Profiles(pl.DataFrame({"meta_aa_changes": ["D3V"]}))
     joined = profiles.distinguishability(batch_scores, rescale=False).df
     expected = (
-        batch_scores.correct(rescale=False).per_variant("auroc_pooled_corrected").df
+        batch_scores.correct(rescale=False)
+        .per_variant("auroc_median_fold_corrected")
+        .df
     )
     assert joined["meta_distinguishability_score"][0] == pytest.approx(
-        expected.filter(pl.col("meta_aa_changes") == "D3V")["auroc_pooled_corrected"][0]
+        expected.filter(pl.col("meta_aa_changes") == "D3V")[
+            "auroc_median_fold_corrected"
+        ][0]
     )

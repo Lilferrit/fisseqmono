@@ -584,9 +584,8 @@ The paths are `fisseq_common.layout.EmbeddingsPipelineLayout`'s. Everything from
     filtered_keys.parquet                 # QC-passed cells' meta_* columns + meta_is_control -- no emb_* columns
     normalizer.parquet                    # z-score stats fitted on the wildtype cells
   ovwt_batchwise/<batch>/
-    results.parquet                       # auroc_pooled, auroc_median_barcode, auroc_folds, auroc_median_fold
-    cell_scores.parquet                   # per-cell out-of-fold scores, one row per cell per variant scored against
-    models.pkl                            # dict[variant] -> list[(model, calibrator)], one pair per CV fold
+    results.parquet                       # auroc_folds, auroc_median_fold, meta_n_barcodes, meta_n_cells
+    models.pkl                            # dict[variant] -> list[Booster], one per CV fold
   feature_select_batchwise/<batch>/
     aggregates/<method>.parquet           # every cell, one method, z-scored to the synonymous variants
     passthrough_aggregates/<method>.parquet   # one per feature_select_passthrough_types entry, raw
@@ -602,7 +601,6 @@ The paths are `fisseq_common.layout.EmbeddingsPipelineLayout`'s. Everything from
     normalizer.parquet
   ovwt_batchwise_cp_features/<batch>/
     results.parquet
-    cell_scores.parquet
     models.pkl
   feature_select_batchwise_cp_features/<batch>/
     aggregates/<method>.parquet           # one per feature_select_types_cp_features entry
