@@ -1,5 +1,5 @@
-"""COMBINE_BLOCKLISTS: one experiment's per-method blocklists in a single table, sorted by
-``feature``.
+"""COMBINE_BLOCKLISTS: one experiment's per-method blocklists (``feature``, ``median_r``) in a
+single table, sorted by ``feature``.
 
 Entry point: ``python -m fisseq_common.stages.combineblocklists``.
 """
@@ -43,12 +43,7 @@ def run_combine_blocklists(cfg: CombineBlocklistsParams) -> None:
     combined = pl.concat([pl.read_parquet(p) for p in paths]).sort("feature")
 
     out_path = output_dir / f"{prefix}blocklist.parquet"
-    logging.info(
-        "Writing %s (%d/%d dimension(s) reproducible)",
-        out_path,
-        int(combined["feature_ok"].sum()),
-        combined.height,
-    )
+    logging.info("Writing %s (%d dimension(s))", out_path, combined.height)
     combined.write_parquet(out_path)
 
     logging.info("Done")

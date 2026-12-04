@@ -183,7 +183,7 @@ makes the entry point.
 column names (`upBarcode`, `aaChanges`, `editDistance`),
 `sort_output_by=[meta_cell_index,meta_variant_tag]` and `assign_cell_index=true`; NORMALIZE's
 `batch_name`; the aggregate processes' `downsample_wt` and `normalize_to_synonymous`;
-BLOCKLIST's `minimum_correlation`; `ext.seed` for AGGREGATE_HALF_BATCHWISE. The stages'
+`ext.seed` for AGGREGATE_HALF_BATCHWISE. The stages'
 defaults (`join_keys = [meta_cell_index, meta_variant_tag]`, `feature_selector = "features"`,
 `control` = WT) are this pipeline's.
 

@@ -40,7 +40,6 @@ def _config(**overrides):
         "feature_select_types_cp_features": ["median"],
         "feature_select_passthrough_types": [],
         "feature_select_bootstrap_reps": 10,
-        "feature_select_min_correlation": 0.5,
         "ovwt_cv_mode": "kfold",
         "ovwt_n_folds": 5,
         "publish_mode": "link",
@@ -129,15 +128,15 @@ def test_bootstrap_reps_below_two_raises(reps):
         validate_config(_config(feature_select_bootstrap_reps=reps))
 
 
-@pytest.mark.parametrize("r", [1.5, -2, "x", None])
-def test_out_of_range_min_correlation_raises(r):
-    with pytest.raises(ValueError, match="feature_select_min_correlation"):
-        validate_config(_config(feature_select_min_correlation=r))
-
-
-@pytest.mark.parametrize("r", [-1.0, 0.0, 0.5, 1.0])
-def test_in_range_min_correlation_is_accepted(r):
-    validate_config(_config(feature_select_min_correlation=r))
+@pytest.mark.parametrize(
+    "key", ["feature_select_min_correlation", "reproducibility_min_correlation"]
+)
+def test_min_correlation_is_ignored_with_a_warning(key, caplog):
+    """BLOCKLIST reports median_r only; the threshold is fisseqborn's. Even an invalid
+    value is just warned about."""
+    with caplog.at_level("WARNING"):
+        validate_config(_config(**{key: 1.5}))
+    assert f"{key} is ignored" in caplog.text and "--min-correlation" in caplog.text
 
 
 @pytest.mark.parametrize(
@@ -181,16 +180,6 @@ def test_bootstrap_reps_from_cli_string_is_accepted():
         validate_config(_config(feature_select_bootstrap_reps="1"))
 
 
-@pytest.mark.parametrize("r", ["0.5", "-1", "1.0"])
-def test_min_correlation_from_cli_string_is_accepted(r):
-    validate_config(_config(feature_select_min_correlation=r))
-
-
-def test_out_of_range_min_correlation_from_cli_string_raises():
-    with pytest.raises(ValueError, match=r"in \[-1, 1\]"):
-        validate_config(_config(feature_select_min_correlation="1.5"))
-
-
 # ── validate_config: renamed params ────────────────────────────────────────
 
 
@@ -200,7 +189,6 @@ def test_renamed_params_map_to_the_data_pipelines_names():
         "aggregate_methods_passthrough": "feature_select_passthrough_types",
         "aggregate_methods_cp_features": "feature_select_types_cp_features",
         "reproducibility_bootstrap_reps": "feature_select_bootstrap_reps",
-        "reproducibility_min_correlation": "feature_select_min_correlation",
     }
 
 

@@ -57,7 +57,7 @@ Each pipeline's `conf/modules.config` sets, per process name, only:
   names, `sort_output_by` and `assign_cell_index`, and NORMALIZE's `batch_name`. The embeddings
   pipeline sets QC_FILTER's `sort_output_by`, and `join_keys` and `feature_selector` wherever the
   normalized cells are read. Both set the aggregate processes' `downsample_wt` and
-  `normalize_to_synonymous`, and BLOCKLIST's `minimum_correlation`. See each stage's "What each
+  `normalize_to_synonymous`. See each stage's "What each
   pipeline sets" in [Shared stages](stages.md).
 - `ext.seed`: the seed of `AGGREGATE_HALF_BATCHWISE`,
   `random_seed + rep * 2 + half`. Other processes use `params.random_seed`.

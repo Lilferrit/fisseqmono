@@ -122,7 +122,7 @@ class PipelineLayout(abc.ABC):
         return f"{self.batch_dir('feature_select', batch)}/passthrough_aggregates/{method}.parquet"
 
     def blocklist(self, batch: str) -> Optional[str]:
-        """The combined blocklist of every method: ``feature``, ``median_r``, ``feature_ok``."""
+        """The combined blocklist of every method: ``feature``, ``median_r`` (no threshold)."""
         if not self._feature_select():
             return None
         return f"{self.batch_dir('feature_select', batch)}/blocklist.parquet"
@@ -157,8 +157,7 @@ class PipelineLayout(abc.ABC):
         return f"{self.batch_dir('feature_select', batch)}/correlations/{method}/bootstrap_{rep}.parquet"
 
     def selected(self, batch: str) -> Optional[str]:
-        """FINALIZE_FEATURE_SELECT's per-variant table: the aggregates after the blocklist,
-        z-scored to the synonymous variants, with the impact score, per-variant metadata and
+        """FINALIZE_FEATURE_SELECT's per-variant table: every aggregate column, z-scored to the synonymous variants, with the impact score, per-variant metadata and
         the passthrough aggregates."""
         if not self._feature_select():
             return None

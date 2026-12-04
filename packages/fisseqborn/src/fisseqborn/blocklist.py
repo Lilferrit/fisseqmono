@@ -15,13 +15,14 @@ from .fisseq import _parse_batch_name
 
 
 class Blocklists(Dataset):
-    """Which features passed each batch's replicate-reproducibility filter.
+    """Each batch's per-feature split-half reproducibility, and the vote across batches.
 
     One row per (feature, statistic, batch) with ``feature`` (the full column name, e.g.
     ``AreaShape_Area_median``), ``median_r`` (the median split-half correlation),
-    ``feature_ok``, ``meta_experiment`` and ``meta_feature_type``. Use `consensus` to get
-    the features that pass everywhere, and pass them to `Profiles.keep_features`, or
-    `table` for the per-feature counts behind it:
+    ``meta_experiment`` and ``meta_feature_type``. The pipelines apply no threshold:
+    `rethreshold` sets ``feature_ok``, which `table`, `tile_table` and `consensus` need. Use
+    `consensus` to get the features that pass everywhere, and pass them to
+    `Profiles.keep_features`, or `table` for the per-feature counts behind it:
 
     >>> ok = fb.Blocklists.from_pipeline(run_dir).rethreshold(0.7).consensus()
     >>> profiles.keep_features(ok)
@@ -32,7 +33,7 @@ class Blocklists(Dataset):
     (``"T5_R2"`` is tile ``"T5"``; a name that doesn't parse is its own tile) unless
     ``tiles`` maps it:
 
-    >>> ok = fb.Blocklists.from_pipeline(run_dir).consensus(
+    >>> ok = fb.Blocklists.from_pipeline(run_dir).rethreshold(0.5).consensus(
     ...     tilewise=True, replicate_fraction=2 / 3
     ... )
 
@@ -101,9 +102,16 @@ class Blocklists(Dataset):
         ]
         return cls(pl.concat(frames, how="diagonal_relaxed"), batch_col=batch_col)
 
+    def _require_verdict(self) -> None:
+        if "feature_ok" not in self.schema:
+            raise ValueError(
+                "no feature_ok column: the pipelines report median_r only; call "
+                "rethreshold(min_r) first"
+            )
+        self._require("feature", "feature_ok", self.batch_col)
+
     def rethreshold(self, min_r: float) -> Self:
-        """Recompute ``feature_ok`` as ``median_r >= min_r`` (the pipeline's
-        ``min_correlation`` rule). A null ``median_r`` is not OK."""
+        """Set ``feature_ok`` to ``median_r >= min_r``. A null ``median_r`` is not OK."""
         self._require("median_r")
         return self.with_columns(
             (pl.col("median_r") >= min_r).fill_null(False).alias("feature_ok")
@@ -124,7 +132,7 @@ class Blocklists(Dataset):
         ``tiles`` maps experiment names to tiles; experiments it doesn't name get the tile
         parsed from their ``T{tile}_R{replicate}`` name.
         """
-        self._require("feature", "feature_ok", self.batch_col)
+        self._require_verdict()
         _check_missing(missing)
         if not 0 < replicate_fraction <= 1:
             raise ValueError(
@@ -194,7 +202,7 @@ class Blocklists(Dataset):
         it; with ``missing="fail"``, every tile loaded), ``n_tiles_ok`` and ``feature_ok``:
         OK in all ``n_tiles``. ``min_batches`` can't be combined with it.
         """
-        self._require("feature", "feature_ok", self.batch_col)
+        self._require_verdict()
         _check_missing(missing)
         if tilewise:
             if min_batches is not None:

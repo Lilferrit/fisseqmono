@@ -144,10 +144,11 @@ def write_global(
     with ``cp_features`` and when the run has it, its CellProfiler track):
 
     1. **Blocklist vote** (tracks with blocklists, unless ``blocklist=False``): each
-       experiment's combined ``blocklist.parquet`` → `blocklist_vote`: a feature is OK when
-       every experiment that reports it marks it OK, or at least ``min_batches`` do.
-       ``min_correlation`` first recomputes each experiment's verdict as ``median_r >=
-       min_correlation``; ``missing="fail"`` counts an experiment that doesn't report a
+       experiment's combined ``blocklist.parquet`` (``feature``, ``median_r``) is
+       thresholded, a feature OK there when ``median_r >= min_correlation`` (required with
+       the blocklist; a null ``median_r`` is not OK), → `blocklist_vote`: a feature is OK
+       when every experiment that reports it marks it OK, or at least ``min_batches`` do.
+       ``missing="fail"`` counts an experiment that doesn't report a
        feature against it. With ``tilewise`` the vote is per tile (`Blocklists.tile_table`,
        saved as ``blocklist_tiles.parquet``): a feature is OK in a tile when at least
        ``replicate_fraction`` of its replicates mark it OK, and kept when it is OK in every
@@ -200,6 +201,12 @@ def write_global(
         raise ValueError(f"missing must be 'ignore' or 'fail', got {missing!r}")
     if tilewise and min_batches is not None:
         raise ValueError("min_batches can't be combined with tilewise")
+    if blocklist and min_correlation is None:
+        raise ValueError(
+            "the blocklist vote needs min_correlation: the pipelines report each feature's "
+            "median_r, not a verdict. Pass min_correlation, or blocklist=False to pool "
+            "every feature"
+        )
     out = pathlib.Path(out)
     src = _pipeline.source(pipeline_dir, cache, refresh, layout)
     written: dict[str, pathlib.Path] = {}
@@ -292,16 +299,9 @@ def _write_track(
     batch_lfs = [frames[b] for b in names]
 
     if blocklist and lay.blocklist(names[0]) is not None:
-        frames = _batch_blocklists(src, names)
-        if min_correlation is not None:
-            frames = [
-                df.with_columns(
-                    (pl.col("median_r") >= min_correlation)
-                    .fill_null(False)
-                    .alias("feature_ok")
-                )
-                for df in frames
-            ]
+        frames = [
+            _threshold(df, min_correlation) for df in _batch_blocklists(src, names)
+        ]
         if tilewise:
             blocklists = Blocklists(
                 _stack(frames, names, batch_col), batch_col=batch_col
@@ -370,6 +370,14 @@ def _write_track(
         )
         save(global_scores.sort(variant_col), out / track.ovwt_dir, "global_scores")
     return written
+
+
+def _threshold(df: pl.DataFrame, min_correlation: float) -> pl.DataFrame:
+    """An experiment's blocklist with ``feature_ok = median_r >= min_correlation`` (a null
+    ``median_r`` is not OK)."""
+    return df.with_columns(
+        (pl.col("median_r") >= min_correlation).fill_null(False).alias("feature_ok")
+    )
 
 
 def _present(results: Sequence[pl.DataFrame]) -> list[str]:
@@ -669,7 +677,8 @@ def _parser() -> argparse.ArgumentParser:
     parser.add_argument(
         "--min-correlation",
         type=float,
-        help="recompute each batch's feature_ok as median_r >= this before voting",
+        help="a feature is OK in a batch when its median_r is at least this; required "
+        "unless --no-blocklist",
     )
     parser.add_argument(
         "--missing",
@@ -790,6 +799,8 @@ def main(argv: Sequence[str] | None = None) -> None:
         parser.error(str(err))
     if args.tilewise and args.min_batches is not None:
         parser.error("--min-batches can't be combined with --tilewise")
+    if args.blocklist and args.min_correlation is None:
+        parser.error("--min-correlation is required unless --no-blocklist")
     exclude = [*args.exclude, *(re.compile(r) for r in args.exclude_regex)]
     written = write_global(
         args.pipeline_dir,

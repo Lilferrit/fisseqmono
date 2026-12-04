@@ -76,7 +76,7 @@ alike. This pipeline's `conf/modules.config` sets, per process name, only:
 - `ext.args`: this pipeline's config fields — QC_FILTER's raw starcall column names
   (`upBarcode`, `aaChanges`, `editDistance`), `sort_output_by=[meta_cell_index,meta_variant_tag]`
   and `assign_cell_index=true`; NORMALIZE's `batch_name`; the aggregate processes'
-  `downsample_wt` and `normalize_to_synonymous`; BLOCKLIST's `minimum_correlation`. The
+  `downsample_wt` and `normalize_to_synonymous`. The
   stages' default `join_keys` and `feature_selector` are this pipeline's.
 - `ext.seed`: `AGGREGATE_HALF_BATCHWISE`'s `random_seed + rep * 2 + half`.
 - `publishDir`: where its outputs go under `pipeline_dir`, matching

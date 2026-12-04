@@ -59,8 +59,8 @@ def blocked_features(blocklist_df: pl.DataFrame) -> set[str]:
     Parameters
     ----------
     blocklist_df : pl.DataFrame
-        A blocklist: ``feature`` and ``feature_ok`` (COMBINE_BLOCKLISTS' output, or
-        :func:`blocklist_vote`'s).
+        A blocklist with ``feature`` and ``feature_ok`` (e.g. :func:`blocklist_vote`'s
+        output).
 
     Returns
     -------
@@ -82,8 +82,8 @@ def blocklist_vote(
     Parameters
     ----------
     blocklist_dfs : sequence of pl.DataFrame
-        One blocklist per experiment (``feature``, ``feature_ok``; COMBINE_BLOCKLISTS'
-        ``blocklist.parquet``).
+        One blocklist per experiment (``feature``, ``feature_ok``): COMBINE_BLOCKLISTS'
+        ``blocklist.parquet`` with ``feature_ok`` set from its ``median_r`` by the caller.
     min_batches_ok : int or None
         Minimum number of experiments that must mark a feature OK. ``None`` (the default)
         requires every experiment that reports it: a feature absent from one experiment's

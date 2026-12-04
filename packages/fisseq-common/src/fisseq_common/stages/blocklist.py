@@ -1,8 +1,9 @@
-"""BLOCKLIST: the median-across-replicates reproducibility verdict for one aggregation method.
+"""BLOCKLIST: the median-across-replicates split-half correlation for one aggregation method.
 
-A column is reproducible (``feature_ok``) when the median of its per-replicate correlations is
-at least ``minimum_correlation``. A null median (the correlation was undefined in every
-replicate) counts as not reproducible. The output is sorted by ``feature``.
+Reports each column's median per-replicate correlation (``median_r``); null when the
+correlation was undefined in every replicate. The stage applies no threshold: fisseqborn turns
+``median_r`` into a reproducibility verdict (``Blocklists.rethreshold``,
+``fisseqborn-global --min-correlation``). The output is sorted by ``feature``.
 
 Entry point: ``python -m fisseq_common.stages.blocklist``.
 """
@@ -18,34 +19,26 @@ from omegaconf import MISSING
 from .config import AppConfig, stage_main
 
 
-def compute_blocklist(
-    corr_df: pl.DataFrame, minimum_correlation: float
-) -> pl.DataFrame:
+def compute_blocklist(corr_df: pl.DataFrame) -> pl.DataFrame:
     """
-    Median-across-replicates verdict for every dimension.
+    Median-across-replicates correlation for every dimension.
 
     Parameters
     ----------
     corr_df : pl.DataFrame
         Concatenated CORRELATE_FEATURES output: ``feature``, ``r``, and
         (unused here) ``r_squared``, one row per (dimension, replicate).
-    minimum_correlation : float
-        Minimum median *r* a dimension needs to pass.
 
     Returns
     -------
     pl.DataFrame
-        ``feature``, ``median_r``, ``feature_ok``, sorted by ``feature``
-        so the file is byte-reproducible across runs.
+        ``feature``, ``median_r``, sorted by ``feature`` so the file is
+        byte-reproducible across runs. ``median_r`` skips null replicates and
+        is null when every replicate was.
     """
     return (
         corr_df.group_by("feature")
         .agg(pl.col("r").median().alias("median_r"))
-        .with_columns(
-            (pl.col("median_r") >= minimum_correlation)
-            .fill_null(False)
-            .alias("feature_ok")
-        )
         .sort("feature")
     )
 
@@ -60,9 +53,6 @@ class BlocklistParams(AppConfig):
     correlation_files : str
         Glob pattern matching every bootstrap replicate's
         CORRELATE_FEATURES output for ONE aggregation method. Required.
-    minimum_correlation : float
-        Minimum median Pearson *r* across replicates for a dimension to
-        pass. Defaults to ``0.5``.
     output_name : str
         Basename (without ``.parquet``) of the single output file. The Nextflow module
         sets it to the aggregation method, so one experiment's per-method
@@ -70,7 +60,6 @@ class BlocklistParams(AppConfig):
     """
 
     correlation_files: str = MISSING
-    minimum_correlation: float = 0.5
     output_name: str = "blocklist"
 
 
@@ -86,13 +75,11 @@ def run_blocklist(cfg: BlocklistParams) -> None:
     logging.info("Found %d bootstrap replicate correlation file(s)", len(paths))
     corr_df = pl.concat([pl.read_parquet(p) for p in paths])
 
-    blocklist_df = compute_blocklist(corr_df, cfg.minimum_correlation)
-    n_ok = int(blocklist_df["feature_ok"].sum())
+    blocklist_df = compute_blocklist(corr_df)
     logging.info(
-        "%d/%d dimension(s) reproducible at median r >= %s",
-        n_ok,
+        "%d dimension(s), %d with a null median r",
         blocklist_df.height,
-        cfg.minimum_correlation,
+        blocklist_df["median_r"].null_count(),
     )
 
     out_path = output_dir / f"{prefix}{cfg.output_name}.parquet"

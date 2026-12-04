@@ -448,10 +448,11 @@ The CellProfiler track runs the same shared modules on the CellProfiler columns
     bootstrap replicate, `AGGREGATE_HALF_BATCHWISE` per (replicate, half, method),
     `CORRELATE_FEATURES_BATCHWISE` per (replicate, method), `BLOCKLIST_BATCHWISE` per method
     as the single synchronization point across replicates, `COMBINE_BLOCKLISTS_BATCHWISE`
-    and `FINALIZE_FEATURE_SELECT_BATCHWISE`. A dimension is kept when the variant-to-variant
-    pattern it reports from one random half of an experiment's cells is the pattern it
-    reports from the other half, at median Pearson *r* >= `feature_select_min_correlation`
-    across replicates. This was first added to improve the embeddings the cross-experiment
+    and `FINALIZE_FEATURE_SELECT_BATCHWISE`. Each dimension's blocklist entry is the median,
+    across replicates, of the Pearson *r* between the variant-to-variant pattern it reports
+    from one random half of an experiment's cells and from the other half. The pipeline applies
+    no threshold: fisseqborn keeps a dimension when that median is at least its
+    `--min-correlation`. This was first added to improve the embeddings the cross-experiment
     PCA consumes.
 
     **The CellProfiler track is deliberately excluded.** Its columns are hand-engineered and

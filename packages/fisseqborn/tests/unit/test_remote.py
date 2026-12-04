@@ -168,14 +168,16 @@ def test_blocklists_list_once_and_download_only_blocklists(
 
 
 def test_write_global_from_remote(fake, remote, pipeline_dir, tmp_path):
-    written = fb.write_global(remote, tmp_path / "out", cache=tmp_path / "dl")
+    written = fb.write_global(
+        remote, tmp_path / "out", min_correlation=0.5, cache=tmp_path / "dl"
+    )
     assert fake.rel(pipeline_dir) == _fs(
         "aggregates/median.parquet",
         "aggregates/KS.parquet",
         "blocklists/median.parquet",
         "blocklists/KS.parquet",
     ) | {f"ovwt_batchwise/{b}/results.parquet" for b in PIPELINE_BATCHES}
-    local = fb.write_global(pipeline_dir, tmp_path / "local")
+    local = fb.write_global(pipeline_dir, tmp_path / "local", min_correlation=0.5)
     for name, path in written.items():
         assert pl.read_parquet(path).equals(pl.read_parquet(local[name]))
 
@@ -184,7 +186,15 @@ def test_cli_cache(fake, remote, pipeline_dir, tmp_path):
     from fisseqborn import global_aggregate
 
     global_aggregate.main(
-        [remote, "--out", str(tmp_path / "out"), "--cache", str(tmp_path / "dl")]
+        [
+            remote,
+            "--out",
+            str(tmp_path / "out"),
+            "--cache",
+            str(tmp_path / "dl"),
+            "--min-correlation",
+            "0.5",
+        ]
     )
     mirror = _cached(tmp_path / "dl", pipeline_dir)
     assert (mirror / "ovwt_batchwise" / "T1_R1" / "results.parquet").is_file()

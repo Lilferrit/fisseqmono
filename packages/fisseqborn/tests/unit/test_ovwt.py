@@ -112,7 +112,10 @@ def test_blocklists(pipeline_dir):
     assert set(df["meta_feature_type"]) == {"median", "KS"}
     assert df.height == 3 * 2 * len(PIPELINE_BATCHES)
     intensity = "Mean_Nuclei_Intensity_MeanIntensity_CH1"
-    assert set(blocklists.consensus()) == {
+    assert "feature_ok" not in df.columns  # the pipelines report median_r only
+    with pytest.raises(ValueError, match="rethreshold"):
+        blocklists.consensus()
+    assert set(blocklists.rethreshold(0.5).consensus()) == {
         "AreaShape_Area_median",
         "AreaShape_Area_KS",
         f"{intensity}_median",
@@ -190,7 +193,9 @@ def test_blocklist_table_and_missing(pipeline_dir):
     pl.read_parquet(path).filter(
         pl.col("feature") != "AreaShape_Area_median"
     ).write_parquet(path)
-    partial = fb.Blocklists.from_pipeline(pipeline_dir, types=["median"])
+    partial = fb.Blocklists.from_pipeline(pipeline_dir, types=["median"]).rethreshold(
+        0.5
+    )
     assert "AreaShape_Area_median" in partial.consensus()
     assert "AreaShape_Area_median" not in partial.consensus(missing="fail")
     area = partial.table(missing="ignore").filter(

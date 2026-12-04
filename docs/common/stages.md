@@ -434,22 +434,22 @@ uv run python -m fisseq_common.stages.correlatefeatures \
 ## blocklist
 
 `python -m fisseq_common.stages.blocklist` (Nextflow `BLOCKLIST_BATCHWISE`) gathers every
-replicate's correlations for one method, the one synchronization point across replicates. A
-feature is reproducible (`feature_ok`) when its median `r` across replicates is at least
-`minimum_correlation`; a null median (undefined in every replicate) is blocked.
+replicate's correlations for one method, the one synchronization point across replicates, and
+reports each feature's median `r` across replicates (`median_r`; null when the correlation was
+undefined in every replicate). It applies no threshold: fisseqborn decides which features are
+reproducible (`fisseqborn-global --min-correlation`, `Blocklists.rethreshold`).
 
 | Field | Default | Description |
 | ----- | ------- | ----------- |
 | `correlation_files` | **required** | Glob matching one method's correlation files. |
-| `minimum_correlation` | `0.5` | Minimum median `r`. Both pipelines set `params.feature_select_min_correlation`. |
 | `output_name` | `"blocklist"` | Output basename; the Nextflow module sets the method name. |
 
-Output: `feature`, `median_r`, `feature_ok`, sorted by `feature`. Published to
+Output: `feature`, `median_r`, sorted by `feature`. Published to
 `feature_select_batchwise/<batch>/blocklists/<method>.parquet`.
 
 ```bash
 uv run python -m fisseq_common.stages.blocklist \
-    output_dir=./out 'correlation_files=correlations/KS/*.parquet' minimum_correlation=0.5
+    output_dir=./out 'correlation_files=correlations/KS/*.parquet'
 ```
 
 ## combineblocklists
@@ -469,18 +469,18 @@ uv run python -m fisseq_common.stages.combineblocklists \
 `python -m fisseq_common.stages.finalize` (Nextflow `FINALIZE_FEATURE_SELECT_BATCHWISE`) builds
 one experiment's per-variant table:
 
-1. Join every selected method's aggregates (`aggregates/<method>.parquet`) on the label.
-2. Drop the columns the combined blocklist marks as not reproducible. A null verdict counts as
-   blocked; columns the blocklist doesn't mention are kept. This is the only feature selection.
-3. Mark the untagged synonymous variants `meta_is_control` (kept in the output) and z-score
+1. Join every selected method's aggregates (`aggregates/<method>.parquet`) on the label. Every
+   feature is kept: the blocklists report each feature's `median_r`, and fisseqborn decides
+   which features to drop.
+2. Mark the untagged synonymous variants `meta_is_control` (kept in the output) and z-score
    every feature against them. The pipelines' aggregates are already z-scored, so this is
    effectively a no-op; it keeps the stage correct on raw aggregates. Needs at least two
    synonymous variants.
-4. Optionally add `meta_impact_score`: the cosine distance from the synonymous variants'
+3. Optionally add `meta_impact_score`: the cosine distance from the synonymous variants'
    median.
-5. Join the per-variant metadata counts, computed from the filter stage's
+4. Join the per-variant metadata counts, computed from the filter stage's
    `filtered_keys.parquet`.
-6. Join the passthrough aggregates, raw and last, so steps 3 and 4 never see them.
+5. Join the passthrough aggregates, raw and last, so steps 2 and 3 never see them.
 
 The output, `output.parquet`, has one row per variant, sorted by label. It can carry non-`meta_`
 columns (the passthrough methods) that were never blocklisted or normalized.
@@ -488,7 +488,6 @@ columns (the passthrough methods) that were never blocklisted or normalized.
 | Field | Default | Description |
 | ----- | ------- | ----------- |
 | `feature_type_files` | **required** | Glob matching the selected methods' aggregates; matching nothing is an error. |
-| `block_list_file` | **required** | COMBINE_BLOCKLISTS' `blocklist.parquet`. |
 | `filtered_keys_file` | **required** | The filter stage's `filtered_keys.parquet`. |
 | `passthrough_feature_type_files` | `null` | Glob matching the passthrough aggregates; `null` or no match joins none. |
 | `label_column` | `"meta_aa_changes"` | Variant label column. |
@@ -503,7 +502,6 @@ The embeddings pipeline's CellProfiler track has no bootstrap feature selection,
 uv run python -m fisseq_common.stages.finalize \
     output_dir=./out \
     'feature_type_files=out/feature_select_batchwise/batch1/aggregates/*.parquet' \
-    block_list_file=out/feature_select_batchwise/batch1/blocklist.parquet \
     filtered_keys_file=out/normalization/batch1/filtered_keys.parquet
 ```
 

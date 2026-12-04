@@ -492,8 +492,7 @@ and this pipeline's `conf/modules.config` sets, per process name, only:
 
 - `ext.args`: `join_keys` (`[meta_batch,meta_well,meta_tile,meta_cell_index]`),
   `feature_selector` (`embeddings`; `features` on the CP track), QC_FILTER's
-  `sort_output_by`, the aggregate processes' `downsample_wt` and `normalize_to_synonymous`, and
-  BLOCKLIST's `minimum_correlation`;
+  `sort_output_by`, and the aggregate processes' `downsample_wt` and `normalize_to_synonymous`;
 - `ext.seed`: `AGGREGATE_HALF_BATCHWISE`'s per-half seed, `random_seed + rep * 2 + half`;
 - `publishDir`: where its outputs go under `pipeline_dir`, matching
   `fisseq_common.layout.EmbeddingsPipelineLayout` (`tests/unit/test_publish_layout.py` checks).
@@ -592,9 +591,9 @@ The paths are `fisseq_common.layout.EmbeddingsPipelineLayout`'s. Everything from
     splits/bootstrap_<N>/half{1,2}.parquet    # which cells are in which half (row keys only)
     half_aggregates/bootstrap_<N>/<method>/half<K>_agg.parquet   # lean: label + that method's stat columns
     correlations/<method>/bootstrap_<N>.parquet   # feature, r, r_squared
-    blocklists/<method>.parquet           # feature, median_r, feature_ok -- per method
+    blocklists/<method>.parquet           # feature, median_r -- per method (no threshold)
     blocklist.parquet                     # the per-method blocklists concatenated
-    output.parquet                        # FINALIZE: blocklist applied, synonymous z-score, impact score, metadata, passthrough
+    output.parquet                        # FINALIZE: every feature, synonymous z-score, impact score, metadata, passthrough
   cp_features/<batch>/cp_features.parquet # unfiltered, all cells -- CellProfiler feature columns
   normalization_cp_features/<batch>/
     filtered_keys.parquet

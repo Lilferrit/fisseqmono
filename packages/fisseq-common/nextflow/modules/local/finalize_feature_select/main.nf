@@ -1,8 +1,7 @@
 // FINALIZE_FEATURE_SELECT: one experiment's per-variant table (python -m
-// fisseq_common.stages.finalize). Joins the per-method aggregates, drops the columns the
-// combined blocklist marks as not reproducible, z-scores to the synonymous variants, adds the
-// impact score and per-variant metadata (from filtered_keys), and joins the passthrough
-// aggregates raw, last.
+// fisseq_common.stages.finalize). Joins the per-method aggregates (every feature: fisseqborn
+// applies the blocklist), z-scores to the synonymous variants, adds the impact score and
+// per-variant metadata (from filtered_keys), and joins the passthrough aggregates raw, last.
 //
 // Shared by both pipelines. conf/modules.config sets publishDir.
 
@@ -15,7 +14,7 @@ process FINALIZE_FEATURE_SELECT {
     container "${params.container_image}"
 
     input:
-    tuple val(batch_stem), path(feature_type_files, stageAs: 'ft/*'), path(passthrough_files, stageAs: 'pt/*'), path(filtered_keys), path(block_list_file)
+    tuple val(batch_stem), path(feature_type_files, stageAs: 'ft/*'), path(passthrough_files, stageAs: 'pt/*'), path(filtered_keys)
 
     output:
     tuple val(batch_stem), path("output.parquet"), emit: selected
@@ -35,7 +34,6 @@ process FINALIZE_FEATURE_SELECT {
         'feature_type_files=ft/*.parquet' \\
         'passthrough_feature_type_files=pt/*.parquet' \\
         filtered_keys_file=${filtered_keys} \\
-        block_list_file=${block_list_file} \\
         label_column=${params.filter_label_column} \\
         compute_impact_score=true \\
         random_seed=${params.random_seed}

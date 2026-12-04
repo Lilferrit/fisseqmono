@@ -171,7 +171,6 @@ See [Shared stages: ovwt](../common/stages.md#ovwt) for what these actually do.
 | `feature_select_passthrough_types` | `[]` | Aggregators computed and joined onto the final per-variant table but excluded from every selection step — no bootstrap, no blocklist, no normalization; published raw to `passthrough_aggregates/`. Intended for the p-value statistics (`KSnegLogP`, `AUROCnegLogP`). Must not overlap `feature_select_types`. |
 | `feature_select_bootstrap_reps` | `10` | Bootstrap replicates per feature type. |
 | `feature_select_downsample_wt` | `null` | Optional wildtype downsampling in the `AGGREGATE_*` processes: a float in (0,1) keeps that fraction, an int that many. |
-| `feature_select_min_correlation` | `0.5` | Median-`r` threshold for a feature to pass. |
 | `aggregate_feature_chunk_size` | `32` | Feature columns the `AGGREGATE_*` processes evaluate per Polars query. A memory dial: peak memory scales with `chunk_size × n_variant_labels` (× the control pool, for the reference-based aggregators), while runtime is essentially flat in it. Halve it if a task is OOM-killed (exit 137); raise it for runs using only `mean`/`median`/`std`/`MAD`. `null` disables chunking entirely (every feature in one query) — the pre-chunking shape, for small inputs only. See [Feature chunking](../common/stages.md#feature-chunking). |
 
 !!! note "Each experiment needs at least two synonymous variants"

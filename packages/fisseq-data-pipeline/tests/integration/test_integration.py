@@ -418,12 +418,13 @@ def test_feature_select_batchwise_outputs(pipeline_outputs, batch_stem):
 
 
 @pytest.mark.parametrize("batch_stem", ["batch1", "batch2"])
-def test_feature_correlations_have_feature_ok_column(pipeline_outputs, batch_stem):
+def test_blocklist_reports_median_r_only(pipeline_outputs, batch_stem):
+    """No threshold in the pipeline: fisseqborn turns median_r into a verdict."""
     exp_dir, _ = pipeline_outputs
     bl = pl.read_parquet(
         exp_dir / "feature_select_batchwise" / batch_stem / "blocklist.parquet"
     )
-    assert "feature_ok" in bl.columns
+    assert bl.columns == ["feature", "median_r"]
 
 
 def test_feature_select_passthrough_types(tmp_path_factory):

@@ -665,14 +665,13 @@ def test_blocklist_cli_takes_the_median_over_the_staged_replicates(tmp_path: Pat
         f"output_dir={output_dir}",
         "correlation_files=correlations/*.parquet",
         "output_name=KS",
-        "minimum_correlation=0.5",
         "random_seed=0",
     )
     assert result.returncode == 0, result.stderr
 
     out = pl.read_parquet(output_dir / "KS.parquet")
+    assert out.columns == ["feature", "median_r"]
     assert out["feature"].to_list() == ["emb_0000_KS", "emb_0001_KS"]
-    assert out["feature_ok"].to_list() == [True, False]
     assert out["median_r"].to_list() == pytest.approx([0.8, 0.0])
 
 
@@ -690,17 +689,16 @@ def test_an_empty_glob_is_an_error(tmp_path: Path, stage, pattern_arg):
     assert "No files matched glob pattern" in result.stderr
 
 
-def test_combine_blocklists_cli_keeps_each_methods_verdict(tmp_path: Path):
-    """emb_0000 is reproducible as a median and not as a KS statistic: the stat suffixes keep
-    the verdicts apart, so a plain concatenation is correct."""
+def test_combine_blocklists_cli_keeps_each_methods_correlation(tmp_path: Path):
+    """emb_0000 correlates as a median and not as a KS statistic: the stat suffixes keep the
+    methods apart, so a plain concatenation is correct."""
     staged = tmp_path / "blocklists"
     staged.mkdir()
-    for method, ok in (("median", [True, False]), ("KS", [False, True])):
+    for method, rs in (("median", [0.9, 0.1]), ("KS", [0.1, 0.9])):
         pl.DataFrame(
             {
                 "feature": [f"emb_0000_{method}", f"emb_0001_{method}"],
-                "median_r": [0.9 if o else 0.1 for o in ok],
-                "feature_ok": ok,
+                "median_r": rs,
             }
         ).write_parquet(staged / f"{method}.parquet")
     output_dir = tmp_path / "out"
@@ -721,7 +719,7 @@ def test_combine_blocklists_cli_keeps_each_methods_verdict(tmp_path: Path):
         "emb_0001_KS",
         "emb_0001_median",
     ]
-    assert out["feature_ok"].to_list() == [False, True, True, False]
+    assert out["median_r"].to_list() == pytest.approx([0.1, 0.9, 0.9, 0.1])
 
 
 # ---------------------------------------------------------------------------
@@ -790,7 +788,6 @@ def _feature_select(tmp_path: Path, cells: CellsInput, methods, passthrough, rep
             passthrough_feature_type_files=str(
                 base / "passthrough_aggregates" / "*.parquet"
             ),
-            block_list_file=str(base / "blocklist.parquet"),
             filtered_keys_file=cells.filtered_keys_file,
         )
     )
@@ -804,14 +801,12 @@ def test_feature_selection_chain_end_to_end(tmp_path: Path, cells: CellsInput):
     aggregates = [
         pl.read_parquet(base / "aggregates" / f"{m}.parquet") for m in ("median", "KS")
     ]
-    # The blocklist judges every aggregate column by name -- and no passthrough column.
-    assert set(blocklist["feature"]) == {
-        c for agg in aggregates for c in agg.columns if c != LABEL
-    }
-    verdicts = dict(zip(blocklist["feature"], blocklist["feature_ok"]))
-    assert verdicts["emb_0000_median"] and verdicts["emb_0000_KS"]
-    blocked = {f for f, ok in verdicts.items() if not ok}
-    assert blocked, "the noise dimensions should not all be reproducible"
+    # The blocklist measures every aggregate column by name -- and no passthrough column.
+    features = {c for agg in aggregates for c in agg.columns if c != LABEL}
+    assert set(blocklist["feature"]) == features
+    assert blocklist.columns == ["feature", "median_r"]
+    median_r = dict(zip(blocklist["feature"], blocklist["median_r"]))
+    assert median_r["emb_0000_median"] > 0.5 and median_r["emb_0000_KS"] > 0.5
 
     output = pl.read_parquet(base / "output.parquet")
     assert output[LABEL].to_list() == ["A1A", "A2A", "L2P", "M1K"]
@@ -819,9 +814,8 @@ def test_feature_selection_chain_end_to_end(tmp_path: Path, cells: CellsInput):
     assert output["meta_num_cells"].to_list() == [12] * 4
     assert output[IMPACT_SCORE_COL].null_count() == 0
     kept = {c for c in output.columns if not c.startswith("meta_")}
-    assert kept == (set(verdicts) - blocked) | {
-        f"emb_{d:04d}_KSnegLogP" for d in range(4)
-    }
+    # FINALIZE keeps every feature: fisseqborn decides which to drop.
+    assert kept == features | {f"emb_{d:04d}_KSnegLogP" for d in range(4)}
 
 
 # ---------------------------------------------------------------------------
