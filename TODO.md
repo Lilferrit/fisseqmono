@@ -74,3 +74,35 @@ row for every pseudo-variant.
   resumed).
 - Maybe: cast CellProfiler features to Float32 in INPUT. This halves the remaining table but
   changes numerics, so it needs its own diff report.
+
+## Test runtime
+
+Measured 2026-12-04 (`--durations`, local macOS run).
+
+### fisseqborn (`packages/fisseqborn/tests`, 141s)
+
+- [ ] `tests/integration/test_calibration_upstream.py` takes ~85s of it: the `brca1` module
+      fixture fits the BRCA1 calibration with `N_BOOTSTRAP = 100` (60s), and
+      `test_one_class_examples` fits two more at 40 bootstraps (17s + 8s). Mark the file `slow`
+      and skip it by default, or lower the bootstraps if the tolerances still hold.
+- [ ] Without that file the unit tests take about a minute. The slowest are `test_umap`
+      (8s) and `test_calibration_core.py::test_synthetic_recovery[0-2]` (~5s each).
+
+### Pipeline integration suites (data 63s, embeddings 245s) and root `tests/` (97s)
+
+These run Nextflow end to end with `-profile local`, so most of the time is per-task overhead:
+
+- Each task is a new `python -m` process, and importing the stage modules alone takes ~0.85s.
+- Feature selection fans out to 7 methods × 3 bootstrap reps × 2 halves = 42 AGGREGATE_HALF
+  tasks per experiment, plus the CORRELATE_FEATURES tasks.
+- The embeddings suite has ~6 fixtures that each start a fresh `nextflow run`
+  (`reproducibility_outputs` runs the pipeline twice from scratch).
+- The root tests rerun every reference scenario (`data`, `embeddings`, `embeddings_two`).
+
+Ideas:
+
+- [ ] Fewer `feature_select_types` in the integration fixtures (e.g. `[median, KS]`), and only
+      in the tests that need them all.
+- [ ] Share one `nextflow run` across more embeddings fixtures, or `-resume` from the main run.
+- [ ] Profile the ~0.85s stage import (`python -X importtime`). If xgboost, scikit-learn or
+      Hydra dominate, import them only in the stages that use them.
