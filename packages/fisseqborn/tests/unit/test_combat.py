@@ -1,6 +1,8 @@
 """Profiles.combat / OvwtScores.combat (fisseq_common.combat) and the readers of the
 pipeline's combat/ outputs."""
 
+import logging
+
 import numpy as np
 import polars as pl
 import pytest
@@ -29,15 +31,15 @@ def test_profiles_combat_corrects_values_and_leaves_passthrough(pipeline_dir) ->
     assert np.ptp(means.to_numpy()) < np.ptp(raw.to_numpy())
 
 
-def test_profiles_combat_keeps_single_batch_variants(pipeline_dir) -> None:
+def test_profiles_combat_drops_single_batch_variants(pipeline_dir, caplog) -> None:
     profiles = fb.Profiles.from_pipeline(pipeline_dir, types=["median"])
     profiles = profiles.filter(
         ~((pl.col("meta_aa_changes") == "H7*") & (pl.col("meta_experiment") != "T1_R1"))
     )
-    out = profiles.combat()
-    h7 = out.df.filter(pl.col("meta_aa_changes") == "H7*")
-    assert h7["meta_experiment"].to_list() == ["T1_R1"]
-    assert out.df.height == profiles.df.height
+    with caplog.at_level(logging.WARNING, logger="fisseq_common.combat"):
+        out = profiles.combat()
+    assert "H7*" not in out.df["meta_aa_changes"].to_list()
+    assert "only one experiment (H7*)" in caplog.text
 
 
 def test_ovwt_combat_writes_corrected_columns(pipeline_dir) -> None:
@@ -57,41 +59,6 @@ def test_ovwt_combat_one_score(pipeline_dir) -> None:
     assert "auroc_pooled_corrected" in out.columns
     assert "auroc_median_barcode_corrected" not in out.columns
     assert out.df["auroc_pooled_corrected"].is_finite().all()
-
-
-def test_profiles_combat_passes_covariates(pipeline_dir) -> None:
-    from fisseq_common.combat import combat_frame, is_synonymous
-
-    profiles = fb.Profiles.from_pipeline(pipeline_dir, types=["median"])
-    syn = is_synonymous(profiles.variant_col)
-    out = profiles.combat(syn)
-    expected = combat_frame(
-        profiles.df,
-        profiles.values,
-        label_column=profiles.variant_col,
-        batch_column=profiles.batch_col,
-        covariates=syn,
-    )
-    assert out.df.equals(expected)
-    assert not out.df.equals(profiles.combat().df)
-
-
-def test_profiles_combat_takes_column_names(pipeline_dir) -> None:
-    profiles = fb.Profiles.from_pipeline(pipeline_dir, types=["median"]).variant_type()
-    by_name = profiles.combat("meta_variant_type")
-    by_expr = profiles.combat([pl.col("meta_variant_type")])
-    assert by_name.df.equals(by_expr.df)
-    assert by_name.columns == profiles.columns
-
-
-def test_ovwt_combat_passes_covariates(pipeline_dir) -> None:
-    from fisseq_common.combat import is_synonymous
-
-    scores = fb.OvwtScores.from_pipeline(pipeline_dir)
-    out = scores.combat("auroc_pooled", covariates=is_synonymous(scores.variant_col))
-    plain = scores.combat("auroc_pooled")
-    assert out.df["auroc_pooled_corrected"].is_finite().all()
-    assert not out.df.equals(plain.df)
 
 
 def _write_combat(root, name: str, df: pl.DataFrame) -> None:

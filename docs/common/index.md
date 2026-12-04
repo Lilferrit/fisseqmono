@@ -16,7 +16,7 @@ The base install needs only polars, pyarrow and numpy:
 | `fisseq_common.normalizer` | `Normalizer`: control-fitted z-scoring |
 | `fisseq_common.layout` | where each pipeline publishes its outputs (`DataPipelineLayout`, `EmbeddingsPipelineLayout`, `detect`) |
 | `fisseq_common.global_aggregation` | cross-experiment aggregation: the blocklist vote, median pooling, OvWT z-score-then-median, the reduced PCA view |
-| `fisseq_common.combat` | ComBat across experiments with the variant as a covariate, synonymous variants pooled (`pooled_synonymous`) (`combat`, `combat_frame`); needs the `combat` extra (neuroCombat, pandas), imported only when it runs |
+| `fisseq_common.combat` | ComBat across experiments with the variant as a covariate (`combat`, `combat_frame`); needs the `combat` extra (neuroCombat, pandas), imported only when it runs |
 | `fisseq_common.starcall` | reading starcall's cell CSVs: only the columns asked for, at stated dtypes, plus the CellProfiler measurements `CELLPROFILER_FEATURE_PATTERN` matches as Float64 (`scan_starcall_csv`, `csv_header`, `feature_columns`) |
 | `fisseq_common.utils` | `batches`, `log`, `metadata`, `splits`, `vectors` |
 

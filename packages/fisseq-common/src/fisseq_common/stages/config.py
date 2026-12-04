@@ -185,8 +185,7 @@ class CombatInput(AppConfig):
         Each file's experiment, in the order of ``input_files`` (repeated for an
         experiment's several files). Required.
     label_column : str
-        The variant column; with synonymous labels pooled, ComBat's covariate
-        (``pooled_synonymous``). Defaults to ``"meta_aa_changes"``.
+        The variant column, ComBat's covariate. Defaults to ``"meta_aa_changes"``.
     batch_column : str
         The output column naming each row's experiment. Defaults to ``"meta_experiment"``.
     mean_only : bool

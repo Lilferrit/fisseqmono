@@ -304,28 +304,16 @@ class Profiles(Dataset):
             _transforms.normalize_exprs(features, control_col=control_col, by=by)
         )
 
-    def combat(
-        self,
-        covariates: str | pl.Expr | Sequence[str | pl.Expr] | None = None,
-        *,
-        mean_only: bool = False,
-    ) -> Self:
+    def combat(self, *, mean_only: bool = False) -> Self:
         """ComBat-correct the profile values across batches (`fisseq_common.combat`,
-        neuroCombat): each batch's location and scale are removed, keeping ``covariates``.
-        Needs one row per (variant, batch).
+        neuroCombat), with the variant as a covariate: each batch's location and scale are
+        removed and each variant's effect is kept. Needs one row per (variant, batch).
 
-        ``covariates`` is a column name, a polars expression or a list of them; ``None`` (the
-        default) models the batch alone. A numeric covariate is continuous; a boolean,
-        string, categorical or enum one is categorical. A covariate left constant is dropped
-        with a warning; one holding a null raises. The pipeline (`from_combat`) keeps each
-        variant's effect, synonymous variants pooled into one level: pass
-        ``fisseq_common.combat.pooled_synonymous(self.variant_col)`` for the same model.
-
-        Rows with no value at all are dropped, then the rows of a categorical covariate's
-        levels seen in only one batch (with the pipeline's covariate, non-synonymous variants
-        measured in one batch), then value columns still holding a null, NaN or inf; each
-        step logs a warning. Values are replaced in place; passthrough and
-        ``meta_`` columns are untouched. ``mean_only`` corrects only each batch's location.
+        Variants measured in only one batch are dropped, then rows with no value at all and
+        then value columns still holding a null, NaN or inf; each step logs a warning.
+        Values are replaced in place; passthrough and ``meta_`` columns are untouched.
+        ``mean_only`` corrects only each batch's location. The pipeline runs the same
+        correction on every feature (`from_combat`).
         """
         from fisseq_common.combat import combat_frame
 
@@ -336,7 +324,6 @@ class Profiles(Dataset):
                 self.values,
                 label_column=self.variant_col,
                 batch_column=self.batch_col,
-                covariates=covariates,
                 mean_only=mean_only,
             )
         )
