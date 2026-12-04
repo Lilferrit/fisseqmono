@@ -1,6 +1,8 @@
 """Profiles.combat / OvwtScores.combat (fisseq_common.combat) and the readers of the
 pipeline's combat/ outputs."""
 
+import logging
+
 import numpy as np
 import polars as pl
 import pytest
@@ -29,15 +31,15 @@ def test_profiles_combat_corrects_values_and_leaves_passthrough(pipeline_dir) ->
     assert np.ptp(means.to_numpy()) < np.ptp(raw.to_numpy())
 
 
-def test_profiles_combat_keeps_single_batch_variants(pipeline_dir) -> None:
+def test_profiles_combat_drops_single_batch_variants(pipeline_dir, caplog) -> None:
     profiles = fb.Profiles.from_pipeline(pipeline_dir, types=["median"])
     profiles = profiles.filter(
         ~((pl.col("meta_aa_changes") == "H7*") & (pl.col("meta_experiment") != "T1_R1"))
     )
-    out = profiles.combat()
-    h7 = out.df.filter(pl.col("meta_aa_changes") == "H7*")
-    assert h7["meta_experiment"].to_list() == ["T1_R1"]
-    assert out.df.height == profiles.df.height
+    with caplog.at_level(logging.WARNING, logger="fisseq_common.combat"):
+        out = profiles.combat()
+    assert "H7*" not in out.df["meta_aa_changes"].to_list()
+    assert "only one experiment (H7*)" in caplog.text
 
 
 def test_ovwt_combat_writes_corrected_columns(pipeline_dir) -> None:

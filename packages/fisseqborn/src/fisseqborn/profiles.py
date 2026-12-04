@@ -306,14 +306,14 @@ class Profiles(Dataset):
 
     def combat(self, *, mean_only: bool = False) -> Self:
         """ComBat-correct the profile values across batches (`fisseq_common.combat`,
-        neuroCombat), with ``is_synonymous`` as a covariate: each batch's location and scale
-        are removed and the synonymous/non-synonymous difference is kept. Needs one row per
-        (variant, batch); variants measured in only one batch are kept.
+        neuroCombat), with the variant as a covariate: each batch's location and scale are
+        removed and each variant's effect is kept. Needs one row per (variant, batch).
 
-        Rows with no value at all are dropped, then value columns still holding a null, NaN
-        or inf; each step logs a warning. Values are replaced in place; passthrough and
-        ``meta_`` columns are untouched. ``mean_only`` corrects only each batch's location.
-        The pipeline runs the same correction on every feature (`from_combat`).
+        Variants measured in only one batch are dropped, then rows with no value at all and
+        then value columns still holding a null, NaN or inf; each step logs a warning.
+        Values are replaced in place; passthrough and ``meta_`` columns are untouched.
+        ``mean_only`` corrects only each batch's location. The pipeline runs the same
+        correction on every feature (`from_combat`).
         """
         from fisseq_common.combat import combat_frame
 

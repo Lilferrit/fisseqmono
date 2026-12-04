@@ -203,13 +203,13 @@ class OvwtScores(Dataset):
     ) -> Self:
         """ComBat-correct ``score`` (a column or a list, corrected jointly; default every
         column of `SCORES` present) across batches (`fisseq_common.combat`, neuroCombat),
-        with ``is_synonymous`` as a covariate, into ``<score>_corrected``, as `correct` names
-        them. Variants scored in only one batch are kept.
+        with the variant as a covariate, into ``<score>_corrected``, as `correct` names
+        them.
 
-        Rows with no score at all are dropped, then score columns still holding a null (each
-        logged as a warning). Unlike `correct`, scores aren't kept on a reference scale: an
-        AUROC can leave [0, 1]. The pipeline's COMBAT_OVWT runs the same correction
-        (`from_combat`).
+        Variants scored in only one batch are dropped, then rows with no score at all, then
+        score columns still holding a null (each logged as a warning). Unlike `correct`,
+        scores aren't kept on a reference scale: an AUROC can leave [0, 1]. The pipeline's
+        COMBAT_OVWT runs the same correction (`from_combat`).
         """
         from fisseq_common.combat import combat_frame
 

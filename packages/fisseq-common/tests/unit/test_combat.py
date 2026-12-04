@@ -1,5 +1,5 @@
-"""fisseq_common.combat: ComBat (neuroCombat) with is_synonymous as a covariate, and the null
-handling around it."""
+"""fisseq_common.combat: ComBat (neuroCombat) with the variant as a covariate, and the null /
+single-experiment handling around it."""
 
 import logging
 
@@ -10,6 +10,7 @@ import pytest
 from fisseq_common.combat import (
     combat,
     combat_frame,
+    drop_single_batch_variants,
     stack_batches,
 )
 
@@ -18,22 +19,16 @@ SHIFT = {"A": 0.0, "B": 3.0, "C": -2.0}
 SCALE = {"A": 1.0, "B": 2.5, "C": 0.5}
 
 
-def _label(v: int) -> str:
-    """Every fourth variant synonymous (``A<n>A``), the others missense (``A<n>V``)."""
-    return f"A{v + 1}A" if v % 4 == 0 else f"A{v + 1}V"
-
-
 def _table(
     n_variants: int = 40,
     n_features: int = 4,
     seed: int = 0,
     batches: dict[str, tuple[float, float]] | None = None,
-    effect_scale: float = 2.0,
 ) -> pl.DataFrame:
     """Every variant in every batch, as ComBat models it: a per-variant effect shared by every
     batch, plus each batch's shift and its scale of the noise."""
     rng = np.random.default_rng(seed)
-    effect = rng.normal(scale=effect_scale, size=(n_variants, n_features))
+    effect = rng.normal(scale=2.0, size=(n_variants, n_features))
     if batches is None:
         batches = {b: (SHIFT[b], SCALE[b]) for b in BATCHES}
     rows = []
@@ -43,7 +38,7 @@ def _table(
         for v in range(n_variants):
             rows.append(
                 {
-                    "meta_aa_changes": _label(v),
+                    "meta_aa_changes": f"V{v:03d}",
                     "meta_experiment": b,
                     **{f"f{j}_median": values[v, j] for j in range(n_features)},
                 }
@@ -56,9 +51,14 @@ def _features(df: pl.DataFrame) -> list[str]:
 
 
 def _batch_stats(df: pl.DataFrame, column: str) -> pl.DataFrame:
-    """Each batch's mean and std."""
-    return df.group_by("meta_experiment").agg(
-        pl.col(column).mean().alias("mean"), pl.col(column).std().alias("std")
+    """Each batch's mean, and the std of its residuals around each variant's mean."""
+    residual = pl.col(column) - pl.col(column).mean().over("meta_aa_changes")
+    return (
+        df.with_columns(residual.alias("_residual"))
+        .group_by("meta_experiment")
+        .agg(
+            pl.col(column).mean().alias("mean"), pl.col("_residual").std().alias("std")
+        )
     )
 
 
@@ -66,27 +66,28 @@ def _batch_stats(df: pl.DataFrame, column: str) -> pl.DataFrame:
 
 
 def test_combat_removes_batch_location_and_scale_and_keeps_variant_effects() -> None:
-    """Shifts of 5 and noise scales 5x apart, over small variant effects. Variants have no
-    effect of their own in the model (only is_synonymous), so ComBat sees each batch's whole
-    spread: the locations and the spreads line up."""
+    """Shifts of 5 and noise scales 10x apart. The locations line up; the scales get much
+    closer but not equal: with one row per (variant, batch) the per-variant fit absorbs part
+    of a noisy batch's noise, so ComBat underestimates the scale differences (less so with
+    more batches)."""
     df = _table(
-        effect_scale=0.5,
         batches={
             f"B{i}": (shift, scale)
             for i, (shift, scale) in enumerate(
                 [(0, 1), (3, 2.5), (-2, 0.5), (1, 1.5), (-1, 0.8), (2, 2)]
             )
-        },
+        }
     )
     out = combat_frame(df, _features(df), label_column="meta_aa_changes")
     for f in _features(df):
         raw, stats = _batch_stats(df, f), _batch_stats(out, f)
         assert raw["mean"].max() - raw["mean"].min() > 4
         assert stats["mean"].max() - stats["mean"].min() < 0.25
-        assert raw["std"].max() / raw["std"].min() > 2
-        assert stats["std"].max() / stats["std"].min() < 1.3
-        # within a batch the variants keep their order (the fitted synonymous effect is added
-        # back unscaled, so the map is affine only within each class)
+        raw_ratio = raw["std"].max() / raw["std"].min()
+        assert raw_ratio > 2
+        assert stats["std"].max() / stats["std"].min() < 0.75 * raw_ratio
+        # within a batch the variants keep their order (the fitted variant effects are added
+        # back unscaled, so the map isn't exactly affine)
         both = out.join(df, on=["meta_aa_changes", "meta_experiment"], suffix="_raw")
         for _, group in both.group_by("meta_experiment"):
             assert np.corrcoef(group[f], group[f"{f}_raw"])[0, 1] > 0.95
@@ -163,74 +164,35 @@ def test_neurocombat_spreads_a_single_nan_everywhere() -> None:
     assert np.isnan(out).all()
 
 
-# --- covariate and single-experiment variants ------------------------------------------------
+# --- single-experiment variants ---------------------------------------------------------------
 
 
-def test_variants_in_one_experiment_are_kept_and_corrected() -> None:
-    only_a = pl.DataFrame(
-        {
-            "meta_aa_changes": ["A99V"],
-            "meta_experiment": ["A"],
-            **{f"f{j}_median": [1.0] for j in range(4)},
-        }
-    )
-    df = pl.concat([_table(n_variants=10), only_a])
-    out = combat_frame(df, _features(df), label_column="meta_aa_changes")
-    assert out.height == 31
-    row = out.filter(pl.col("meta_aa_changes") == "A99V")
-    assert row["meta_experiment"].to_list() == ["A"]
-    assert row["f0_median"].is_finite().all()
-
-
-def test_the_synonymous_difference_survives_and_batch_shifts_go() -> None:
-    """Synonymous rows (tagged ones too) sit 4 below the others in every batch; batches are
-    shifted and each holds a different mix of variants. The shifts go, the gap stays."""
-    rng = np.random.default_rng(0)
-    rows = []
-    for b, shift in (("A", 0.0), ("B", 5.0), ("C", -3.0)):
-        labels = [f"A{i}A" for i in range(10)] + [f"A{i}A:tag" for i in range(3)]
-        labels += [f"A{i}V" for i in range(30) if rng.random() < 0.8]
-        for label in labels:
-            base = -4.0 if label.split(":")[0][-1] == "A" else 0.0
-            rows.append(
+def test_variants_in_one_experiment_are_dropped_with_a_warning(caplog) -> None:
+    df = pl.concat(
+        [
+            _table(n_variants=10),
+            pl.DataFrame(
                 {
-                    "meta_aa_changes": label,
-                    "meta_experiment": b,
-                    **{
-                        f"f{j}_median": base + shift + rng.normal(scale=0.5)
-                        for j in range(3)
-                    },
+                    "meta_aa_changes": ["ONLY_A"],
+                    "meta_experiment": ["A"],
+                    **{f"f{j}_median": [1.0] for j in range(4)},
                 }
-            )
-    df = pl.DataFrame(rows)
-    out = combat_frame(df, _features(df), label_column="meta_aa_changes")
-    synonymous = (
-        pl.col("meta_aa_changes").str.split(":").list.first().str.ends_with("A")
-    )
-    for f in _features(df):
-        means = out.group_by("meta_experiment", synonymous.alias("syn")).agg(
-            pl.col(f).mean()
-        )
-        for syn in (True, False):
-            m = means.filter(pl.col("syn") == syn)[f]
-            assert m.max() - m.min() < 0.5
-        gap = (
-            means.filter(~pl.col("syn"))[f].mean()
-            - means.filter(pl.col("syn"))[f].mean()
-        )
-        assert gap == pytest.approx(4.0, abs=0.5)
-
-
-def test_a_constant_covariate_corrects_the_batch_alone(caplog) -> None:
-    df = _table(n_variants=10).with_columns(
-        pl.col("meta_aa_changes").str.replace(r"A$", "V")
+            ),
+        ]
     )
     with caplog.at_level(logging.WARNING, logger="fisseq_common.combat"):
         out = combat_frame(df, _features(df), label_column="meta_aa_changes")
-    assert "is_synonymous is constant" in caplog.text
-    raw, stats = _batch_stats(df, "f0_median"), _batch_stats(out, "f0_median")
-    assert raw["mean"].max() - raw["mean"].min() > 4
-    assert stats["mean"].max() - stats["mean"].min() < 0.6
+    assert "ONLY_A" not in out["meta_aa_changes"].to_list()
+    assert out.height == 30
+    assert "1 variant(s) measured in only one experiment (ONLY_A)" in caplog.text
+
+
+def test_drop_single_batch_variants_keeps_shared_ones() -> None:
+    df = pl.DataFrame(
+        {"meta_aa_changes": ["x", "x", "y"], "meta_experiment": ["A", "B", "A"]}
+    )
+    out = drop_single_batch_variants(df, label_column="meta_aa_changes")
+    assert out["meta_aa_changes"].to_list() == ["x", "x"]
 
 
 # --- nulls ------------------------------------------------------------------------------------
@@ -258,7 +220,7 @@ def test_a_row_with_every_value_missing_is_dropped(missing, caplog) -> None:
     with caplog.at_level(logging.WARNING, logger="fisseq_common.combat"):
         out = combat_frame(df, _features(df), label_column="meta_aa_changes")
     assert "Dropped 1 row(s) with no value" in caplog.text
-    # every feature column survives
+    # V000 is still in B and C, so it stays; every feature column survives
     assert out.height == 29
     assert _features(out) == _features(df)
     assert all(out[c].is_finite().all() for c in _features(out))
@@ -276,24 +238,24 @@ def test_a_column_with_a_scattered_missing_value_is_dropped(missing, caplog) -> 
     assert all(out[c].is_finite().all() for c in _features(out))
 
 
-def test_a_variant_left_in_one_experiment_by_empty_rows_is_kept() -> None:
-    """A1A empty in B and C is left in A alone, and is still corrected."""
+def test_dropping_empty_rows_can_leave_a_variant_in_one_experiment(caplog) -> None:
+    """Rows go first, then single-experiment variants: V000 empty in B and C is left in A
+    alone and is dropped, without costing any column."""
     df = _table(n_variants=10)
     rows = [
         i
         for i, (v, b) in enumerate(
             df.select("meta_aa_changes", "meta_experiment").rows()
         )
-        if v == "A1A" and b != "A"
+        if v == "V000" and b != "A"
     ]
     for i in rows:
         df = _set(df, i, _features(df), None)
-    out = combat_frame(df, _features(df), label_column="meta_aa_changes")
-    assert out.filter(pl.col("meta_aa_changes") == "A1A")[
-        "meta_experiment"
-    ].to_list() == ["A"]
-    assert out.height == 28
+    with caplog.at_level(logging.WARNING, logger="fisseq_common.combat"):
+        out = combat_frame(df, _features(df), label_column="meta_aa_changes")
+    assert "V000" not in out["meta_aa_changes"].to_list()
     assert _features(out) == _features(df)
+    assert "only one experiment (V000)" in caplog.text
 
 
 def test_every_column_missing_somewhere_is_an_error() -> None:

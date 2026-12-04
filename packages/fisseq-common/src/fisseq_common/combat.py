@@ -4,16 +4,15 @@ ComBat itself is `neuroCombat <https://github.com/Jfortin1/neuroCombat>`_ (param
 Bayes, Johnson et al. 2007), from the ``combat`` extra (``fisseq-common[combat]``, part of
 ``stages``); it is imported only when :func:`combat` runs, so the base install doesn't need it.
 
-The design is the batch plus ``is_synonymous`` as a categorical covariate (a synonymous label,
-tagged or not, per :func:`fisseq_common.variant.variant_type_expr`; anything else, WT included,
-is not): the synonymous/non-synonymous difference is kept and each experiment's location and
-scale are removed. Variants have no effect of their own in the model, so a variant measured in
-a single experiment is corrected like any other.
+The design is the batch plus the variant as a categorical covariate: each variant's own effect
+is kept and only each experiment's location and scale are removed. Batch effects are therefore
+estimated from the variants experiments share, and :func:`combat_frame` drops a variant
+measured in only one experiment.
 
 neuroCombat takes no missing values: a single NaN turns every corrected value into NaN (its
 pooled variance and priors use plain ``np.var``). :func:`combat_frame` therefore drops, in
-order, rows whose values are all null and value columns still holding a null. NaN and ±inf
-count as null.
+order, rows whose values are all null, variants left in a single experiment, and value
+columns still holding a null. NaN and ±inf count as null.
 
 Used by the ``combatfeatures`` and ``combatovwt`` stages and by fisseqborn's
 ``Profiles.combat`` / ``OvwtScores.combat``.
@@ -26,8 +25,6 @@ from typing import Any, Optional
 
 import numpy as np
 import polars as pl
-
-from fisseq_common.variant import variant_type_expr
 
 logger = logging.getLogger(__name__)
 
@@ -148,6 +145,25 @@ def stack_batches(
     )
 
 
+def drop_single_batch_variants(
+    df: pl.DataFrame, *, label_column: str, batch_column: str = "meta_experiment"
+) -> pl.DataFrame:
+    """Drop the variants measured in only one experiment, with a warning naming them."""
+    n_batches = df.group_by(label_column).agg(
+        pl.col(batch_column).n_unique().alias("n")
+    )
+    single = n_batches.filter(pl.col("n") < 2).get_column(label_column).sort().to_list()
+    if single:
+        logger.warning(
+            "Dropped %d variant(s) measured in only one experiment (%s): ComBat needs each "
+            "variant in at least two",
+            len(single),
+            _names(single),
+        )
+        df = df.filter(~pl.col(label_column).is_in(single))
+    return df
+
+
 def _missing(column: str) -> pl.Expr:
     value = pl.col(column).cast(pl.Float64)
     return value.is_null() | ~value.is_finite()
@@ -162,14 +178,12 @@ def combat_frame(
     mean_only: bool = False,
 ) -> pl.DataFrame:
     """ComBat-correct ``columns`` of a table stacked across experiments (one row per variant
-    and experiment), with ``is_synonymous`` (from ``label_column``) as a covariate. Values are
-    replaced in place.
+    and experiment), with the variant as a covariate. Values are replaced in place.
 
     Before correcting, each step logging a warning: rows whose ``columns`` are all null
-    (NaN and ±inf included) are dropped, then the ``columns`` still holding a null (left out
-    of the result). If every row is synonymous, or none is, the covariate is left out (with a
-    warning) and only the batch is modelled. Other columns are carried along unchanged. Rows
-    are sorted by variant, then experiment.
+    (NaN and ±inf included) are dropped, then variants left in only one experiment, then the
+    ``columns`` still holding a null (left out of the result). Other columns are carried
+    along unchanged. Rows are sorted by variant, then experiment.
 
     Raises
     ------
@@ -193,6 +207,10 @@ def combat_frame(
         )
         df = df.filter(~all_null)
 
+    df = drop_single_batch_variants(
+        df, label_column=label_column, batch_column=batch_column
+    )
+
     counts = df.select(_missing(c).sum().alias(c) for c in columns).row(0, named=True)
     holey = [c for c in columns if counts[c]]
     if holey:
@@ -212,22 +230,10 @@ def combat_frame(
         raise ValueError("No rows left to correct")
 
     df = df.sort(label_column, batch_column, maintain_order=True)
-    synonymous = (
-        df.select((variant_type_expr(label_column) == "Synonymous").fill_null(False))
-        .to_series()
-        .to_numpy()
-    )
-    covariate: Optional[np.ndarray] = synonymous
-    if synonymous.all() or not synonymous.any():
-        logger.warning(
-            "Every row is %s: is_synonymous is constant, so ComBat models the batch alone",
-            "synonymous" if synonymous.all() else "non-synonymous",
-        )
-        covariate = None
     corrected = combat(
         df.select(columns).cast(pl.Float64).to_numpy(),
         df.get_column(batch_column).to_numpy(),
-        covariate,
+        df.get_column(label_column).to_numpy(),
         mean_only=mean_only,
     )
     return df.with_columns(

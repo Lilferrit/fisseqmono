@@ -514,18 +514,17 @@ The only stages that run across experiments: each takes one table per experiment
 (adding `meta_experiment`; columns not in every table are dropped, with a warning) and
 ComBat-corrects them together (`fisseq_common.combat`, on
 [neuroCombat](https://github.com/Jfortin1/neuroCombat): parametric empirical Bayes). The design
-is the experiment plus **`is_synonymous` as a covariate** (a synonymous label, tagged or not;
-WT and every other type are non-synonymous), so the synonymous/non-synonymous difference is
-kept and each experiment's location and scale are removed. Variants have no effect of their
-own in the model, so a variant measured in a single experiment is corrected like any other. If
-every row is synonymous, or none is, the covariate is left out (with a warning). The output is one table per run, one row per (variant, experiment), sorted by variant
+is the experiment plus the **variant as a covariate**, so each variant's effect is kept and
+only each experiment's location and scale are removed, estimated from the variants experiments
+share. The output is one table per run, one row per (variant, experiment), sorted by variant
 then experiment, with the corrected values in place under their own names.
 
 neuroCombat takes no missing values (one NaN turns every corrected value NaN), so before
 correcting, each logged as a warning:
 
 1. rows whose values are all null are dropped (NaN and ±inf count as null);
-2. value columns still holding a null are dropped from the output.
+2. variants left in only one experiment are dropped;
+3. value columns still holding a null are dropped from the output.
 
 - `combatfeatures` (COMBAT_FEATURES) reads the [aggregate](#aggregate) stage's outputs, one
   `aggregates/<method>.parquet` per method per experiment (every feature, z-scored to the
@@ -547,16 +546,16 @@ corrects only the location.
 | ----- | ------- | ----------- |
 | `input_files` | **required** | The tables: one per experiment and method (`combatfeatures`), one per experiment (`combatovwt`). |
 | `batch_names` | **required** | Each file's experiment, in the same order (repeated per method). |
-| `label_column` | `"meta_aa_changes"` | The variant column, classified for the `is_synonymous` covariate. |
+| `label_column` | `"meta_aa_changes"` | The variant column (the covariate). |
 | `batch_column` | `"meta_experiment"` | The output's experiment column. |
 | `mean_only` | `false` | Correct only each experiment's location. |
 | `scores` (`combatovwt`) | the three AUROCs | Score columns to correct; missing ones are skipped. |
 
 neuroCombat fits the regression one feature at a time and is parallel only through numpy's
-BLAS (`threadEnv` pins it to the task's cpus). Since variant effects aren't modelled, each
-experiment's scale estimate includes the spread of the variants it measured: an experiment
-that measured a different mix of variants (beyond synonymous vs not) has that difference
-partly corrected away.
+BLAS (`threadEnv` pins it to the task's cpus); with ~1,900 variants as covariates a full run
+takes a while, so give these tasks cpus. With few experiments, ComBat's scale estimate is
+biased toward the pooled scale (each variant's own fit absorbs part of a noisy experiment's
+noise); it improves as experiments are added.
 
 ```bash
 uv run python -m fisseq_common.stages.combatfeatures output_dir=./out \
