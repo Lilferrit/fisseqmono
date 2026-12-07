@@ -17,6 +17,7 @@ from ..schema import META_BARCODE_COL, META_BATCH_COL, META_SELECTOR
 
 
 def get_column(lf: pl.LazyFrame, col: str) -> list[Any]:
+    """Collect ``lf`` and return column ``col`` as a Python list."""
     return lf.select(pl.col(col)).collect().get_column(col).to_list()
 
 
@@ -73,11 +74,8 @@ def get_aggregate_meta_data(lf: pl.LazyFrame, label_col: str) -> pl.LazyFrame:
     counts_cols = [
         f"{col}_counts" for col in [META_BARCODE_COL, META_BATCH_COL] if col in cols
     ]
-    # Sorted after the aggregation, not inside it: within .agg() the
-    # value_counts() expression is still a Struct per row, and only the
-    # aggregated column is a list. .list.sort() orders the structs by their
-    # first field -- the barcode/batch value itself. See the module docstring
-    # for why value_counts()' own order is not relied on.
+    # Sorted after the aggregation: only then is the column a list, and .list.sort()
+    # orders its structs by their first field (the barcode/batch value).
     return label_lgb.agg(agg_exprs).with_columns(
         [pl.col(c).list.sort() for c in counts_cols]
     )

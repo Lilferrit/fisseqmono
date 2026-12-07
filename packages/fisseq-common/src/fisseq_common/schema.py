@@ -22,17 +22,13 @@ CONTROL_COLUMN: pl.Expr = pl.col(CONTROL_COLUMN_NAME)
 META_BARCODE_COL: str = "meta_barcode"
 META_BATCH_COL: str = "meta_batch"
 META_EDIT_DISTANCE_COL: str = "meta_edit_distance"
-# Stable per-cell identity. The data pipeline's QC_FILTER assigns it from the raw input row
-# order (qcfilter.combine_cell_files) and sorts its output on it. Polars inner joins are not
-# order-preserving under multithreading, so without an explicit key the published cell tables
-# come out in a different row order on every run, which silently breaks every downstream
-# seeded step (OvWT's wildtype downsample and fold assignment, the feature-selection bootstrap
-# splits) even at a fixed random_seed.
-#
-# The embeddings pipeline has a column of the same name with a different meaning: the cell's
-# row in its well's cell table (fisseq_embeddings_pipeline.utils.cell_table), unique only
-# together with meta_batch and meta_well. Its QC_FILTER and filter stage sort on those three
-# columns for the same reason.
+# Stable per-cell identity, used as a sort key. Polars inner joins are not order-preserving
+# under multithreading, so without an explicit key the cell tables come out in a different row
+# order on every run, which breaks every downstream seeded step (OvWT downsample and folds,
+# bootstrap splits) even at a fixed random_seed.
+# Data pipeline: the cell's row in the raw input (qcfilter.combine_cell_files). Embeddings
+# pipeline: the cell's row in its well's cell table, unique only together with meta_batch and
+# meta_well.
 META_CELL_INDEX_COL: str = "meta_cell_index"
 META_VARIANT_TAG_COL: str = "meta_variant_tag"
 META_VARIANT_CLASS: str = "meta_variant_class"
