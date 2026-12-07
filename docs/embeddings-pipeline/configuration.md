@@ -109,6 +109,7 @@ cut at another size.
 | `run_feature_selection` | `true` | the cellDINO track's bootstrap feature selection (splits through `FINALIZE_FEATURE_SELECT_BATCHWISE`), on top of the stage-1 aggregates |
 | `run_combat` | `true` | ComBat across experiments on both tracks: `COMBAT_FEATURES*`, `COMBAT_OVWT*` (skipped with fewer than two experiments). The cellDINO track's `COMBAT_FEATURES` corrects the stage-1 aggregates, so it also needs `run_aggregate` (not `run_feature_selection`); the CP track's reads `AGGREGATE_FEATURE_TYPE_CP_FEATURES` |
 | `combat_mean_only` | `false` | `COMBAT_FEATURES*`, `COMBAT_OVWT*`: correct only each experiment's location |
+| `combat_exclude_synonymous` | `false` | `COMBAT_FEATURES*`: correct only the non-synonymous variants; the synonymous ones are kept uncorrected |
 | `feature_select_types` | `["mean", "median", "MAD", "std", "KS", "QQ", "AUROC"]` | `AGGREGATE_FEATURE_TYPE_BATCHWISE`, `AGGREGATE_HALF_BATCHWISE` |
 | `feature_select_passthrough_types` | `[]` | `AGGREGATE_FEATURE_TYPE_PASSTHROUGH`, `FINALIZE_FEATURE_SELECT_BATCHWISE` |
 | `feature_select_bootstrap_reps` | `10` | `GENERATE_SPLIT_BATCHWISE`, and the fan-out of every stage downstream of it |

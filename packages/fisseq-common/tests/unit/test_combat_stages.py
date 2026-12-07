@@ -207,3 +207,60 @@ def test_combat_ovwt_takes_one_file_per_experiment(tmp_path: Path) -> None:
             input_files=[*files, files[0]],
             batch_names=[*names, names[0]],
         )
+
+
+#: Rows of ``_aggregates`` relabelled as untagged synonymous variants.
+SYNONYMOUS = {3: "V3V", 7: "V7V", 11: "V11V"}
+
+
+def _with_synonymous(values: np.ndarray) -> pl.DataFrame:
+    labels = [SYNONYMOUS.get(i, f"p.V{i}A") for i in range(len(values))]
+    return _aggregates(values).with_columns(meta_aa_changes=pl.Series(labels))
+
+
+@pytest.mark.parametrize("exclude", [True, False])
+def test_combat_features_exclude_synonymous(tmp_path: Path, exclude: bool) -> None:
+    files, names = _write_batches(tmp_path, _with_synonymous)
+    _run(
+        features_stage,
+        features_stage.CombatFeaturesParams,
+        output_dir=str(tmp_path / "out"),
+        input_files=files,
+        batch_names=names,
+        exclude_synonymous=exclude,
+    )
+    out = pl.read_parquet(tmp_path / "out" / "features.parquet")
+    assert out.columns == [
+        "meta_aa_changes",
+        "f0_median",
+        "f1_median",
+        "f2_median",
+        "meta_experiment",
+    ]
+    assert out.height == 60
+    assert out.equals(out.sort("meta_aa_changes", "meta_experiment"))
+
+    raw = pl.concat(
+        [
+            pl.read_parquet(f).with_columns(meta_experiment=pl.lit(n))
+            for f, n in zip(files, names)
+        ]
+    )
+    syn = list(SYNONYMOUS.values())
+    key = ["meta_aa_changes", "meta_experiment"]
+    pairs = (
+        out.filter(pl.col("meta_aa_changes").is_in(syn))
+        .join(raw, on=key, suffix="_raw")
+        .select(pl.col("f0_median"), pl.col("f0_median_raw"))
+    )
+    assert pairs.height == len(syn) * len(names)
+    unchanged = bool(np.allclose(pairs["f0_median"], pairs["f0_median_raw"]))
+    assert unchanged is exclude
+
+    # the non-synonymous variants are corrected either way
+    means = (
+        out.filter(~pl.col("meta_aa_changes").is_in(syn))
+        .group_by("meta_experiment")
+        .agg(pl.col("f0_median").mean())
+    )
+    assert np.ptp(means["f0_median"].to_numpy()) < 0.25

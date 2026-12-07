@@ -535,7 +535,8 @@ correcting, each logged as a warning:
 
 The CellProfiler track's twins publish to `combat_cp_features/`. Both pipelines gate the step
 with `params.run_combat` and skip it with fewer than two experiments; `params.combat_mean_only`
-corrects only the location.
+corrects only the location, and `params.combat_exclude_synonymous` has `combatfeatures`
+correct only the non-synonymous variants.
 
 | Field | Default | Description |
 | ----- | ------- | ----------- |
@@ -544,6 +545,7 @@ corrects only the location.
 | `label_column` | `"meta_aa_changes"` | The variant column (the covariate). |
 | `batch_column` | `"meta_experiment"` | The output's experiment column. |
 | `mean_only` | `false` | Correct only each experiment's location. |
+| `exclude_synonymous` (`combatfeatures`) | `false` | Correct only the non-synonymous variants; the untagged synonymous ones (the aggregates' z-score reference) are kept uncorrected. |
 | `scores` (`combatovwt`) | the three AUROCs | Score columns to correct; missing ones are skipped. |
 
 neuroCombat fits the regression one feature at a time and is parallel only through numpy's

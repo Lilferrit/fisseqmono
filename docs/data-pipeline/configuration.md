@@ -102,8 +102,9 @@ All pipeline-wide.
 | `run_feature_selection` | `true` | Skips the bootstrap feature selection: splits, half aggregates, correlations, blocklists and `FINALIZE_FEATURE_SELECT_BATCHWISE`. The stage-1 aggregates still run (`run_aggregate`), so `run_aggregate: true` with `run_feature_selection: false` gives the aggregates and ComBat alone. |
 | `run_combat` | `true` | Skips ComBat (`COMBAT_FEATURES`, `COMBAT_OVWT`). Also skipped with fewer than two experiments. `COMBAT_FEATURES` corrects the stage-1 aggregates, so it also needs `run_aggregate` (not `run_feature_selection`). |
 
-ComBat's own parameter: `combat_mean_only` (`false`; `true` corrects only each experiment's
-location). See
+ComBat's own parameters: `combat_mean_only` (`false`; `true` corrects only each experiment's
+location) and `combat_exclude_synonymous` (`false`; `true` has `COMBAT_FEATURES` correct only
+the non-synonymous variants, keeping the synonymous ones uncorrected). See
 [Shared stages](../common/stages.md#combatfeatures-and-combatovwt).
 
 ## Parameter reference
