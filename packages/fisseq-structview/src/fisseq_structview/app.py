@@ -425,9 +425,6 @@ def _settings(
     )
 
 
-# --- layout pieces -------------------------------------------------------------------------
-
-
 def _control(label: Any, component: Any, wide: bool = False) -> html.Div:
     return html.Div(
         [html.Label(label), component],
@@ -582,8 +579,6 @@ def _viewer(data: dict[str, Any] | None, theme: str) -> html.Div:
         id=f"viewer-{theme}",
     )
 
-
-# --- browser-side callbacks ----------------------------------------------------------------
 
 # Set the theme before the page renders, so a dark page doesn't flash light (the "theme"
 # store is localStorage["theme"], JSON-encoded).
