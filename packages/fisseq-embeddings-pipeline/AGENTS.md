@@ -1,12 +1,7 @@
 # AGENTS.md — fisseq-embeddings-pipeline
 
-> **This repo is implemented.** `docs/embeddings-pipeline/` (built with mkdocs, published to
-> GitHub Pages on every push to `main` — see **CI** below) is the
-> authoritative reference: architecture decisions, data contracts,
-> per-stage config/usage, Nextflow wiring, and output layout. Read it
-> before `SPEC.md`/`IMPLEMENTATION_CHECKLIST.md`, which no longer exist —
-> their content was folded into `docs/embeddings-pipeline/` once implementation caught up to
-> the design.
+`docs/embeddings-pipeline/` is the reference for architecture decisions, data contracts,
+per-stage config and usage, Nextflow wiring and the output layout.
 
 ---
 
@@ -159,15 +154,11 @@ see **CI** below for what runs where.
 - **Finishing a branch:** once `tests/unit` (plus `tests/integration` if
   the branch touches workflow wiring) pass, merge it back to `main`
   (`git checkout main && git merge --no-ff <slug>`; `--no-ff` keeps the
-  branch boundary visible in `git log --graph`). Delete the branch after
-  merging.
+  branch boundary visible in `git log --graph`), then delete the branch.
 - **Never rewrite history already merged into `main`** (no
   `push --force`/rebase of a merged branch) — even solo, this keeps
   `git log` a trustworthy record of what happened and when.
-- If `docs/embeddings-pipeline/` diverges from what actually ended up on disk, fix the docs in
-  the same commit as the code change that caused the divergence —
-  `docs/embeddings-pipeline/` should always reflect what's actually implemented, never what's
-  planned or in progress.
+- Update `docs/embeddings-pipeline/` in the same commit as the code change it describes.
 
 ## Testing
 
@@ -193,23 +184,10 @@ fixture by building a tiny, from-scratch, randomly-initialized
 `load_cell_dino` out entirely. No GPU or real checkpoint is needed to run
 `tests/integration` anywhere, including CI.
 
-## CI
+## CI and releases
 
-CI (the workspace's `.github/workflows/`; see the root `AGENTS.md`):
-- `pkg-<package>.yml` — that package's unit tests, alone in its own venv, on a PR that
-  changes it or `fisseq-common`; a manual run (`workflow_dispatch`) adds the integration
-  tests
-- `root.yml` — lint, `uv lock --check` and Nextflow lint on every PR; a manual run adds the
-  cross-package tests (`tests/`)
-- `docker-fisseq-embeddings-pipeline.yml` (via the reusable `_docker.yml`) — builds this
-  image (never on PRs) and pushes `:latest` + `:<short-sha>` from `main`, `:<version>` from a `v*`
-  tag; its `paths` filter lists exactly the files the `Dockerfile` copies (Nextflow files,
-  tests and docs never reach the image), and every tag push builds
-- `docs.yml` — builds and deploys the one MkDocs site on push to `main`
-
-Release with `scripts/release.py X.Y.Z` (one version for the whole workspace), then tag
-`vX.Y.Z`.
-The image tagging convention is in
+See the root `AGENTS.md` (CI, Releases). This image's workflow is
+`docker-fisseq-embeddings-pipeline.yml`; its tagging convention is in
 [`docs/embeddings-pipeline/configuration.md`](../../docs/embeddings-pipeline/configuration.md#docker-image-versioning-publishing).
 
 ## Docker / devcontainer

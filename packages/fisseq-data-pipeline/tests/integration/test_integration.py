@@ -23,10 +23,6 @@ _PROJECT_ROOT = Path(__file__).parents[2]
 # Avoids a network round-trip (version check) on every `nextflow run` call.
 _NF_ENV = {**os.environ, "NXF_DISABLE_CHECK_LATEST": "true"}
 
-# ---------------------------------------------------------------------------
-# Synthetic data
-# ---------------------------------------------------------------------------
-
 # 10 WT barcodes x 20 cells = 200 WT cells
 # 5 A1A barcodes x 6 cells = 30 Synonymous cells  (A->A at position 1)
 # 5 A2A / 5 A3A barcodes x 6 cells = 30 more Synonymous cells each. The
@@ -153,11 +149,6 @@ def _require_nextflow():
         pytest.skip("nextflow not on PATH")
 
 
-# ---------------------------------------------------------------------------
-# Session fixture -- the batchwise pipeline runs once, tests share the outputs
-# ---------------------------------------------------------------------------
-
-
 @pytest.fixture(scope="session")
 def pipeline_outputs(tmp_path_factory):
     exp_dir = tmp_path_factory.mktemp("nf_experiment")
@@ -168,11 +159,6 @@ def pipeline_outputs(tmp_path_factory):
     ]
     result = _run_pipeline(exp_dir, experiments)
     return exp_dir, result
-
-
-# ---------------------------------------------------------------------------
-# Pipeline exit / structure
-# ---------------------------------------------------------------------------
 
 
 def test_pipeline_exits_cleanly(pipeline_outputs):
@@ -248,11 +234,6 @@ def test_no_global_dir(pipeline_outputs):
     """Cross-experiment aggregation lives in fisseqborn, not this pipeline."""
     exp_dir, _ = pipeline_outputs
     assert not (exp_dir / "global").exists()
-
-
-# ---------------------------------------------------------------------------
-# OVWT_BATCHWISE
-# ---------------------------------------------------------------------------
 
 
 @pytest.mark.parametrize("batch_stem", ["batch1", "batch2"])
@@ -374,11 +355,6 @@ def test_removed_stages_produce_no_output(pipeline_outputs):
         assert not (exp_dir / gone).exists(), f"{gone} should no longer be produced"
 
 
-# ---------------------------------------------------------------------------
-# ComBat across experiments
-# ---------------------------------------------------------------------------
-
-
 def test_combat_outputs_stack_both_experiments(pipeline_outputs):
     """COMBAT_FEATURES and COMBAT_OVWT each publish one table, one row per (variant,
     experiment), with every row's variant in both experiments."""
@@ -401,11 +377,6 @@ def test_combat_ovwt_drops_the_fold_list(pipeline_outputs):
     df = pl.read_parquet(exp_dir / "combat" / "ovwt_scores.parquet")
     assert "auroc_folds" not in df.columns
     assert "auroc_median_fold" in df.columns
-
-
-# ---------------------------------------------------------------------------
-# Feature selection
-# ---------------------------------------------------------------------------
 
 
 @pytest.mark.parametrize("batch_stem", ["batch1", "batch2"])
@@ -507,11 +478,6 @@ def test_bootstrap_replicates_are_not_identical(pipeline_outputs):
     assert len(halves) == _TEST_PARAM_OVERRIDES["feature_select_bootstrap_reps"]
     seen = {pl.read_parquet(h).write_csv() for h in halves}
     assert len(seen) > 1, "every bootstrap split is identical -- seed offset lost"
-
-
-# ---------------------------------------------------------------------------
-# Run gates
-# ---------------------------------------------------------------------------
 
 
 @pytest.fixture(scope="session")
@@ -616,11 +582,6 @@ def test_feature_selection_without_aggregate_rejected(tmp_path_factory, tmp_path
     assert "run_feature_selection needs params.run_aggregate" in out
 
 
-# ---------------------------------------------------------------------------
-# Reproducibility
-# ---------------------------------------------------------------------------
-
-
 def test_same_random_seed_reproduces_ovwt_results(tmp_path_factory):
     """The release's core promise: one seed, and a rerun matches."""
     raw_dir = tmp_path_factory.mktemp("nf_seed_raw")
@@ -639,11 +600,6 @@ def test_same_random_seed_reproduces_ovwt_results(tmp_path_factory):
             ).sort("meta_aa_changes")
         )
     assert outs[0].equals(outs[1])
-
-
-# ---------------------------------------------------------------------------
-# experiments: schema validation
-# ---------------------------------------------------------------------------
 
 
 def _expect_failure(tmp_path_factory, name, experiments, **overrides):

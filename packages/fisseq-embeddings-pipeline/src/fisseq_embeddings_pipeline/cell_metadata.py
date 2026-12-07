@@ -5,26 +5,14 @@ Projects BUILD_CELL_TABLE's ``cell_table.parquet`` down to the six
 ``meta_batch``, added here, plus the table's own key and QC fields), as one
 per-experiment ``metadata.parquet`` -- no images, no feature columns.
 
-This stage exists to make QC_FILTER the pipeline's shared fan-out point,
-independent of the image-reading cellDINO track: QC depends only on the
-cell table, so QC thresholds can be retuned (and the whole QC report
-regenerated) without touching the cell datasets at all.
+QC depends only on the cell table, so QC thresholds can be retuned without touching the
+cell datasets. The table already has canonical ``meta_*`` names; this adds ``meta_batch``
+(a run-level name the table doesn't carry) and leaves out ``meta_variant_class``, which QC
+and later stages derive from ``meta_aa_changes``.
 
-Structurally the analogue of ``fisseq-data-pipeline``'s own ``INPUT``
-stage: the cheap read-and-normalize step that turns what the upstream
-produced into the one per-batch parquet QC_FILTER consumes. The table
-already carries canonical ``meta_*`` names (BUILD_CELL_TABLE renames the
-cell tables' genotype columns), so all this adds is ``meta_batch`` --
-which the table doesn't carry, being a run-level name --
-and it leaves out ``meta_variant_class``, which QC and every stage after
-it derive from ``meta_aa_changes`` themselves.
-
-CONCAT_EMBEDDINGS joins this table onto the embeddings, so a cell's
-``meta_*`` values are identical in QC's input and in ``embeddings.parquet``.
-
-Note this stage sees every row of ``cell_table.parquet``. Every downstream
-consumer joins ``filtered_cells.parquet`` back on ``JOIN_KEYS`` with an
-inner join, so any extra rows drop out where they don't apply.
+CONCAT_EMBEDDINGS joins this table onto the embeddings, so a cell's ``meta_*`` values are
+identical in QC's input and in ``embeddings.parquet``. This stage sees every row of
+``cell_table.parquet``; extra rows drop out at the inner join on ``JOIN_KEYS``.
 """
 
 import dataclasses
@@ -47,9 +35,7 @@ class CellMetadataConfig(AppConfig):
     """
     Hydra structured configuration for BUILD_CELL_METADATA.
 
-    Extends AppConfig (output_dir, output_root, log_level, random_seed);
-    this stage's own logic doesn't consume random_seed itself, but every
-    stage config inherits it uniformly.
+    ``random_seed`` (inherited from AppConfig) is unused by this stage.
 
     Attributes
     ----------
@@ -100,20 +86,15 @@ _cs.store(name="cell_metadata_main", node=CellMetadataConfig)
 @hydra.main(version_base=None, config_path=None, config_name="cell_metadata_main")
 def main(cfg: DictConfig) -> None:
     """
-    Hydra entry point: build one experiment's QC metadata table.
+    Build one experiment's QC metadata table with :func:`build_cell_metadata`.
 
-    Steps
-    -----
-    1. Create ``output_dir``.
-    2. Read ``cell_table`` and project it via :func:`build_cell_metadata`.
-    3. Write ``{prefix}metadata.parquet`` to ``output_dir``.
+    Writes ``{prefix}metadata.parquet`` to ``output_dir``, where ``prefix`` is
+    ``{output_root}.`` when ``output_root`` is set, otherwise empty.
 
-    Output file
-    ------------
-    - ``{prefix}metadata.parquet``
-
-    where ``prefix`` is ``{output_root}.`` when ``output_root`` is set,
-    otherwise empty.
+    Parameters
+    ----------
+    cfg : DictConfig
+        Hydra config for :class:`CellMetadataConfig`.
 
     Configuration
     -------------

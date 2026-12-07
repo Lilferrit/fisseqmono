@@ -4,9 +4,9 @@ The DataFrame rows (e.g. one per cluster) are ordered by hierarchical clustering
 features of the groups marked ``cluster=True``; the other groups are drawn alongside in the
 same order but never influence it. With ``orientation="horizontal"`` each DataFrame row is
 a heatmap row and the groups sit side by side; ``"vertical"`` transposes that, so each
-DataFrame row is a heatmap column and the groups are stacked. For example, a per-cluster summary can order its rows
-by landmark-feature z-scores and variant-class proportions while showing the median
-distinguishability score next to them.
+DataFrame row is a heatmap column and the groups are stacked. For example, a per-cluster
+summary can order its rows by landmark-feature z-scores and variant-class proportions
+while showing the median distinguishability score next to them.
 """
 
 import dataclasses
@@ -94,6 +94,8 @@ class FeatureGroup:
         block has <= 40 features.
     annot : bool
         Write each cell's value on it, formatted with ``fmt``.
+    fmt : str
+        Format specification of the annotations.
     palette : Mapping[str, color] | str | Sequence | bool | None
         Give each feature its own sequential white -> color scale and colorbar, so each
         feature (e.g. each domain or variant class) is drawn in its own hue. A mapping
@@ -143,7 +145,8 @@ def _color_scales(
     group: FeatureGroup, feats: list[str], mat: np.ndarray
 ) -> list[tuple[Colormap, Normalize, str]]:
     """``(cmap, norm, colorbar extend)`` per feature column of ``mat``; the same scale
-    for every feature unless the group is `per_feature`."""
+    for every feature unless the group is `per_feature`.
+    """
 
     def default_cmap(center: float | None) -> str | Colormap:
         if group.cmap is not None and not isinstance(group.cmap, Mapping):
@@ -259,7 +262,8 @@ def _longest_word_width(title: str) -> float:
 
 def _wrap_title(title: str, width_in: float) -> tuple[list[str], float]:
     """Wrap ``title`` to a block ``width_in`` inches wide, shrinking the font until every
-    word fits on a line. Returns the lines and the font size."""
+    word fits on a line. Returns the lines and the font size.
+    """
     for fontsize in _TITLE_FONTSIZES:
         chars = max(1, int(width_in * 72 / (_CHAR_W * fontsize)))
         if all(len(word) <= chars for word in title.split()):
@@ -294,7 +298,8 @@ class ClusterMap(FigurePlot):
 
     Parameters
     ----------
-    data : pl.DataFrame
+    data : pl.DataFrame or Dataset
+        One row per heatmap row (e.g. per cluster).
     groups : Sequence[FeatureGroup] | None
         Feature blocks, left to right (horizontal) or top to bottom (vertical).
     features : polars selector | Sequence[str] | None
@@ -310,6 +315,8 @@ class ClusterMap(FigurePlot):
         Categorical column drawn as a color strip along the DataFrame rows (beside the
         heatmap rows, or above the heatmap columns when vertical), with a legend.
     row_palette : mapping | str | list | None
+        Colors of the ``row_colors`` levels; default: the fisseq palette when it covers
+        every level, else seaborn's.
     row_labels : str | None
         Column whose values label the DataFrame rows (y tick labels on the right, or x
         tick labels at the bottom when vertical). Default: no row labels.
@@ -317,6 +324,7 @@ class ClusterMap(FigurePlot):
         Maps feature name -> category, drawn as a strip along the features (above them,
         or left of them when vertical).
     col_palette : mapping | str | list | None
+        Colors of the ``col_colors`` categories; defaults as ``row_palette``.
     method : str
         `scipy.cluster.hierarchy.linkage` method.
     metric : str | Metric | MetricMatrix
@@ -337,6 +345,19 @@ class ClusterMap(FigurePlot):
         Drop clustering features (``cluster=True`` or ``cluster_features=True``) that
         contain null / NaN / inf, which clustering can't handle. Display-only features
         keep missing values, drawn in light grey.
+    cmap, vmin, vmax, center
+        Color scale of the single block formed without ``groups``; ignored otherwise (set
+        them on each `FeatureGroup`).
+    title, figsize, dpi
+        See `Plot`.
+
+    Raises
+    ------
+    ValueError
+        If both ``groups`` and ``features`` are given, ``orientation`` is not allowed,
+        group names repeat, a feature is in two groups or is not numeric, a group has no
+        usable feature column, a named column is missing from ``data``, or
+        ``standardize`` is combined with a `MetricMatrix`.
     """
 
     def __init__(
@@ -448,15 +469,24 @@ class ClusterMap(FigurePlot):
             raise ValueError("standardize=True needs features, not a MetricMatrix")
         self.standardize = standardize
 
-    # ----- clustering -----------------------------------------------------------------
-
     def _matrix(self, columns: list[str]) -> np.ndarray:
         return self.data.select(pl.col(columns).cast(pl.Float64)).to_numpy()
 
     def row_linkage(self) -> np.ndarray | None:
         """Linkage over the ``cluster=True`` groups' features (or the `MetricMatrix`
         given as ``metric``), or ``None`` if there are none (the rows then keep their
-        input order)."""
+        input order).
+
+        Returns
+        -------
+        np.ndarray | None
+            A scipy linkage matrix over the rows.
+
+        Raises
+        ------
+        ValueError
+            If the clustering features contain null / NaN / inf values.
+        """
         if self.data.height < 2:
             return None
         if isinstance(self.metric, MetricMatrix):
@@ -486,7 +516,13 @@ class ClusterMap(FigurePlot):
         return linkage(d.condensed(), method=self.method)
 
     def row_order(self) -> list[int]:
-        """Positions of the input rows in plotting order, top to bottom."""
+        """Positions of the input rows in plotting order, top to bottom.
+
+        Returns
+        -------
+        list[int]
+            The dendrogram's leaf order; the input order when there is no clustering.
+        """
         z = self.row_linkage()
         return list(range(self.data.height)) if z is None else leaves_list(z).tolist()
 
@@ -496,8 +532,6 @@ class ClusterMap(FigurePlot):
         d = self.feature_metric.between_rows(self._matrix(cols).T).to_distance()
         z = linkage(d.condensed(), method=self.method)
         return [cols[i] for i in leaves_list(z)]
-
-    # ----- drawing --------------------------------------------------------------------
 
     @staticmethod
     def _show_labels(group: FeatureGroup, n: int) -> bool:
@@ -512,7 +546,6 @@ class ClusterMap(FigurePlot):
             g.name: self._feature_order(g, cols) for g, cols in self.groups
         }
 
-        # --- layout, in inches -------------------------------------------------------
         # "Outer" tracks run along the groups: the dendrogram, the row colors and the
         # groups themselves (x when horizontal, y when vertical). "Inner" tracks run
         # across them: title, colorbar ticks, colorbar, gap, col colors and the heatmap.
@@ -608,7 +641,6 @@ class ClusterMap(FigurePlot):
         def cell(i: int, j: int) -> Any:
             return gs[i, j] if vertical else gs[j, i]
 
-        # --- row dendrogram and row colors --------------------------------------------
         dendro_ax = rc_ax = None
         if z is not None and dendro_i is not None:
             dendro_ax = fig.add_subplot(cell(dendro_i, heat_j))
@@ -647,7 +679,6 @@ class ClusterMap(FigurePlot):
                 rc_ax.set_xticks([0], [self.row_colors], rotation=90)
                 rc_ax.set_yticks([])
 
-        # --- one heatmap block per group ----------------------------------------------
         heatmap_axes: dict[str, Axes] = {}
         cbar_axes: dict[str, Axes] = {}
         title_axes: dict[str, Axes] = {}

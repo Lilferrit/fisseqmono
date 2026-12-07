@@ -1,6 +1,5 @@
-// BUILD_CP_FEATURES. A flat read + column-select against cell_table.parquet
-// -- BUILD_CELL_TABLE already read this experiment's CellProfiler columns
-// (cp_features: true), so there's no CSV reading here.
+// BUILD_CP_FEATURES. Column-select against cell_table.parquet, which BUILD_CELL_TABLE already
+// read with the CellProfiler columns (cp_features: true).
 
 include { threadEnv } from '../../../../fisseq-common/nextflow/modules/local/functions'
 

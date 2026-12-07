@@ -59,8 +59,8 @@ type before computing a median-`r` threshold — is the pipeline's only
 cross-bootstrap synchronization point. Everything else in the
 split/aggregate/correlate chain is fully parallel.
 
-Every process runs per experiment; there is no cross-experiment stage. Combining
-experiments is done downstream by
+Every process listed runs per experiment. ComBat (`COMBAT_FEATURES`, `COMBAT_OVWT`;
+`run_combat`) is the one cross-experiment stage; other combining is done downstream by
 [fisseqborn](../fisseqborn/index.md) from the published
 per-experiment outputs (see
 [Architecture](architecture.md#cross-experiment-aggregation)).

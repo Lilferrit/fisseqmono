@@ -22,22 +22,32 @@ class RocPlot(Plot):
     Parameters
     ----------
     data : pl.DataFrame
+        One row per scored item.
     label : str
         Class column, e.g. ``"meta_variant_type"`` or ``"meta_clinvar_annotation"``.
     positive, negative : str | Sequence[str]
-        Level(s) of ``label`` treated as positive / negative. Rows with any other label
-        are dropped.
+        Level(s) of ``label`` treated as positive / negative (``negative`` defaults to
+        ``"Synonymous"``). Rows with any other label are dropped.
     score : str | Sequence[str]
         Score column(s). Several columns give one curve each (e.g. one per variance ratio).
     group : str | None
         One curve per level of this column (e.g. ``"meta_experiment"``). Only allowed with
         a single ``score``.
-    combined : bool
+    combined : bool, default False
         With ``group``, add a black curve over all groups pooled.
     names : mapping | None
         Display names for score columns / group levels in the legend.
     palette : mapping | str | list | None
         Colors per curve (keyed by score column or group level).
+    group_order : Sequence | None
+        Order of the ``group`` levels (curves and legend); ``None`` uses the default
+        order for the column.
+    title : str | None
+        Figure title; ``None`` for no title.
+    figsize : tuple[float, float] | None
+        Figure size in inches; ``None`` uses the default.
+    dpi : int | None
+        Figure resolution; ``None`` uses the configured default.
     **line_kw
         Passed to ``ax.plot`` for every curve.
     """
@@ -110,7 +120,14 @@ class RocPlot(Plot):
         ).to_numpy()
 
     def aucs(self) -> pl.DataFrame:
-        """One row per curve: ``curve``, ``auc``, ``n_positive``, ``n_negative``."""
+        """AUC of every curve.
+
+        Returns
+        -------
+        pl.DataFrame
+            One row per curve: ``curve``, ``auc`` (NaN when a class is empty),
+            ``n_positive``, ``n_negative`` (rows with a finite score).
+        """
         rows = []
         for key, score, curve_df in self._curves():
             truth, values = self._roc_inputs(curve_df, score)

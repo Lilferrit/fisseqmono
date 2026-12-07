@@ -25,6 +25,7 @@ class PairPlot(FigurePlot):
     Parameters
     ----------
     data : pl.DataFrame
+        Rows to plot.
     vars : Sequence[str] | polars selector
         The columns to plot against each other.
     hue : str | None
@@ -33,10 +34,11 @@ class PairPlot(FigurePlot):
         ``"10"``) and seaborn's default palette.
     hue_order, palette
         Override the level order and colors.
-    kind : {"scatter", "kde", "hist", "reg"}
+    kind : {"scatter", "kde", "hist", "reg"}, default "scatter"
         Off-diagonal plot kind.
     diag_kind : {"kde", "hist", None}, default "kde"
-    corner : bool
+        Diagonal plot kind; ``None`` leaves the diagonal empty.
+    corner : bool, default False
         Only draw the lower triangle.
     height : float, default 2.4
         Size of each panel in inches (the figure size follows from it, so ``figsize``
@@ -44,6 +46,10 @@ class PairPlot(FigurePlot):
     plot_kws, diag_kws : mapping | None
         Passed to the off-diagonal / diagonal plotting functions. ``plot_kws`` defaults to
         ``alpha=0.6, s=15, linewidth=0`` for scatter plots.
+    title : str | None
+        Figure title; ``None`` for no title.
+    dpi : int | None
+        Figure resolution; ``None`` uses the configured default.
     **pairplot_kw
         Passed to `seaborn.pairplot`.
     """

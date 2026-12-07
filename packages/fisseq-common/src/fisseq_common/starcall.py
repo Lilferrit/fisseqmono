@@ -29,12 +29,26 @@ CELLPROFILER_FEATURE_PATTERN = (
 
 
 def csv_header(path: str | PathLike) -> list[str]:
-    """A CSV's column names, without reading its rows."""
+    """A CSV's column names, without reading its rows.
+
+    Parameters
+    ----------
+    path
+        CSV file.
+    """
     return pl.scan_csv(path, infer_schema=False).collect_schema().names()
 
 
 def feature_columns(names: list[str], feature_pattern: str) -> list[str]:
-    """The names ``feature_pattern`` matches (:func:`re.search`), in order."""
+    """The names ``feature_pattern`` matches (:func:`re.search`), in order.
+
+    Parameters
+    ----------
+    names
+        Column names.
+    feature_pattern
+        Regex searched in each name.
+    """
     pattern = re.compile(feature_pattern)
     return [name for name in names if pattern.search(name)]
 

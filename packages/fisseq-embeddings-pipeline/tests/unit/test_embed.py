@@ -91,11 +91,6 @@ def _write_dataset(
     return directory
 
 
-# ---------------------------------------------------------------------------
-# load_embedding_dataloader
-# ---------------------------------------------------------------------------
-
-
 def test_load_embedding_dataloader_streams_batches(tmp_path: Path):
     directory = _write_dataset(tmp_path, n_cells=5)
     cfg = _base_cfg(tmp_path, celldataset=str(directory), batch_size=2, num_workers=0)
@@ -142,11 +137,6 @@ def test_load_embedding_dataloader_raises_on_another_crop_size(tmp_path: Path):
 
     with pytest.raises(ValueError, match="cell_dino_crop_size"):
         list(load_embedding_dataloader(cfg))
-
-
-# ---------------------------------------------------------------------------
-# load_cell_dino
-# ---------------------------------------------------------------------------
 
 
 def test_load_cell_dino_raises_on_unknown_arch(tmp_path: Path):
@@ -303,10 +293,6 @@ def test_load_cell_dino_raises_on_incompatible_checkpoint(tmp_path: Path):
         load_cell_dino(cfg)
 
 
-# ---------------------------------------------------------------------------
-# load_cell_dino -- against the real Cell-DINO checkpoint, when present
-# ---------------------------------------------------------------------------
-
 _WEIGHTS_DIR = Path(__file__).parents[2] / "weights"
 _REAL_CHECKPOINT_VITS8 = _WEIGHTS_DIR / "cell_dino_vits8_pretrain_cp-37d20e9c.pth"
 _REAL_CHECKPOINT_VITL16 = (
@@ -379,12 +365,6 @@ def test_load_cell_dino_and_embed_batch_against_real_vitl16_checkpoint(tmp_path:
 
     assert out.shape == (2, 1024)
     assert torch.isfinite(out).all()
-
-
-# ---------------------------------------------------------------------------
-# embed_batch -- deterministic stub model (isolates reshape/mask/pool logic
-# from real transformer numerics)
-# ---------------------------------------------------------------------------
 
 
 class _MeanPixelStub(nn.Module):
@@ -601,11 +581,6 @@ def test_embed_batch_against_random_weight_real_model():
     out = embed_batch(model, crops, masks, cfg)
 
     assert out.shape == (2, 8)
-
-
-# ---------------------------------------------------------------------------
-# main() -- end-to-end CLI smoke test
-# ---------------------------------------------------------------------------
 
 
 def test_main_runs_end_to_end_via_cli(tmp_path: Path):

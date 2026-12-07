@@ -47,7 +47,8 @@ def _sticks(color: str) -> Representation:
 
 def partner_colors(structure: Structure) -> dict[str, str]:
     """Each chain the scores aren't painted on -> its `PARTNER_COLORS` tone (by position
-    among `Structure.chains`, so a chain keeps its tone whatever is painted)."""
+    among `Structure.chains`, so a chain keeps its tone whatever is painted).
+    """
     return {
         chain: PARTNER_COLORS[i % len(PARTNER_COLORS)]
         for i, chain in enumerate(structure.chains)
@@ -152,14 +153,16 @@ def residue_target(structure: Structure, residue: int) -> list[Target]:
 
 def selection(structure: Structure, residue: int | None) -> dict[str, Any]:
     """The viewer's ``selection`` (or ``hover``) value for one residue, in every painted
-    chain; ``None`` clears it."""
+    chain; ``None`` clears it.
+    """
     targets = None if residue is None else residue_target(structure, residue)
     return get_selection(targets or None)
 
 
 def focus(structure: Structure, residue: int) -> dict[str, Any]:
     """The viewer's ``focus`` value: center the camera on ``residue`` in every painted chain
-    (no interaction analysis, so the viewer doesn't write the focus back)."""
+    (no interaction analysis, so the viewer doesn't write the focus back).
+    """
     return get_focus(residue_target(structure, residue), analyse=False)
 
 
@@ -174,7 +177,8 @@ def focused_residue(
     focus_data: Mapping[str, Any] | None, chains: Sequence[str]
 ) -> int | None:
     """The residue number of the viewer's ``focus`` (what the user clicked) on one of
-    ``chains``, or ``None`` if it is elsewhere or empty."""
+    ``chains``, or ``None`` if it is elsewhere or empty.
+    """
     if not focus_data:
         return None
     target = Target(dict(focus_data))

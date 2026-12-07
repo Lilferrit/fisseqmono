@@ -62,9 +62,6 @@ def _batch_stats(df: pl.DataFrame, column: str) -> pl.DataFrame:
     )
 
 
-# --- combat ---------------------------------------------------------------------------------
-
-
 def test_combat_removes_batch_location_and_scale_and_keeps_variant_effects() -> None:
     """Shifts of 5 and noise scales 10x apart. The locations line up; the scales get much
     closer but not equal: with one row per (variant, batch) the per-variant fit absorbs part
@@ -164,9 +161,6 @@ def test_neurocombat_spreads_a_single_nan_everywhere() -> None:
     assert np.isnan(out).all()
 
 
-# --- single-experiment variants ---------------------------------------------------------------
-
-
 def test_variants_in_one_experiment_are_dropped_with_a_warning(caplog) -> None:
     df = pl.concat(
         [
@@ -193,9 +187,6 @@ def test_drop_single_batch_variants_keeps_shared_ones() -> None:
     )
     out = drop_single_batch_variants(df, label_column="meta_aa_changes")
     assert out["meta_aa_changes"].to_list() == ["x", "x"]
-
-
-# --- nulls ------------------------------------------------------------------------------------
 
 
 @pytest.fixture(params=[None, float("nan"), float("inf")], ids=["null", "nan", "inf"])
@@ -276,9 +267,6 @@ def test_other_columns_are_carried_along_unchanged() -> None:
     assert out.select("meta_aa_changes", "meta_experiment").rows() == sorted(
         out.select("meta_aa_changes", "meta_experiment").rows()
     )
-
-
-# --- stacking ---------------------------------------------------------------------------------
 
 
 def test_stack_batches_keeps_shared_columns_and_warns(caplog) -> None:

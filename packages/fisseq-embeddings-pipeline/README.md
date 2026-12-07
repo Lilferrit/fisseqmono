@@ -16,14 +16,14 @@ variant's cell population differs from wildtype (WT) controls in that
 learned embedding space, per experiment:
 
 ```text
-starcall-workflow -> Cell Images (per-tile WebDataset shards) -> Cell Embeddings (Cell-DINO)
+starcall-workflow outputs (per well: cell table + cell dataset) -> Cell Embeddings (Cell-DINO)
     -> QC_FILTER -> NORMALIZE (z-scored against wildtype)
     -> OVWT_BATCHWISE                  -> per-variant distinguishability scores
     -> bootstrap feature selection     -> per-method aggregates, blocklist, output.parquet
 ```
 
-Pooling across experiments (Global Variant Embeddings, global distinguish-ability scores) is
-done by `fisseqborn-global` in the fisseqborn package, from these per-experiment outputs.
+Pooling across experiments is done by `fisseqborn-global` in the fisseqborn package, from
+these per-experiment outputs; ComBat is the one cross-experiment stage the pipeline runs.
 
 See **[the documentation site](https://lilferrit.github.io/fisseqmono/embeddings-pipeline/)**
 for the full design (architecture decisions, data contracts, per-stage
@@ -53,9 +53,7 @@ nextflow run . -params-file params.yaml \
 That runs every task in the published container image under Docker; add
 `-profile apptainer` for Apptainer, or `-profile local` to run against
 this repo's own venv. On a cluster, pass your own executor settings with
-`-c site.config`, and optionally a snakemake profile for the nested
-starcall-workflow run with `--starcall_profile` -- nothing
-scheduler-specific ships in this repo.
+`-c site.config`; nothing scheduler-specific ships in this repo.
 
 See [Installation](https://lilferrit.github.io/fisseqmono/embeddings-pipeline/installation/)
 and [Quickstart](https://lilferrit.github.io/fisseqmono/embeddings-pipeline/quickstart/)

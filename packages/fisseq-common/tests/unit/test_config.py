@@ -71,10 +71,6 @@ def test_random_seed_overridable_via_hydra_compose():
     assert cfg.random_seed == 42
 
 
-# ---------------------------------------------------------------------------
-# Every shared stage: a Hydra entry point, and no stage-local seed
-# ---------------------------------------------------------------------------
-
 #: The modules ``python -m fisseq_common.stages.<stage>`` runs.
 STAGES = [
     "qcfilter",

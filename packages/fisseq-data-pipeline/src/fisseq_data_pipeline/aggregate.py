@@ -68,6 +68,8 @@ class AggregateConfig(LabeledInputConfig):
         ``feature_ok`` (bool) columns. Features where ``feature_ok`` is
         ``False`` are excluded from aggregation. Defaults to ``None`` (no
         features blocked).
+    compute_impact_score : bool
+        If ``True``, add an impact score column to the output. Defaults to ``True``.
     feature_chunk_size : int or None
         Number of feature columns aggregated per Polars query. ``None``
         disables chunking (every feature in one query). Defaults to
@@ -99,9 +101,27 @@ def aggregate(
 
     Parameters
     ----------
+    lf : pl.LazyFrame
+        Cell-level table.
+    label_col : str
+        Column identifying the variant each cell belongs to.
+    aggregator_name : str
+        Key of the aggregator to run; ``ValueError`` if unknown.
     block_list : set[str] or None
         Aggregated output column names to skip (e.g. ``"f1_KS"``). A blocked statistic is
         not computed and does not appear in the output; names matching no output are ignored.
+    feature_chunk_size : int or None
+        Feature columns aggregated per Polars query; ``None`` aggregates all at once.
+
+    Returns
+    -------
+    pl.LazyFrame
+        One row per variant.
+
+    Raises
+    ------
+    ValueError
+        If ``aggregator_name`` is not a known aggregator.
     """
     if aggregator_name not in _AGGREGATORS:
         raise ValueError(
@@ -160,6 +180,11 @@ def main(cfg: DictConfig) -> None:
             output_dir=./out \\
             'input_file=data/batches/*.parquet' \\
             aggregator=KS
+
+    Parameters
+    ----------
+    cfg : DictConfig
+        Hydra config for :class:`AggregateConfig`.
     """
     agg_cfg: AggregateConfig = OmegaConf.to_object(cfg)
 

@@ -35,7 +35,26 @@ class CombatOvwtParams(CombatInput):
 
 
 def run_combat_ovwt(cfg: CombatOvwtParams) -> None:
-    """Run the stage with ``cfg`` (``output_dir`` must exist)."""
+    """
+    Run COMBAT_OVWT: stack every experiment's OvWT results and ComBat-correct the scores.
+
+    Parameters
+    ----------
+    cfg : CombatOvwtParams
+        Stage configuration; ``output_dir`` must already exist (see
+        :func:`fisseq_common.stages.config.prepare_output`).
+
+    Raises
+    ------
+    ValueError
+        If ``input_files`` and ``batch_names`` differ in length, an experiment has several
+        files, or none of ``cfg.scores`` is a column of the results.
+
+    Notes
+    -----
+    Writes ``{output_root.}ovwt_scores.parquet`` to ``cfg.output_dir``; logs a warning for
+    each requested score column that is absent.
+    """
     prefix = f"{cfg.output_root}." if cfg.output_root is not None else ""
     batches = read_batches(cfg)
     several = [name for name, frames in batches.items() if len(frames) > 1]

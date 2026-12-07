@@ -25,9 +25,6 @@ def fitted() -> Calibration:
     return _core.fit_calibration(scores, member, **FAST)[0]
 
 
-# ----- skew normal -------------------------------------------------------------------
-
-
 def test_logpdf_matches_scipy():
     x = np.linspace(-4, 4, 50)
     for a, loc, scale in [(0.0, 0.0, 1.0), (3.0, -1.0, 0.5), (-2.0, 2.0, 2.0)]:
@@ -53,9 +50,6 @@ def test_truncnorm_moments_match_scipy():
     np.testing.assert_allclose(w, ref.moment(2), rtol=1e-8)
 
 
-# ----- mixture -----------------------------------------------------------------------
-
-
 def test_mixture_recovers_weights_and_keeps_constraint():
     scores, member = groups(1, n_unlabeled=0)
     sample = member.argmax(axis=1)
@@ -70,9 +64,6 @@ def test_mixture_recovers_weights_and_keeps_constraint():
     constraint = _mixture._Constraint(x.min(), x.max(), strict=False)
     grid_lp = np.array([constraint.logpdf(*p) for p in fit.params])
     assert constraint.all_ok(grid_lp)
-
-
-# ----- prior and points --------------------------------------------------------------
 
 
 def test_tavtigian_constant():
@@ -150,9 +141,6 @@ def test_postprocess_flipped_mirrors():
     assert points[0] == -8 and points[-1] == 8
 
 
-# ----- calibration -------------------------------------------------------------------
-
-
 @pytest.mark.parametrize("seed", [0, 1, 2])
 def test_synthetic_recovery(seed):
     scores, member = groups(seed, prior=0.3, n_gnomad=600)
@@ -213,9 +201,6 @@ def test_manual_prior():
     scores, member = groups(0)
     cal, _ = _core.fit_calibration(scores, member, prior=0.1, **FAST)
     assert cal.prior == 0.1 and cal.tavtigian_c == 348
-
-
-# ----- one control class, small and degenerate inputs --------------------------------
 
 
 def test_positive_unlabeled(caplog):
@@ -318,9 +303,6 @@ def test_bad_arguments():
         _core.fit_calibration(scores, member, benign_method="mean", **FAST)
     with pytest.raises(ValueError, match="prior"):
         _core.fit_calibration(scores, member, prior=1.5)
-
-
-# ----- result ------------------------------------------------------------------------
 
 
 def test_calibration_json_round_trip(tmp_path, fitted):

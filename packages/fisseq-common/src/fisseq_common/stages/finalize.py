@@ -43,9 +43,20 @@ from .filter import variant_classification
 
 def join_feature_type_files(paths: list[str], label_column: str) -> pl.DataFrame:
     """
-    Join per-method aggregate files into one table on ``label_column``, in the order given.
+    Join per-method aggregate files into one table on ``label_column``.
 
-    Each file holds ``[label_column] + <method's stat columns>``, one row per variant.
+    Parameters
+    ----------
+    paths : list of str
+        Parquet files, each ``[label_column] + <method's stat columns>``, one row per
+        variant. Must be non-empty; joined in this order (inner join).
+    label_column : str
+        Join key.
+
+    Returns
+    -------
+    pl.DataFrame
+        One row per variant present in every file.
     """
     agg_df = pl.read_parquet(paths[0])
     for p in paths[1:]:
@@ -147,7 +158,25 @@ class FinalizeConfig(AppConfig):
 
 
 def finalize(cfg: FinalizeConfig) -> pl.DataFrame:
-    """The per-variant table :class:`FinalizeConfig` describes (see the module docstring)."""
+    """
+    Build the per-variant table (see the module docstring for the steps).
+
+    Parameters
+    ----------
+    cfg : FinalizeConfig
+        Stage configuration.
+
+    Returns
+    -------
+    pl.DataFrame
+        One row per variant, sorted by ``cfg.label_column``.
+
+    Raises
+    ------
+    ValueError
+        If ``cfg.feature_type_files`` matches nothing, or a passthrough aggregate collides
+        with an existing column (see :func:`join_passthrough`).
+    """
     logging.info("Loading per-method aggregates from %s", cfg.feature_type_files)
     paths = sorted(glob.glob(cfg.feature_type_files))
     if not paths:
@@ -176,7 +205,19 @@ def finalize(cfg: FinalizeConfig) -> pl.DataFrame:
 
 
 def run_finalize(cfg: FinalizeConfig) -> None:
-    """Write :func:`finalize`'s table to ``{prefix}{output_name}.parquet``."""
+    """
+    Run FINALIZE_FEATURE_SELECT: write :func:`finalize`'s table.
+
+    Parameters
+    ----------
+    cfg : FinalizeConfig
+        Stage configuration; ``output_dir`` must already exist (see
+        :func:`fisseq_common.stages.config.prepare_output`).
+
+    Notes
+    -----
+    Writes ``{output_root.}{output_name}.parquet`` to ``cfg.output_dir``.
+    """
     prefix = f"{cfg.output_root}." if cfg.output_root is not None else ""
     out_path = pathlib.Path(cfg.output_dir) / f"{prefix}{cfg.output_name}.parquet"
     selected_df = finalize(cfg)

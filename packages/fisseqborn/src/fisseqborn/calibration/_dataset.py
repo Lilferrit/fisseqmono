@@ -79,6 +79,7 @@ def excalibr(
     n_jobs: int | None = -1,
     prefix: str = PREFIX,
 ) -> D:
+    """Implementation of `Dataset.excalibr`; see it for the parameters."""
     _check_score(ds, score)
     df = ds.df
     _check_unique(df, ds.variant_col)
@@ -133,6 +134,7 @@ def apply_calibration(
     *,
     prefix: str = PREFIX,
 ) -> D:
+    """Implementation of `Dataset.apply_calibration`; see it for the parameters."""
     if not isinstance(calibration, Calibration):
         calibration = Calibration.from_json(calibration)
     score = score or calibration.settings.get("score")

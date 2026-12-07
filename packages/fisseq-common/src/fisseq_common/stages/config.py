@@ -49,7 +49,24 @@ FEATURE_SELECTORS: dict[str, pl.Expr] = {
 
 
 def feature_selector(name: str) -> pl.Expr:
-    """The column selector named ``name`` (a key of :data:`FEATURE_SELECTORS`)."""
+    """
+    Return the column selector registered under ``name``.
+
+    Parameters
+    ----------
+    name : str
+        A key of :data:`FEATURE_SELECTORS`: ``"features"`` or ``"embeddings"``.
+
+    Returns
+    -------
+    polars.Expr
+        The selector expression for that feature set.
+
+    Raises
+    ------
+    ValueError
+        If ``name`` is not a key of :data:`FEATURE_SELECTORS`.
+    """
     try:
         return FEATURE_SELECTORS[name]
     except KeyError:
@@ -60,11 +77,21 @@ def feature_selector(name: str) -> pl.Expr:
 
 def row_keys(join_keys: "list[str] | tuple[str, ...]") -> list[str]:
     """
-    The columns identifying one row of a cell table: ``join_keys`` plus the variant tag.
+    Return the columns identifying one row of a cell table: ``join_keys`` plus the variant tag.
 
     ``join_keys`` find a cell's features. A QC pseudo-variant row is a copy of a cell under its
     own tag, so a row is identified by the cell *and* its tag: that is what the stages sort on
     and what a split file names.
+
+    Parameters
+    ----------
+    join_keys : list of str or tuple of str
+        The pipeline's cell-identity columns.
+
+    Returns
+    -------
+    list of str
+        ``join_keys`` in order, with ``meta_variant_tag`` appended unless already present.
     """
     keys = list(join_keys)
     if META_VARIANT_TAG_COL not in keys:
@@ -199,8 +226,24 @@ class CombatInput(AppConfig):
 
 
 def read_batches(cfg: CombatInput) -> dict[str, list[pl.DataFrame]]:
-    """``cfg.input_files`` grouped by experiment (in first-seen order), checking the two
-    lists line up."""
+    """
+    Read ``cfg.input_files`` and group the tables by experiment.
+
+    Parameters
+    ----------
+    cfg : CombatInput
+        Supplies ``input_files`` and ``batch_names``, which must have equal length.
+
+    Returns
+    -------
+    dict of str to list of polars.DataFrame
+        Experiment name to its tables, in first-seen experiment order and file order.
+
+    Raises
+    ------
+    ValueError
+        If ``input_files`` and ``batch_names`` differ in length.
+    """
     if len(cfg.input_files) != len(cfg.batch_names):
         raise ValueError(
             f"{len(cfg.input_files)} input_files but {len(cfg.batch_names)} batch_names"
@@ -212,7 +255,21 @@ def read_batches(cfg: CombatInput) -> dict[str, list[pl.DataFrame]]:
 
 
 def prepare_output(cfg: Any, log_name: str) -> None:
-    """Create ``cfg.output_dir`` (stored back as a string) and set up the stage's logging."""
+    """
+    Create ``cfg.output_dir`` and set up the stage's logging.
+
+    Parameters
+    ----------
+    cfg : Any
+        A stage config with ``output_dir`` and the logging fields; ``output_dir`` is
+        replaced in place by its ``str(pathlib.Path(...))`` form.
+    log_name : str
+        Stem of the stage's log file, passed to ``setup_logging``.
+
+    Notes
+    -----
+    Creates the directory (with parents) and configures process-wide logging.
+    """
     output_dir = pathlib.Path(cfg.output_dir)
     output_dir.mkdir(parents=True, exist_ok=True)
     cfg.output_dir = str(output_dir)
@@ -221,9 +278,25 @@ def prepare_output(cfg: Any, log_name: str) -> None:
 
 def stage_main(name: str, node: type, run: Callable[[Any], None]) -> Callable[[], None]:
     """
-    The Hydra entry point of a stage: registers ``node`` (the stage's config dataclass) as
-    ``name`` and returns a ``main()`` that resolves the command-line overrides, prepares the
-    output directory and logging (:func:`prepare_output`) and calls ``run(cfg)``.
+    Build the Hydra entry point of a stage.
+
+    Registers ``node`` as ``name`` in Hydra's ``ConfigStore`` and returns a ``main()`` that
+    resolves the command-line overrides, prepares the output directory and logging
+    (:func:`prepare_output`) and calls ``run(cfg)``.
+
+    Parameters
+    ----------
+    name : str
+        The config name, ``"<stage>_main"``; the log name is ``name`` without ``_main``.
+    node : type
+        The stage's config dataclass.
+    run : callable
+        Called with the config object (``node`` instance) after output preparation.
+
+    Returns
+    -------
+    callable
+        The zero-argument ``main()`` to call under ``if __name__ == "__main__"``.
 
     A stage module ends with::
 

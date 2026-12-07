@@ -564,11 +564,6 @@ def test_ovwt_scores_every_variant_against_wildtype(pipeline_outputs):
     assert not (exp_dir / "ovwt_batchwise" / "batch1" / "cell_scores.parquet").exists()
 
 
-# ---------------------------------------------------------------------------
-# Feature selection + passthrough aggregates (cellDINO track)
-# ---------------------------------------------------------------------------
-
-
 def test_feature_selection_outputs_exist(pipeline_outputs):
     """Every stage of GENERATE_SPLIT -> ... -> FINALIZE_FEATURE_SELECT
     produced its file, at the fan-out the workflow declares
@@ -830,11 +825,6 @@ def test_fails_fast_when_a_wells_file_is_missing(tmp_path):
     )
     assert result.returncode != 0
     assert "well1.csv" in result.stderr + result.stdout
-
-
-# ---------------------------------------------------------------------------
-# CellProfiler-feature track (BUILD_CP_FEATURES onward)
-# ---------------------------------------------------------------------------
 
 
 def test_cp_features_produced(pipeline_outputs):

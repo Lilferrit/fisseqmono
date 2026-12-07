@@ -89,11 +89,6 @@ def run(tmp_path, **overrides) -> pl.DataFrame:
     return pl.read_parquet(tmp_path / "out" / f"{prefix}{cfg.output_name}.parquet")
 
 
-# ---------------------------------------------------------------------------
-# config
-# ---------------------------------------------------------------------------
-
-
 def test_config_defaults() -> None:
     cfg = OmegaConf.structured(m.AggregateConfig)
     assert cfg.feature_chunk_size == m.DEFAULT_FEATURE_CHUNK_SIZE
@@ -120,11 +115,6 @@ def test_config_accepts_null_feature_chunk_size() -> None:
     assert cfg.feature_chunk_size is None
 
 
-# ---------------------------------------------------------------------------
-# feature_chunk_size
-# ---------------------------------------------------------------------------
-
-
 @pytest.mark.parametrize("chunk_size", [1, None])
 def test_main_forwards_feature_chunk_size(tmp_path, chunk_size) -> None:
     """The Nextflow processes set this per run; it has to reach aggregate_cells()."""
@@ -144,11 +134,6 @@ def test_main_output_identical_across_feature_chunk_sizes(tmp_path) -> None:
         for chunk_size in (1, 2, 64, None)
     ]
     assert all(results[0].equals(r) for r in results[1:])
-
-
-# ---------------------------------------------------------------------------
-# output
-# ---------------------------------------------------------------------------
 
 
 def test_main_output_has_only_label_and_stat_columns(tmp_path) -> None:
@@ -239,11 +224,6 @@ def test_main_output_name_naming(tmp_path) -> None:
     assert [p.name for p in (tmp_path / "out").glob("*.parquet")] == ["mean.parquet"]
 
 
-# ---------------------------------------------------------------------------
-# downsample_wt
-# ---------------------------------------------------------------------------
-
-
 def write_downsample_input(tmp_path) -> None:
     """20 control rows with distinct f1 values, plus one variant group."""
     write_inputs(
@@ -301,10 +281,6 @@ def test_main_invalid_downsample_wt_raises(tmp_path, downsample_wt) -> None:
         run(tmp_path, downsample_wt=downsample_wt)
 
 
-# ---------------------------------------------------------------------------
-# normalize_to_synonymous
-# ---------------------------------------------------------------------------
-
 # Per-variant f1 means: A1A/A2A/A3A are the synonymous baseline, "A3A:tag" is
 # a tagged duplicate of a synonymous label (never a control), A1B is missense.
 _SYN_F1 = {"A1A": 1.0, "A2A": 2.0, "A3A": 6.0, "A3A:tag": 100.0, "A1B": 10.0}
@@ -358,11 +334,6 @@ def test_main_normalize_keeps_output_lean(tmp_path) -> None:
 def test_main_normalize_zero_variance_feature_is_null(tmp_path) -> None:
     result = _run_syn(tmp_path, normalize=True)
     assert result["f2_mean"].null_count() == result.height
-
-
-# ---------------------------------------------------------------------------
-# the normalizer and feature_selector
-# ---------------------------------------------------------------------------
 
 
 def test_main_applies_the_normalizer(tmp_path) -> None:

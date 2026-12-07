@@ -4,10 +4,8 @@ The workflow's first task (``PLAN_EXPERIMENTS``, ``modules/local/
 plan_experiments``) runs this module's :func:`main` over the run's params,
 serialized to JSON, and gets back one plan per experiment: its wells and
 BUILD_CELL_TABLE's Hydra override string, already rendered. Keeping
-validation and routing here rather than in ``workflows/embeddings.nf``'s
-Groovy makes it ordinary, unit-testable Python, and running it as a task
-(rather than at workflow parse time) means it runs inside the pipeline image
-like everything else.
+validation and routing here rather than in Groovy keeps it unit-testable, and running it as
+a task (not at workflow parse time) runs it inside the pipeline image.
 
 An experiment is a ``batch_stem`` and its ``wells:``, each well a
 ``celltable`` (starcall's ``cells_full.csv`` for it) and a ``celldataset``
@@ -83,13 +81,12 @@ REMOVED_EXPERIMENT_FIELDS = {
     "shard_size": "starcall-workflow shards the cell dataset",
 }
 
-#: Global parameters that no longer do anything, and why. Each is warned
-#: about when set.
 _MIN_CORRELATION_REMOVED = (
     "the pipeline reports each feature's median_r and applies no threshold; pass "
     "--min-correlation to fisseqborn-global (or Blocklists.rethreshold)"
 )
 
+#: Global parameters that no longer do anything, and why. Each is warned about when set.
 REMOVED_PARAMS = {
     **dict.fromkeys(
         (
@@ -119,9 +116,9 @@ def validate_config(config: Mapping[str, Any]) -> List[Dict[str, Any]]:
     """
     Validate a loaded ``params.yaml`` and return its ``experiments`` list.
 
-    Fails fast with a specific message for every required-with-no-default
-    param, rather than letting a missing-key error surface deep inside a
-    task.
+    Fails fast with a specific message for each required param with no default, instead
+    of a missing-key error deep inside a task. Removed and renamed params only log a
+    warning.
 
     Parameters
     ----------
@@ -256,13 +253,8 @@ def _validate_aggregate_methods(config: Mapping[str, Any]) -> None:
     """
     Check both aggregator lists name real aggregators and stay disjoint.
 
-    Validated here, up front, rather than being left to each stage's own
-    Hydra config: the method names are interpolated straight into task
-    scripts and publish paths, so a bad entry otherwise surfaces as a
-    shell-level failure deep in the fan-out long before any Python
-    validation could fire. This is the
-    Python counterpart of the ``aggregatorKeys()`` check
-    fisseq-data-pipeline does in Groovy.
+    The names are interpolated into task scripts and publish paths, so a bad entry would
+    otherwise fail at the shell level deep in the fan-out, before any Python validation.
     """
     from fisseq_common.stages.aggregate import _AGGREGATORS
 
@@ -349,7 +341,8 @@ def _warn_removed_experiment_fields(i: int, entry: Mapping[str, Any]) -> None:
 
 def _warn_removed_global_params(config: Mapping[str, Any]) -> None:
     """Warn about each set parameter of the removed global stages: the pipeline no longer
-    aggregates across experiments; ``fisseqborn-global`` does."""
+    aggregates across experiments; ``fisseqborn-global`` does.
+    """
     for key, option in REMOVED_GLOBAL_PARAMS.items():
         if config.get(key) is not None:
             logging.warning(
@@ -391,12 +384,9 @@ def _validate_ovwt(config: Mapping[str, Any]) -> None:
     Check ``ovwt_cv_mode`` and ``ovwt_n_folds``, mirroring
     :func:`fisseq_common.stages.ovwt.ovwt_batchwise`'s own guards.
 
-    Both OVWT tasks carry ``errorStrategy 'ignore'``, so a bad value caught
-    only inside ``ovwt_batchwise`` would silently drop every experiment's
-    scores; checking here fails the run before any task is submitted. The
-    Python counterpart of the ``ovwtCvModes()``/``ovwtNFolds()`` checks
-    fisseq-data-pipeline does in Groovy -- reading ``CV_MODES`` directly, so
-    there is no second copy to drift.
+    Both OVWT tasks carry ``errorStrategy 'ignore'``, so a bad value caught only inside
+    ``ovwt_batchwise`` would silently drop every experiment's scores; checking here fails
+    the run before any task is submitted.
 
     ``ovwt_n_folds`` may arrive as a string from a command-line override
     (``--ovwt_n_folds null``), so ``"null"``/blank and digit strings are
@@ -431,7 +421,8 @@ def _validate_ovwt(config: Mapping[str, Any]) -> None:
 
 def _validate_publish_mode(config: Mapping[str, Any]) -> None:
     """``publish_mode`` is every publishDir's ``mode``. Unset, Nextflow would
-    publish symlinks into ``work/``, which break once ``work/`` is cleaned."""
+    publish symlinks into ``work/``, which break once ``work/`` is cleaned.
+    """
     mode = config.get("publish_mode")
     if mode not in ("link", "copy"):
         raise ValueError(f"publish_mode must be 'link' or 'copy', got {mode!r}.")
@@ -442,6 +433,11 @@ def cell_table_overrides(entry: Mapping[str, Any]) -> Dict[str, Any]:
     BUILD_CELL_TABLE's Hydra overrides for one experiment, beyond its wells
     (which the workflow stages and passes itself): ``cp_features`` and
     whichever :data:`CELL_TABLE_FIELDS` the entry sets.
+
+    Parameters
+    ----------
+    entry : Mapping[str, Any]
+        One validated ``experiments:`` entry.
     """
     overrides: Dict[str, Any] = {"cp_features": bool(entry.get("cp_features", False))}
     overrides.update({k: entry[k] for k in sorted(CELL_TABLE_FIELDS) if k in entry})
@@ -451,7 +447,8 @@ def cell_table_overrides(entry: Mapping[str, Any]) -> Dict[str, Any]:
 def _hydra_string(value: str) -> str:
     """``value`` as a single-quoted Hydra string. Hydra unescapes a run of
     backslashes only before a quote or at the end, so only those are
-    doubled: a regex's ``\\d`` reaches the stage as written."""
+    doubled: a regex's ``\\d`` reaches the stage as written.
+    """
     escaped = re.sub(
         r"(\\*)('|$)",
         lambda m: m.group(1) * 2 + ("\\'" if m.group(2) else ""),
@@ -470,6 +467,11 @@ def hydra_overrides(mapping: Mapping[str, Any]) -> str:
     then for the shell. Lists become Hydra's bracket syntax; booleans are
     lowercased to match YAML/Hydra spelling (Python's ``True`` is not a valid
     Hydra boolean), and ``None`` is ``null``.
+
+    Parameters
+    ----------
+    mapping : Mapping[str, Any]
+        Override names to values.
 
     Examples
     --------
@@ -496,6 +498,16 @@ def hydra_overrides(mapping: Mapping[str, Any]) -> str:
 def plan_experiments(config: Mapping[str, Any]) -> List[Dict[str, Any]]:
     """
     Validate ``config`` and render each experiment's plan.
+
+    Parameters
+    ----------
+    config : Mapping[str, Any]
+        The run's params, as for :func:`validate_config`.
+
+    Raises
+    ------
+    ValueError
+        Whatever :func:`validate_config` raises.
 
     Returns
     -------
@@ -525,6 +537,17 @@ def main(argv: Optional[Sequence[str]] = None) -> int:
     Reads the run's params as JSON, writes the plan list (see
     :func:`plan_experiments`) as JSON. A validation failure prints just its
     message and exits 1, so it reads cleanly in the Nextflow task log.
+
+    Parameters
+    ----------
+    argv : Sequence[str] or None
+        Command-line arguments (``params_json``, ``output_json``); ``None`` reads
+        ``sys.argv``.
+
+    Returns
+    -------
+    int
+        Exit code: ``0`` on success, ``1`` if validation failed.
     """
     parser = argparse.ArgumentParser(description=__doc__.splitlines()[0])
     parser.add_argument("params_json", help="The run's params, as JSON.")

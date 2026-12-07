@@ -30,6 +30,20 @@ class ClusterSummary(Dataset):
     >>> fb.ClusterMap(summary, row_labels="label",
     ...               groups=[summary.group("domain", "Share of domain", palette="tab10")])
 
+    Parameters
+    ----------
+    data : pl.DataFrame | pl.LazyFrame | Dataset
+        The summary frame, one row per cluster.
+    by, count_col, label_col : str
+        The cluster id, count and label columns.
+    share_columns : Mapping[str, Sequence[str]] | None
+        Per share block, its level columns in order; ``None`` for no share blocks.
+    counts : pl.LazyFrame | None
+        Per-cluster level counts before normalization, used to compute `totals`; without
+        it `totals` is empty.
+    variant_col : str
+        Variant-identifier column, passed to `Dataset`.
+
     Attributes
     ----------
     by, count_col, label_col : str
@@ -63,7 +77,18 @@ class ClusterSummary(Dataset):
         return self.share_columns[key]
 
     def shares(self, key: str) -> list[str]:
-        """The level columns of share block ``key``, in order."""
+        """The level columns of share block ``key``, in order.
+
+        Parameters
+        ----------
+        key : str
+            Share block name.
+
+        Raises
+        ------
+        KeyError
+            If there is no such block.
+        """
         return list(self._block(key))
 
     @property
@@ -91,9 +116,22 @@ class ClusterSummary(Dataset):
     ) -> "FeatureGroup":
         """A `FeatureGroup` of share block ``key``, titled ``name`` (default ``key``).
 
-        Features are labelled ``"<level> (n=<total>)"`` and ``vmin`` defaults to 0;
-        ``group_kw`` (e.g. ``palette``, ``annot``, ``cluster``) is passed to
-        `FeatureGroup` and wins over both.
+        Features are labelled ``"<level> (n=<total>)"`` and ``vmin`` defaults to 0.
+
+        Parameters
+        ----------
+        key : str
+            Share block name.
+        name : str | None, default None
+            Group title; ``None`` uses ``key``.
+        **group_kw
+            Passed to `FeatureGroup` (e.g. ``palette``, ``annot``, ``cluster``); wins
+            over the label and ``vmin`` defaults.
+
+        Raises
+        ------
+        KeyError
+            If there is no such block.
         """
         from .clustermap import FeatureGroup
 
@@ -119,7 +157,7 @@ def cluster_summary(
     count_col: str = "n",
     label_col: str = "label",
 ) -> ClusterSummary:
-    """See `Dataset.cluster_summary`."""
+    """Summarize ``dataset`` per cluster; see `Dataset.cluster_summary` for the parameters."""
     columns = dataset.columns
     schema = pl.DataFrame(schema=dataset.schema)
     median_names = (

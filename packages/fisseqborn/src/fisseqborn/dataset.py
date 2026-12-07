@@ -49,6 +49,23 @@ def _need_gene(gene: "genes.Gene | str | None", what: str) -> "genes.Gene":
 class Dataset:
     """A lazily evaluated polars frame with chainable transforms and variant annotations.
 
+    Attributes
+    ----------
+    variant_col : str
+        Column of variant labels the annotation methods read.
+    calibration : Calibration | None
+        The `Calibration` set by `excalibr` or `apply_calibration`; carried along by
+        chained calls.
+    annotations : Mapping[str, Mapping[str, Any]]
+        Settings of the `gnomad`, `clinvar` and `alphamissense` calls so far, by method name.
+
+    Raises
+    ------
+    TypeError
+        If ``data`` is not a DataFrame, LazyFrame or `Dataset`.
+
+    Examples
+    --------
     >>> ds = (fb.Dataset.read("profiles.parquet")
     ...         .variant_type()
     ...         .domain()
@@ -63,10 +80,7 @@ class Dataset:
         Column holding variant labels such as ``"A12V"``, used by the annotation methods.
     """
 
-    #: The `Calibration` set by `excalibr` or `apply_calibration` (else ``None``).
     calibration: "Calibration | None" = None
-    #: The settings of `gnomad`, `clinvar` and `alphamissense` (source, release, filters), by method, as
-    #: recorded in a `Calibration`'s ``settings``.
     annotations: Mapping[str, Mapping[str, Any]] = MappingProxyType({})
 
     def __init__(
@@ -96,12 +110,33 @@ class Dataset:
         refresh: bool = False,
         **kw: Any,
     ) -> Self:
-        """Lazily read a parquet file (or glob). ``kw`` is passed to the constructor.
+        """Lazily read a parquet file (or glob).
 
         ``path`` can also be a single remote file, ``"user@host:/path/file.parquet"``. It is
         copied with scp into ``cache`` (``<cache>/remote/<host>/<path>``; ``True`` for the
         user cache directory; default: a temporary directory kept for the session) unless
         it is already there and ``refresh`` is false.
+
+        Parameters
+        ----------
+        path : str | PathLike
+            Local parquet file or glob, or one remote file as ``"[user@]host:path"``.
+        cache : bool | str | PathLike
+            Where remote files are kept; only valid for a remote ``path``.
+        refresh : bool
+            Copy a remote file again even if it is already in ``cache``.
+        **kw
+            Constructor arguments, e.g. ``variant_col``.
+
+        Returns
+        -------
+        Dataset
+            Nothing is read until the data is needed.
+
+        Raises
+        ------
+        ValueError
+            If ``cache`` is given for a local ``path``, or a remote ``path`` is a glob.
         """
         spec = _remote.parse(path)
         if spec is None:
@@ -121,8 +156,6 @@ class Dataset:
         )
         return cls(pl.scan_parquet(file), **kw)
 
-    # ----- chaining -------------------------------------------------------------------
-
     def _replace(self, data: pl.LazyFrame | pl.DataFrame) -> Self:
         new = copy.copy(self)
         new._lf = data.lazy()
@@ -138,36 +171,140 @@ class Dataset:
         *args: Any,
         **kw: Any,
     ) -> Self:
-        """Apply ``function(lazyframe, *args, **kw)`` and wrap the frame it returns."""
+        """Apply ``function(lazyframe, *args, **kw)`` and wrap the frame it returns.
+
+        Parameters
+        ----------
+        function : Callable
+            Takes the underlying `polars.LazyFrame` first and returns a LazyFrame or DataFrame.
+        *args, **kw
+            Further arguments for ``function``.
+
+        Returns
+        -------
+        Dataset
+            A new dataset; this one is unchanged.
+        """
         return self._replace(function(self._lf, *args, **kw))
 
     def filter(self, *predicates: Any, **constraints: Any) -> Self:
-        """Keep the rows matching ``predicates`` (see `polars.LazyFrame.filter`)."""
+        """Keep the rows matching ``predicates`` (see `polars.LazyFrame.filter`).
+
+        Parameters
+        ----------
+        *predicates
+            Boolean expressions or masks; rows must satisfy all of them.
+        **constraints
+            ``column=value`` equality constraints.
+
+        Returns
+        -------
+        Dataset
+            A new dataset.
+        """
         return self._replace(self._lf.filter(*predicates, **constraints))
 
     def with_columns(self, *exprs: Any, **named_exprs: Any) -> Self:
-        """Add or replace columns (see `polars.LazyFrame.with_columns`)."""
+        """Add or replace columns (see `polars.LazyFrame.with_columns`).
+
+        Parameters
+        ----------
+        *exprs
+            Expressions (or lists of them) giving the new columns.
+        **named_exprs
+            Expressions named by the column they produce.
+
+        Returns
+        -------
+        Dataset
+            A new dataset.
+        """
         return self._replace(self._lf.with_columns(*exprs, **named_exprs))
 
     def select(self, *exprs: Any, **named_exprs: Any) -> Self:
-        """Keep only the given columns or expressions (see `polars.LazyFrame.select`)."""
+        """Keep only the given columns or expressions (see `polars.LazyFrame.select`).
+
+        Parameters
+        ----------
+        *exprs
+            Column names or expressions to keep.
+        **named_exprs
+            Expressions named by the column they produce.
+
+        Returns
+        -------
+        Dataset
+            A new dataset.
+        """
         return self._replace(self._lf.select(*exprs, **named_exprs))
 
     def drop(self, *columns: Any, strict: bool = True) -> Self:
-        """Remove columns (see `polars.LazyFrame.drop`)."""
+        """Remove columns (see `polars.LazyFrame.drop`).
+
+        Parameters
+        ----------
+        *columns
+            Column names or selectors to remove.
+        strict : bool
+            Raise if a named column is missing; otherwise ignore it.
+
+        Returns
+        -------
+        Dataset
+            A new dataset.
+        """
         return self._replace(self._lf.drop(*columns, strict=strict))
 
     def rename(self, mapping: Mapping[str, str]) -> Self:
-        """Rename columns (see `polars.LazyFrame.rename`)."""
+        """Rename columns (see `polars.LazyFrame.rename`).
+
+        Parameters
+        ----------
+        mapping : Mapping[str, str]
+            Old column name to new name.
+
+        Returns
+        -------
+        Dataset
+            A new dataset.
+        """
         return self._replace(self._lf.rename(dict(mapping)))
 
     def sort(self, by: Any, *more_by: Any, **kw: Any) -> Self:
-        """Sort rows (see `polars.LazyFrame.sort`)."""
+        """Sort rows (see `polars.LazyFrame.sort`).
+
+        Parameters
+        ----------
+        by : Any
+            Column name or expression to sort by.
+        *more_by
+            Further sort keys.
+        **kw
+            Other `polars.LazyFrame.sort` arguments, e.g. ``descending``.
+
+        Returns
+        -------
+        Dataset
+            A new dataset.
+        """
         return self._replace(self._lf.sort(by, *more_by, **kw))
 
     def join(self, other: "Dataset | pl.DataFrame | pl.LazyFrame", **kw: Any) -> Self:
-        """Join another dataset or frame. ``on`` defaults to ``variant_col``; see
-        `polars.LazyFrame.join` for the other arguments."""
+        """Join another dataset or frame (see `polars.LazyFrame.join`).
+
+        Parameters
+        ----------
+        other : Dataset | pl.DataFrame | pl.LazyFrame
+            The right-hand side.
+        **kw
+            `polars.LazyFrame.join` arguments, e.g. ``how``. ``on`` defaults to
+            ``variant_col`` when none of ``on`` / ``left_on`` / ``right_on`` is given.
+
+        Returns
+        -------
+        Dataset
+            A new dataset.
+        """
         if not any(k in kw for k in ("on", "left_on", "right_on")):
             kw["on"] = self.variant_col
         return self._replace(self._lf.join(other.lazy(), **kw))
@@ -184,6 +321,25 @@ class Dataset:
         null in its rows and dtypes are widened to a common one. ``calibration`` is kept
         only when every dataset carries the same one, and ``annotations`` only the entries
         every dataset recorded with the same settings (plain frames don't count).
+
+        Parameters
+        ----------
+        *others : Dataset | pl.DataFrame | pl.LazyFrame
+            Inputs to append, in order.
+        how : str
+            `polars.concat` strategy.
+
+        Returns
+        -------
+        Dataset
+            A new dataset; a copy of this one when ``others`` is empty.
+
+        Raises
+        ------
+        ValueError
+            If a `Dataset` in ``others`` has a different ``variant_col``.
+        TypeError
+            If an input is not a dataset or a polars frame.
         """
         datasets = [self]
         for other in others:
@@ -213,8 +369,6 @@ class Dataset:
         }
         return new
 
-    # ----- variant annotations --------------------------------------------------------
-
     def variant_type(
         self,
         *,
@@ -227,6 +381,18 @@ class Dataset:
         "Nonsense", "3nt Deletion", "WT" or "Other". ``control_col`` (skipped when
         ``None``) is ``True`` for synonymous variants without a ``:<tag>`` suffix, the
         pipeline's definition of a control.
+
+        Parameters
+        ----------
+        output_col : str
+            Name of the variant-type column.
+        control_col : str | None
+            Name of the boolean control column; ``None`` to skip it.
+
+        Returns
+        -------
+        Dataset
+            A new dataset with the added columns.
         """
         self._require(self.variant_col)
         variant_type = _variants.variant_type_expr(self.variant_col)
@@ -247,6 +413,18 @@ class Dataset:
         By default the leading position of the first codon is used, so frameshifts,
         deletions and nonsense variants get one too. ``strict=True`` only accepts single
         substitutions such as ``"A12V"``; every other label gets null.
+
+        Parameters
+        ----------
+        strict : bool
+            Accept only single substitutions.
+        output_col : str
+            Name of the (integer) position column.
+
+        Returns
+        -------
+        Dataset
+            A new dataset with the added column.
         """
         self._require(self.variant_col)
         return self.with_columns(
@@ -267,6 +445,26 @@ class Dataset:
         built-in one). One of the two is required. When ranges overlap, the first one
         listed wins. Labels other than single substitutions, and positions outside every
         range, get null.
+
+        Parameters
+        ----------
+        gene : Gene | str | None
+            Gene (or built-in gene name) whose ``domains`` are used when ``regions`` is
+            not given.
+        regions : Mapping[str, tuple[int, int]] | None
+            Region name to inclusive ``(first, last)`` amino-acid positions.
+        output_col : str
+            Name of the region column.
+
+        Returns
+        -------
+        Dataset
+            A new dataset with the added column.
+
+        Raises
+        ------
+        ValueError
+            If neither ``gene`` nor ``regions`` is given, or the gene has no domains.
         """
         self._require(self.variant_col)
         position = _variants.position_expr(self.variant_col, strict=True)
@@ -291,6 +489,28 @@ class Dataset:
         the two is required. A position in the overlap between two tiles gets the first
         one, or both joined by ``","`` with ``allow_multiple=True``. Split the result by
         tile with ``ds.df.partition_by("meta_tile", as_dict=True)``.
+
+        Parameters
+        ----------
+        gene : Gene | str | None
+            Gene (or built-in gene name) whose ``tiles`` are used when ``tiles`` is not
+            given.
+        tiles : Sequence[tuple[str, int, int]] | None
+            ``(name, first, last)`` inclusive amino-acid position ranges.
+        allow_multiple : bool
+            Join the names of every covering tile with ``","`` instead of taking the first.
+        output_col : str
+            Name of the tile column.
+
+        Returns
+        -------
+        Dataset
+            A new dataset with the added column; positions outside every tile are null.
+
+        Raises
+        ------
+        ValueError
+            If neither ``gene`` nor ``tiles`` is given, or the gene has no tiles.
         """
         self._require(self.variant_col)
         position = _variants.position_expr(self.variant_col)
@@ -304,7 +524,8 @@ class Dataset:
 
     def _join_on_key(self, table: pl.LazyFrame, columns: Sequence[str]) -> pl.LazyFrame:
         """Left-join ``table`` (a ``key`` column plus ``columns``) on the key of
-        `variant_col`, replacing any ``columns`` already there."""
+        `variant_col`, replacing any ``columns`` already there.
+        """
         from .calibration import _inputs
 
         return (
@@ -340,12 +561,8 @@ class Dataset:
         """Add gnomAD population data for each single substitution, the gnomAD columns
         `excalibr` needs.
 
-        ``source`` is the gnomAD browser's "Export variants to CSV" for the gene (a path or
-        a frame), or ``None`` to download the variants of ``gene`` (a `genes.Gene` or an
-        HGNC symbol; required for a download) in ``dataset`` from the gnomAD API (one
-        request). Downloads are cached under ``cache`` (``True`` for the user
-        cache directory; ``False`` downloads every time) and fetched again with
-        ``refresh``.
+        Without a ``source``, the gene's variants are downloaded from the gnomAD API (one
+        request).
 
         gnomAD's nucleotide variants are matched by their protein change on the canonical
         transcript (``p.Arg123Trp`` → ``R123W``) and collapsed per amino-acid change. A
@@ -361,6 +578,30 @@ class Dataset:
         - ``meta_gnomad_spliceai_ds_max``: the largest SpliceAI delta score.
         - ``meta_gnomad_clinvar_class``: ``"pathogenic"`` / ``"benign"`` from the browser
           export's ClinVar column (CSV only), used by `excalibr` without `clinvar`.
+
+        Parameters
+        ----------
+        source : str | PathLike | pl.DataFrame | None
+            The gnomAD browser's "Export variants to CSV" for the gene, as a path or a
+            frame; ``None`` downloads the variants instead.
+        gene : Gene | str | None
+            `genes.Gene` or HGNC symbol; required for a download.
+        dataset : str
+            gnomAD dataset id to download from.
+        splice_max : float | None
+            Largest ``spliceai_ds_max`` a counted nucleotide variant may have; ``None``
+            applies no SpliceAI filter.
+        cache : bool | str | PathLike
+            Where downloads are kept (``True``: the user cache directory; ``False``: every
+            call downloads again).
+        refresh : bool
+            Download again even if cached.
+
+        Returns
+        -------
+        Dataset
+            A new dataset with the gnomAD columns; ``annotations["gnomad"]`` records the
+            source and ``splice_max``.
         """
         from .calibration import _inputs
 
@@ -399,15 +640,8 @@ class Dataset:
     ) -> Self:
         """Join ClinVar calls and conditions, and build a combined annotation column.
 
-        ``source`` is the output of bbi-lab/variant-annotation
-        (https://github.com/bbi-lab/variant-annotation) after its ClinVar step: a TSV
-        (or CSV / parquet) path or a frame with ``clinvar.<YYYYMM>.<field>`` columns and
-        the HGVS protein change in ``protein_col`` (``NP_000268.1:p.Arg406Gln``). The
-        latest release in the table is used unless ``release`` (``"YYYYMM"``) picks one.
-        ``None`` downloads the ClinVar variants of ``gene`` (a `genes.Gene` or an HGNC
-        symbol; required then) from the gnomAD API instead (the ClinVar release gnomAD
-        currently mirrors). Downloads are cached under ``cache``
-        (``True`` for the user cache directory) and fetched again with ``refresh``.
+        Without a ``source``, the gene's ClinVar variants are downloaded from the gnomAD
+        API (the ClinVar release gnomAD currently mirrors).
 
         Records with fewer than ``min_stars`` review stars (``clinvar_stars``, else mapped
         from ``review_status``) are ignored entirely; ``None`` keeps every record. The
@@ -433,6 +667,45 @@ class Dataset:
         ``meta_alphamissense_class``, whatever its ClinVar records and ``min_stars``. A
         variant whose nucleotide variants have different scores keeps the highest score
         and its class.
+
+        Parameters
+        ----------
+        source : str | PathLike | pl.DataFrame | pl.LazyFrame | None
+            Output of bbi-lab/variant-annotation (https://github.com/bbi-lab/variant-annotation)
+            after its ClinVar step: a TSV (or CSV / parquet) path or a frame with
+            ``clinvar.<YYYYMM>.<field>`` columns. ``None`` downloads instead.
+        gene : Gene | str | None
+            `genes.Gene` or HGNC symbol; required for a download.
+        protein_col : str
+            Column of ``source`` with the HGVS protein change (``NP_000268.1:p.Arg406Gln``).
+        release : str | None
+            ``"YYYYMM"`` ClinVar release in ``source``; the latest by default.
+        min_stars : int | None
+            Minimum review stars of a record to use; ``None`` keeps every record.
+        conditions : bool
+            Add ``meta_clinvar_conditions`` from NCBI E-utilities.
+        cache : bool | str | PathLike
+            Where downloads (the gnomAD ClinVar variants and the conditions) are kept
+            (``True``: the user cache directory).
+        refresh : bool
+            Download again even if cached.
+        variant_type_col : str
+            Variant-type column (see `variant_type`) used for variants without a
+            pathogenic or uncertain call.
+        output_col : str
+            Name of the combined annotation column.
+
+        Returns
+        -------
+        Dataset
+            A new dataset with the ClinVar columns; ``annotations["clinvar"]`` records the
+            source, release and ``min_stars``.
+
+        Raises
+        ------
+        ValueError
+            If ``variant_col`` or ``variant_type_col`` is missing, or a download has no
+            ``gene``.
         """
         from . import _clinvar_api
         from .calibration import _inputs
@@ -530,6 +803,16 @@ class Dataset:
 
         The UniProt accession, gene and transcript of the export are recorded in
         ``annotations["alphamissense"]``.
+
+        Parameters
+        ----------
+        source : str | PathLike | pl.DataFrame | pl.LazyFrame
+            The AlphaMissense web search TSV export, as a path or a frame.
+
+        Returns
+        -------
+        Dataset
+            A new dataset with the AlphaMissense (and REVEL) columns.
         """
         from .calibration import _inputs
 
@@ -544,8 +827,6 @@ class Dataset:
         return self._annotated(
             self._join_on_key(table.lazy(), columns), "alphamissense", settings
         )
-
-    # ----- calibration ----------------------------------------------------------------
 
     def excalibr(
         self,
@@ -662,15 +943,28 @@ class Dataset:
         *,
         prefix: str = "meta_excalibr",
     ) -> Self:
-        """Score ``score`` with a fitted `Calibration` (or a path to one saved with
-        `Calibration.to_json`) without refitting. Adds ``<prefix>_lr``,
-        ``<prefix>_posterior`` and ``<prefix>_points``; ``score`` defaults to the column
-        the calibration was fit on. Eager, like `excalibr`."""
+        """Score ``score`` with a fitted `Calibration` without refitting.
+
+        Adds ``<prefix>_lr``, ``<prefix>_posterior`` and ``<prefix>_points``. Eager, like
+        `excalibr`.
+
+        Parameters
+        ----------
+        calibration : Calibration | str | PathLike
+            A fitted calibration, or a path to one saved with `Calibration.to_json`.
+        score : str | None
+            Numeric score column; defaults to the column the calibration was fit on.
+        prefix : str
+            Prefix of the added columns.
+
+        Returns
+        -------
+        Dataset
+            A new, collected dataset with ``calibration`` set.
+        """
         from .calibration._dataset import apply_calibration
 
         return apply_calibration(self, calibration, score, prefix=prefix)
-
-    # ----- summaries ------------------------------------------------------------------
 
     def cluster_summary(
         self,
@@ -719,6 +1013,7 @@ class Dataset:
             For column share blocks, fix the levels (and their order) instead of reading
             them from the data; levels with no variants are kept (their share is NaN).
         control_col : str, default "meta_is_control"
+            Boolean column flagging the control rows used as the z-score reference.
         count_col : str, default "n"
             Number of rows per cluster.
         label_col : str, default "label"
@@ -745,8 +1040,6 @@ class Dataset:
             label_col=label_col,
         )
 
-    # ----- materializing --------------------------------------------------------------
-
     @property
     def df(self) -> pl.DataFrame:
         """The collected DataFrame (computed once per dataset, then reused)."""
@@ -755,7 +1048,7 @@ class Dataset:
         return self._df
 
     def collect(self) -> pl.DataFrame:
-        """Same as `df`."""
+        """The collected DataFrame; same as `df`."""
         return self.df
 
     def lazy(self) -> pl.LazyFrame:
@@ -764,10 +1057,12 @@ class Dataset:
 
     @property
     def schema(self) -> pl.Schema:
+        """The column names and dtypes, without collecting the data."""
         return self._lf.collect_schema()
 
     @property
     def columns(self) -> list[str]:
+        """The column names, without collecting the data."""
         return self.schema.names()
 
     @property
@@ -781,7 +1076,20 @@ class Dataset:
         return [c for c in self.columns if c.startswith(_META)]
 
     def save(self, path: str | PathLike, **write_kw: Any) -> Self:
-        """Write the data to a parquet file, creating parent directories."""
+        """Write the data to a parquet file, creating parent directories.
+
+        Parameters
+        ----------
+        path : str | PathLike
+            Output file.
+        **write_kw
+            Arguments for `polars.DataFrame.write_parquet`.
+
+        Returns
+        -------
+        Dataset
+            This dataset, so calls can be chained.
+        """
         path = pathlib.Path(path)
         path.parent.mkdir(parents=True, exist_ok=True)
         self.df.write_parquet(path, **write_kw)

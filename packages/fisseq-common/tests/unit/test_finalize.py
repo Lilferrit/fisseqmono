@@ -18,11 +18,6 @@ from fisseq_common.schema import IMPACT_SCORE_COL, META_BARCODE_COL, META_BATCH_
 LABEL = "meta_aa_changes"
 
 
-# ---------------------------------------------------------------------------
-# join_passthrough
-# ---------------------------------------------------------------------------
-
-
 def _aggregate() -> pl.DataFrame:
     return pl.DataFrame(
         {
@@ -71,11 +66,6 @@ def test_passthrough_column_collision_raises(tmp_path: Path) -> None:
         m.join_passthrough(_aggregate(), f"{d}/*.parquet", LABEL)
 
 
-# ---------------------------------------------------------------------------
-# join_feature_type_files
-# ---------------------------------------------------------------------------
-
-
 def _write(tmp_path: Path, name: str, df: pl.DataFrame) -> str:
     path = tmp_path / name
     df.write_parquet(path)
@@ -108,11 +98,6 @@ def test_join_feature_type_files_joins_on_label_column(tmp_path: Path) -> None:
     row_a = result.filter(pl.col(LABEL) == "A")
     assert row_a["f1_mean"][0] == 1.0
     assert row_a["f1_std"][0] == 0.1
-
-
-# ---------------------------------------------------------------------------
-# The entry point
-# ---------------------------------------------------------------------------
 
 
 def write_filtered_keys(tmp_path: Path) -> None:

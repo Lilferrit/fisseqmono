@@ -7,9 +7,6 @@ per-experiment ``cp_features.parquet`` -- the CellProfiler-feature analog of
 EMBED_CELLS' ``embeddings.parquet``, and the input to FILTER_CP_FEATURES.
 Its ``meta_*`` columns are the same six BUILD_CELL_METADATA writes
 (``utils.cell_table.cell_metadata_exprs``), ``meta_batch`` included.
-
-BUILD_CELL_TABLE is the only stage that reads starcall's cell table CSVs; it
-reads their feature columns only for an experiment with ``cp_features: true``.
 """
 
 import dataclasses
@@ -33,9 +30,7 @@ class CpFeaturesConfig(AppConfig):
     """
     Hydra structured configuration for BUILD_CP_FEATURES.
 
-    Extends AppConfig (output_dir, output_root, log_level, random_seed);
-    BUILD_CP_FEATURES' own logic doesn't consume random_seed itself, but
-    every stage config inherits it uniformly.
+    ``random_seed`` (inherited from AppConfig) is unused by this stage.
 
     Attributes
     ----------
@@ -45,8 +40,7 @@ class CpFeaturesConfig(AppConfig):
         columns.
     batch_stem : str
         This experiment's identifier, written into every row as
-        meta_batch -- one BUILD_CP_FEATURES run covers exactly one
-        experiment, matching BUILD_CELL_METADATA's convention.
+        ``meta_batch``; one run covers exactly one experiment.
     """
 
     cell_table: str = MISSING
@@ -96,21 +90,15 @@ _cs.store(name="cp_features_main", node=CpFeaturesConfig)
 @hydra.main(version_base=None, config_path=None, config_name="cp_features_main")
 def main(cfg: DictConfig) -> None:
     """
-    Hydra entry point: build one experiment's CellProfiler-feature table.
+    Build one experiment's CellProfiler-feature table with :func:`build_cp_features`.
 
-    Steps
-    -----
-    1. Create ``output_dir``.
-    2. Read ``cell_table`` and select this
-       experiment's CellProfiler feature columns via :func:`build_cp_features`.
-    3. Write ``{prefix}cp_features.parquet`` to ``output_dir``.
+    Writes ``{prefix}cp_features.parquet`` to ``output_dir``, where ``prefix`` is
+    ``{output_root}.`` when ``output_root`` is set, otherwise empty.
 
-    Output file
-    ------------
-    - ``{prefix}cp_features.parquet``
-
-    where ``prefix`` is ``{output_root}.`` when ``output_root`` is set,
-    otherwise empty.
+    Parameters
+    ----------
+    cfg : DictConfig
+        Hydra config for :class:`CpFeaturesConfig`.
 
     Configuration
     -------------

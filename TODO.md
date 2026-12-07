@@ -6,10 +6,6 @@ Goal: the only cells × features table on disk is the one the ingest stage write
 stage writes keys (row identity + `meta_*`), fitted parameters or per-variant tables, and
 rebuilds the normalized cells on demand (`fisseq_common.stages.filter.load_cells`).
 
-Already done: NORMALIZE writes only `filtered_keys.parquet` and `normalizer.parquet`
-(per-feature mean/std), and the embeddings track's QC_FILTER reads the meta-only
-`metadata.parquet`.
-
 Each item changes published outputs: regenerate `tests/reference/` and add a
 `docs/diff-reports/` entry showing the aggregates, OvWT `results.parquet` and `output.parquet`
 are unchanged.
@@ -54,7 +50,7 @@ row for every pseudo-variant.
 
 ### 3. OvWT `models.pkl`
 
-`cell_scores.parquet` is gone (report 15); `models.pkl` holds variants × folds boosters.
+`models.pkl` holds variants × folds boosters.
 
 - [ ] Maybe: a `params.ovwt_save_models` gate for `models.pkl`.
 

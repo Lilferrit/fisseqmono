@@ -44,7 +44,8 @@ Patterns = str | re.Pattern[str] | Sequence[str | re.Pattern[str]]
 
 def matches(name: str, patterns: Patterns) -> bool:
     """Whether ``name`` matches any of ``patterns``: strings are ``fnmatch`` globs over
-    the whole name, compiled `re.Pattern` objects are searched for anywhere in it."""
+    the whole name, compiled `re.Pattern` objects are searched for anywhere in it.
+    """
     if isinstance(patterns, (str, re.Pattern)):
         patterns = [patterns]
     return any(
@@ -63,7 +64,8 @@ def select_batches(
 ) -> list[str]:
     """Batch names from those ``found`` in ``where``: all of them in natural order (T2 <
     T10), or ``batches`` in that order (a missing one raises `FileNotFoundError`), minus
-    those matching ``exclude`` (see `matches`; excluding every batch raises `ValueError`)."""
+    those matching ``exclude`` (see `matches`; excluding every batch raises `ValueError`).
+    """
     if batches is None:
         names = sorted(found, key=_data._natural_key)
         if not names:
@@ -103,7 +105,8 @@ def resolve_layout(
     ``track``); or, for ``None``, the one `fisseq_common.layout.detect_from_names` finds
     among the run's ``top_level`` directory names. A run with neither pipeline's marker
     directories (e.g. only ``feature_select_batchwise/`` and ``ovwt_batchwise/`` copied out)
-    is read as a data-pipeline run."""
+    is read as a data-pipeline run.
+    """
     if isinstance(spec, PipelineLayout):
         return spec
     if spec == "data":
@@ -125,7 +128,8 @@ def resolve_layout(
 
 class Source:
     """Where a run's files come from: a local directory, or a remote one mirrored file by
-    file into a local download directory (``root``), and the run's `PipelineLayout`."""
+    file into a local download directory (``root``), and the run's `PipelineLayout`.
+    """
 
     def __init__(
         self,
@@ -163,7 +167,8 @@ class Source:
 
     def with_layout(self, layout: PipelineLayout) -> "Source":
         """The same run read through another layout (e.g. the embeddings pipeline's other
-        track), sharing this one's remote listing."""
+        track), sharing this one's remote listing.
+        """
         other = Source(self.root, self.remote, layout)
         other._remote_dirs = self._remote_dirs
         return other
@@ -178,7 +183,8 @@ class Source:
     def _remote_listing(self) -> list[str]:
         """A remote run's directories two levels deep (``<stage>`` and
         ``<stage>/<batch>``), listed once with one ``ssh ls``: enough to detect the layout
-        and list every stage's batches."""
+        and list every stage's batches.
+        """
         if self._remote_dirs is None:
             assert self.remote is not None
             try:
@@ -196,7 +202,8 @@ class Source:
     ) -> list[str]:
         """The batch names of ``stage`` (``"feature_select"``, ``"ovwt"``, ...; see
         `fisseq_common.layout.Stage` and `select_batches`). A remote run is listed once, with
-        one ``ssh ls`` (`_remote_listing`); nothing is downloaded."""
+        one ``ssh ls`` (`_remote_listing`); nothing is downloaded.
+        """
         stage_dir = self.layout.stage_dir(stage)
         if self.remote is None:
             return [d.name for d in batch_dirs(self.root, stage_dir, batches, exclude)]
@@ -227,7 +234,8 @@ class Source:
 
     def files(self, rel_paths: Sequence[str]) -> list[pathlib.Path]:
         """Local paths of these files (relative to the run), downloading the missing ones
-        of a remote run first, all at once."""
+        of a remote run first, all at once.
+        """
         if self.remote is None:
             return [self.root / rel for rel in rel_paths]
         return self.remote.fetch(rel_paths)

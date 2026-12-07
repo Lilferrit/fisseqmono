@@ -51,9 +51,6 @@ _OMNIBUS_METADATA_KEY = b"fisseqborn.batch_omnibus_test"
 _CHUNK = 256
 
 
-# ----- the statistics ----------------------------------------------------------------------
-
-
 def _blocked_f(ss_e: np.ndarray, ss_t: float, ss_v: float, n: int) -> np.ndarray:
     """F of the experiment factor in the variant-blocked design, for each ``ss_e``."""
     ss_r = ss_t - ss_v - ss_e
@@ -148,7 +145,8 @@ def _ss_within_distances(
     d2: np.ndarray, labels: np.ndarray, counts: np.ndarray
 ) -> float:
     """Within-level sum of squares from the squared distances ``d2``:
-    ``Σ_g 1_gᵀD²1_g / 2n_g``."""
+    ``Σ_g 1_gᵀD²1_g / 2n_g``.
+    """
     z = np.zeros((len(labels), len(counts)))
     z[np.arange(len(labels)), labels] = 1.0
     return float(((z * (d2 @ z)).sum(axis=0) / (2 * counts)).sum())
@@ -188,9 +186,6 @@ def _omnibus_row(
     }
 
 
-# ----- the result --------------------------------------------------------------------------
-
-
 @dataclasses.dataclass(frozen=True, eq=False)
 class BatchTestMatrix:
     """F and p of a test between every pair of batches, from `permanova` or `anova` (or
@@ -218,8 +213,6 @@ class BatchTestMatrix:
     n_shared: np.ndarray
     test: Test
     params: dict[str, Any] = dataclasses.field(default_factory=dict)
-
-    # ----- computing -----------------------------------------------------------------
 
     @classmethod
     def permanova(
@@ -255,6 +248,40 @@ class BatchTestMatrix:
         swaps of A and B within variants; each pair draws from its own stream of
         ``seed``, so the result doesn't depend on ``n_jobs`` (pairs run in parallel with
         joblib).
+
+        Parameters
+        ----------
+        data : Profiles | pl.DataFrame
+            One row per ``(batch, label)`` with the profile features.
+        batch : str | None
+            Batch column; defaults as described above.
+        label : str | None
+            Column matched between batches (the variant); defaults as above.
+        features : Sequence[str] | None
+            Feature columns of the profile; defaults as above.
+        metric : str | Metric
+            Any `fisseqborn.metrics` metric.
+        sqrt : bool | None
+            Take the square root of the distances; ``None`` chooses as described above.
+        min_shared : int
+            Fewest shared variants for a pair to be tested.
+        permutations : int
+            Random swaps per pair; the smallest possible p-value is ``1 / (1 + permutations)``.
+        seed : int
+            Seed of the permutation streams.
+        n_jobs : int
+            Parallel workers (joblib; -1 is every core).
+
+        Returns
+        -------
+        BatchTestMatrix
+            With ``test="permanova"``.
+
+        Raises
+        ------
+        ValueError
+            If there are no feature columns, a column is missing from ``data``, or
+            ``(batch, label)`` repeats.
         """
         from joblib import Parallel, delayed
 
@@ -352,7 +379,33 @@ class BatchTestMatrix:
         (one row per ``(batch, label)``, as `BatchCorrelationHeatmap`). Each pair uses the
         labels where both batches' scores are finite; F is the paired t², and p comes
         from the F distribution on 1 and n - 1 degrees of freedom. Duplicate
-        ``(batch, label)`` rows are an error unless ``aggregate`` is given."""
+        ``(batch, label)`` rows are an error unless ``aggregate`` is given.
+
+        Parameters
+        ----------
+        data : pl.DataFrame
+            Long form, one row per ``(batch, label)``.
+        batch : str
+            Batch column.
+        label : str
+            Column matched between batches (the variant).
+        score : str
+            Numeric column to compare.
+        min_shared : int
+            Fewest shared labels for a pair to be tested.
+        aggregate : str | None
+            polars aggregation for duplicate ``(batch, label)`` rows.
+
+        Returns
+        -------
+        BatchTestMatrix
+            With ``test="anova"``.
+
+        Raises
+        ------
+        ValueError
+            If a column is missing, or ``(batch, label)`` repeats without ``aggregate``.
+        """
         df = _data.as_frame(data)
         _data.require_columns(df, batch, label, score)
         check_unique(df, batch, label, aggregate)
@@ -376,11 +429,25 @@ class BatchTestMatrix:
         }
         return cls(batches, f, p, n_shared, "anova", params)
 
-    # ----- views ---------------------------------------------------------------------
-
     def matrix(self, value: Value = "f") -> MetricMatrix:
         """``value`` (``"f"``, ``"p"`` or ``"-log10p"``) as a symmetric `MetricMatrix`
-        over the batches, with ``n_shared``; draw it with `Heatmap.from_matrix`."""
+        over the batches, with ``n_shared``; draw it with `Heatmap.from_matrix`.
+
+        Parameters
+        ----------
+        value : {"f", "p", "-log10p"}
+            Which statistic to return; ``"-log10p"`` is infinite where ``p`` is 0.
+
+        Returns
+        -------
+        MetricMatrix
+            Rows and columns are `batches`.
+
+        Raises
+        ------
+        ValueError
+            If ``value`` is not allowed.
+        """
         stat = "pseudo-F" if self.test == "permanova" else "F"
         if value == "f":
             values = self.f
@@ -408,7 +475,13 @@ class BatchTestMatrix:
 
     def pairs(self) -> pl.DataFrame:
         """One row per unordered batch pair (including each batch with itself):
-        ``batch_a, batch_b, f, p, n_shared``."""
+        ``batch_a, batch_b, f, p, n_shared``.
+
+        Returns
+        -------
+        pl.DataFrame
+            Pairs in `batches` order, ``batch_a`` first.
+        """
         cells = list(combinations_with_replacement(range(len(self.batches)), 2))
         return pl.DataFrame(
             {
@@ -427,11 +500,20 @@ class BatchTestMatrix:
             },
         )
 
-    # ----- saving --------------------------------------------------------------------
-
     def save(self, path: str | PathLike) -> Self:
         """Write `pairs` to parquet, with the test and its parameters in the file's
-        metadata so `load` restores the whole result. Returns the result."""
+        metadata so `load` restores the whole result.
+
+        Parameters
+        ----------
+        path : str | PathLike
+            Output file; parent directories are created.
+
+        Returns
+        -------
+        BatchTestMatrix
+            This result.
+        """
         table = self.pairs().to_arrow()
         meta = {"test": self.test, "batches": self.batches, "params": self.params}
         table = table.replace_schema_metadata(
@@ -444,7 +526,22 @@ class BatchTestMatrix:
 
     @classmethod
     def load(cls, path: str | PathLike) -> Self:
-        """Read a result written by `save`."""
+        """Read a result written by `save`.
+
+        Parameters
+        ----------
+        path : str | PathLike
+            Parquet file written by `save`.
+
+        Returns
+        -------
+        BatchTestMatrix
+
+        Raises
+        ------
+        ValueError
+            If the file was not written by `save`.
+        """
         table = pq.read_table(path)
         raw = (table.schema.metadata or {}).get(_METADATA_KEY)
         if raw is None:
@@ -490,8 +587,6 @@ class BatchTest:
     test: Test
     params: dict[str, Any] = dataclasses.field(default_factory=dict)
 
-    # ----- computing -----------------------------------------------------------------
-
     @classmethod
     def permanova(
         cls,
@@ -522,6 +617,38 @@ class BatchTest:
         from the profiles directly; any other metric needs the N × N distance matrix in
         memory. Permutations run in chunks, each with its own stream of ``seed``, so the
         result doesn't depend on ``n_jobs``.
+
+        Parameters
+        ----------
+        data : Profiles | pl.DataFrame
+            One row per observation with the profile features.
+        batch : str | None
+            Grouping column; defaults as described above.
+        features : Sequence[str] | None
+            Feature columns of the profile; defaults as above.
+        metric : str | Metric
+            Any `fisseqborn.metrics` metric.
+        sqrt : bool | None
+            Take the square root of the distances; ``None`` chooses as in
+            `BatchTestMatrix.permanova`.
+        strata : str | None
+            Column whose levels restrict the label shuffles.
+        permutations : int
+            Number of label shuffles.
+        seed : int
+            Seed of the permutation streams.
+        n_jobs : int
+            Parallel workers (joblib; -1 is every core).
+
+        Returns
+        -------
+        BatchTest
+            With ``test="permanova"`` and a one-row `table`.
+
+        Raises
+        ------
+        ValueError
+            If there are no feature columns or a column is missing from ``data``.
         """
         from joblib import Parallel, delayed
 
@@ -639,7 +766,27 @@ class BatchTest:
         per score. Each score uses the rows where it is finite and ``batch`` isn't null;
         p comes from the F distribution on a - 1 and N - a degrees of freedom (as
         `scipy.stats.f_oneway`), and ``q`` is the Benjamini-Hochberg adjustment across
-        the scores."""
+        the scores.
+
+        Parameters
+        ----------
+        data : pl.DataFrame
+            One row per observation.
+        batch : str
+            Grouping column.
+        score : str | Sequence[str]
+            Numeric column(s) to test.
+
+        Returns
+        -------
+        BatchTest
+            With ``test="anova"``; `table` has one row per score.
+
+        Raises
+        ------
+        ValueError
+            If no score is given or a column is missing.
+        """
         scores = [score] if isinstance(score, str) else list(score)
         if not scores:
             raise ValueError("No score columns to test")
@@ -672,11 +819,20 @@ class BatchTest:
         table = table.with_columns(pl.Series("q", q, dtype=pl.Float64))
         return cls(table, "anova", {"batch": batch, "scores": scores})
 
-    # ----- saving --------------------------------------------------------------------
-
     def save(self, path: str | PathLike) -> Self:
         """Write `table` to parquet, with the test and its parameters in the file's
-        metadata so `load` restores the whole result. Returns the result."""
+        metadata so `load` restores the whole result.
+
+        Parameters
+        ----------
+        path : str | PathLike
+            Output file; parent directories are created.
+
+        Returns
+        -------
+        BatchTest
+            This result.
+        """
         table = self.table.to_arrow()
         meta = {"test": self.test, "params": self.params}
         table = table.replace_schema_metadata(
@@ -689,7 +845,22 @@ class BatchTest:
 
     @classmethod
     def load(cls, path: str | PathLike) -> Self:
-        """Read a result written by `save`."""
+        """Read a result written by `save`.
+
+        Parameters
+        ----------
+        path : str | PathLike
+            Parquet file written by `save`.
+
+        Returns
+        -------
+        BatchTest
+
+        Raises
+        ------
+        ValueError
+            If the file was not written by `save`.
+        """
         table = pq.read_table(path)
         raw = (table.schema.metadata or {}).get(_OMNIBUS_METADATA_KEY)
         if raw is None:
@@ -707,8 +878,6 @@ def _codes(values: pl.Series) -> np.ndarray:
     pos = {v: i for i, v in enumerate(levels)}
     return np.array([pos[v] for v in as_str], dtype=np.intp)
 
-
-# ----- the plots ---------------------------------------------------------------------------
 
 _FMT = {"f": ".2f", "p": ".3f", "-log10p": ".1f"}
 
@@ -766,7 +935,13 @@ class _BatchTestHeatmap(Heatmap):
         )
 
     def pairs(self) -> pl.DataFrame:
-        """The numbers behind the plot: `BatchTestMatrix.pairs`."""
+        """The numbers behind the plot.
+
+        Returns
+        -------
+        pl.DataFrame
+            As `BatchTestMatrix.pairs`.
+        """
         return self.result.pairs()
 
     def _draw(self, ax: Axes) -> None:
@@ -796,6 +971,8 @@ class BatchPermanovaHeatmap(_BatchTestHeatmap):
         dark), the permutation p-value (``Blues`` from 0 to 1) or its ``-log10``.
     order : Sequence | None
         Batch order for both rows and columns. Default: natural sort.
+    figsize : tuple[float, float] | None
+        Figure size in inches; by default it grows with the number of batches.
     **kw
         Passed to `Heatmap`. Defaults: ``annot=True, nan_color="black", linewidths=0.5,
         linecolor="black"`` and a colorbar labeled with the value.
@@ -852,8 +1029,13 @@ class BatchAnovaHeatmap(_BatchTestHeatmap):
         earlier result, which is drawn as it is.
     batch, label, score, min_shared, aggregate
         Passed to `BatchTestMatrix.anova`; required unless ``data`` is a result.
-    value, order, **kw
+    value, order, figsize, **kw
         As `BatchPermanovaHeatmap`; ``value="p"`` is the F-test p-value.
+
+    Raises
+    ------
+    ValueError
+        If ``data`` is not a result and ``batch``, ``label`` or ``score`` is missing.
     """
 
     _test = "anova"

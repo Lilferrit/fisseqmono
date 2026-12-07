@@ -1,7 +1,7 @@
 # fisseqmono
 
 The FISSEQ analysis code, as one [uv workspace](https://docs.astral.sh/uv/concepts/projects/workspaces/)
-of four packages (documentation: <https://lilferrit.github.io/fisseqmono/>):
+of five packages (documentation: <https://lilferrit.github.io/fisseqmono/>):
 
 | Package | |
 |---|---|
@@ -9,6 +9,7 @@ of four packages (documentation: <https://lilferrit.github.io/fisseqmono/>):
 | [`fisseq-data-pipeline`](packages/fisseq-data-pipeline) | Nextflow pipeline scoring variants on CellProfiler features, per experiment. |
 | [`fisseq-embeddings-pipeline`](packages/fisseq-embeddings-pipeline) | Nextflow pipeline scoring variants on Cell-DINO embeddings (plus a CellProfiler track), per experiment. |
 | [`fisseqborn`](packages/fisseqborn) | Plots, and cross-experiment aggregation (`fisseqborn-global`), of either pipeline's outputs. |
+| [`fisseq-structview`](packages/fisseq-structview) | Web app showing a run's per-position distinguishability scores on a protein structure. |
 
 ```text
 packages/<package>/          # src/, tests/{unit,integration}/, pyproject.toml (+ pipelines: Nextflow, Dockerfile)

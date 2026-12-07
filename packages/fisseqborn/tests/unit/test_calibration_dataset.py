@@ -27,9 +27,6 @@ def _annotated(data, gnomad, clinvar=None, **kw) -> fb.Dataset:
     return ds if clinvar is None else ds.clinvar(clinvar, conditions=False)
 
 
-# ----- inputs ------------------------------------------------------------------------
-
-
 def test_hgvs_key():
     df = pl.DataFrame(
         {
@@ -195,9 +192,6 @@ def test_assign_groups_skips_tagged_and_multi_codon():
     assert out["groups"].to_list()[3] == ["Synonymous", "gnomAD"]
 
 
-# ----- Dataset.excalibr -------------------------------------------------------------
-
-
 def test_excalibr_adds_columns(calibrated, frames):
     df = calibrated.df
     assert df.height == frames[0].height
@@ -273,9 +267,6 @@ def test_apply_calibration(calibrated, frames, tmp_path):
     assert applied.calibration == calibrated.calibration
     with pytest.raises(ValueError, match="'score'"):
         fb.Dataset(data.rename({"score": "other"})).apply_calibration(path)
-
-
-# ----- CalibrationPlot ---------------------------------------------------------------
 
 
 def test_calibration_plot_renders(calibrated, tmp_path):

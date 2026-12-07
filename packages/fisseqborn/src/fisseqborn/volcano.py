@@ -175,6 +175,12 @@ class VolcanoPlot(Plot):
     x_quantiles : tuple[float, float] | None, default (0.001, 0.999)
         Limit the x-axis to these quantiles of the plotted points, so a few extreme
         values don't squash the rest. ``None`` shows every point.
+    title : str | None, default None
+        Figure title; ``None`` for no title.
+    figsize : tuple[float, float] | None, default None
+        Figure size in inches; ``None`` uses ``default_figsize`` (7 x 6).
+    dpi : int | None, default None
+        Figure resolution; ``None`` uses the matplotlib default.
     **scatter_kw
         Defaults for every layer's ``ax.scatter`` call; `layer` kwargs override them.
         Point size ``s`` and transparency ``alpha`` default to values that scale with
@@ -225,14 +231,38 @@ class VolcanoPlot(Plot):
         metadata: cs.Selector | None = None,
         **kw: Any,
     ) -> Self:
-        """Volcano plot of a wide frame with one row per variant.
+        """Build a volcano plot from a wide frame with one row per variant.
 
         Every feature with both a ``<feature><x_suffix>`` and a ``<feature><y_suffix>``
         column becomes one point per variant. The long-form data has a ``feature`` column
         (the feature name without its suffix), the ``metadata`` columns for `layer` to
         filter on, and ``x``/``y`` columns named after the suffixes without their leading
-        underscore (by default ``"median"`` and ``"KSnegLogP"``). ``metadata`` defaults to
-        every ``meta_`` column. ``kw`` is passed to the constructor.
+        underscore (by default ``"median"`` and ``"KSnegLogP"``).
+
+        Parameters
+        ----------
+        data : pl.DataFrame
+            One row per variant, with ``<feature><x_suffix>`` / ``<feature><y_suffix>``
+            column pairs.
+        x_suffix : str, default "_median"
+            Suffix of the effect-size columns.
+        y_suffix : str, default "_KSnegLogP"
+            Suffix of the ``-log10(p)`` columns.
+        metadata : cs.Selector | None, default None
+            Columns carried into the long-form data for `layer` to filter on; ``None``
+            selects every ``meta_`` column.
+        **kw
+            Passed to the constructor.
+
+        Returns
+        -------
+        VolcanoPlot
+            Plot over the long-form data, with ``x`` and ``y`` named after the suffixes.
+
+        Raises
+        ------
+        ValueError
+            If no feature has both an ``x_suffix`` and a ``y_suffix`` column.
         """
         data = _data.as_frame(data)
         x, y = x_suffix.lstrip("_"), y_suffix.lstrip("_")
@@ -276,7 +306,7 @@ class VolcanoPlot(Plot):
         effect: Literal["median", "mean", "cohens_d"] = "median",
         **kw: Any,
     ) -> Self:
-        """Volcano plot of per-feature tests between the two groups of binary labels.
+        """Build a volcano plot of per-feature tests between the two groups of binary labels.
 
         ``data`` has one row per variant or cell. Each label column (boolean or 0/1) is
         one comparison of its true rows against its false rows; rows where it is null are
@@ -295,9 +325,37 @@ class VolcanoPlot(Plot):
         data has ``label`` (the label column's name), ``feature``, ``n_positive`` and
         ``n_negative`` (finite values per group) and the x and y columns, so layers can
         select on ``label`` or ``feature``. ``features`` defaults to every numeric column
-        that is neither a ``meta_`` column nor a label. ``kw`` is passed to the
-        constructor.
+        that is neither a ``meta_`` column nor a label.
 
+        Parameters
+        ----------
+        data : pl.DataFrame
+            One row per variant or cell, with the label and feature columns.
+        labels : str | Sequence[str]
+            Boolean or 0/1 label column(s); each is one comparison.
+        features : cs.Selector | Sequence[str] | None, default None
+            Feature columns to test; ``None`` selects numeric columns that are neither
+            ``meta_`` columns nor labels.
+        test : {"ks", "welch", "mannwhitney"}, default "ks"
+            Two-sided test giving the p-value.
+        effect : {"median", "mean", "cohens_d"}, default "median"
+            Effect size, positive minus negative group.
+        **kw
+            Passed to the constructor.
+
+        Returns
+        -------
+        VolcanoPlot
+            Plot over the long-form statistics.
+
+        Raises
+        ------
+        ValueError
+            If a label column is not boolean or 0/1 or lacks true or false rows, if
+            ``test`` or ``effect`` is unknown, or if no features are selected.
+
+        Examples
+        --------
         >>> fb.VolcanoPlot.from_labels(profiles, "is_frameshift", test="ks", effect="median")
         """
         data = _data.as_frame(data)
@@ -318,8 +376,6 @@ class VolcanoPlot(Plot):
         x, y = _EFFECTS[effect][0], _TESTS[test][0]
         return cls(long, x=x, y=y, **kw)
 
-    # ----- layers ---------------------------------------------------------------------
-
     def layer(
         self,
         where: pl.Expr,
@@ -330,9 +386,24 @@ class VolcanoPlot(Plot):
     ) -> Self:
         """Add a group of points: the rows matching ``where``, drawn above earlier layers.
 
-        ``color`` defaults to the fisseq palette entry for ``label`` (e.g.
-        ``"Synonymous"`` is dark green), else grey. The legend shows ``label`` with the
-        number of points drawn.
+        The legend shows ``label`` with the number of points drawn.
+
+        Parameters
+        ----------
+        where : pl.Expr
+            Boolean expression over the plot's data selecting this layer's rows.
+        label : str | None, default None
+            Legend label; ``None`` leaves the layer out of the legend.
+        color : Any, default None
+            Matplotlib color; ``None`` uses the fisseq palette entry for ``label``
+            (e.g. ``"Synonymous"`` is dark green), else grey.
+        **scatter_kw
+            Passed to ``ax.scatter`` for this layer, overriding the plot's defaults.
+
+        Returns
+        -------
+        VolcanoPlot
+            A copy with the layer added; the original is unchanged.
         """
         if color is None:
             color = fisseq.PALETTE.get(label, "grey")
@@ -343,8 +414,6 @@ class VolcanoPlot(Plot):
         ]
         new._figure = None
         return new
-
-    # ----- drawing --------------------------------------------------------------------
 
     def significance_threshold(self) -> float | None:
         """The ``-log10(p)`` height of the significance line, or ``None`` without one."""
@@ -371,7 +440,8 @@ class VolcanoPlot(Plot):
     @staticmethod
     def _point_style(n_points: int) -> dict[str, float]:
         """Default marker size and transparency: ``s`` 20 and ``alpha`` 0.8 up to about a
-        thousand points, shrinking to ``s`` 1 and ``alpha`` 0.1 by a million."""
+        thousand points, shrinking to ``s`` 1 and ``alpha`` 0.1 by a million.
+        """
         n = max(n_points, 1)
         return {
             "s": float(np.clip(np.sqrt(4e5 / n), 1, 20)),

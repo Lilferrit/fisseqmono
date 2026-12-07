@@ -35,10 +35,6 @@ from fisseq_embeddings_pipeline.utils.cell_table import (
     CELL_METADATA_SCHEMA,
 )
 
-# ---------------------------------------------------------------------------
-# Fixture helpers
-# ---------------------------------------------------------------------------
-
 
 def _cfg(cell_table: Path, **overrides) -> CellMetadataConfig:
     defaults = dict(
@@ -76,11 +72,6 @@ def _write_cell_table(path: Path, rows: list[dict]) -> Path:
     path.parent.mkdir(parents=True, exist_ok=True)
     pl.DataFrame(rows).write_parquet(path)
     return path
-
-
-# ---------------------------------------------------------------------------
-# build_cell_metadata() -- the meta_* projection
-# ---------------------------------------------------------------------------
 
 
 def test_build_cell_metadata_projects_meta_columns(tmp_path: Path):
@@ -168,11 +159,6 @@ def test_projection_matches_cp_features(tmp_path: Path):
 
     meta_cols = list(CELL_METADATA_SCHEMA)
     assert metadata.equals(cp_features.select(meta_cols))
-
-
-# ---------------------------------------------------------------------------
-# Hydra main()
-# ---------------------------------------------------------------------------
 
 
 def test_main_runs_end_to_end_via_cli(tmp_path: Path):

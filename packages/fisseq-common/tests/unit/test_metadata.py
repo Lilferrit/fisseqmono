@@ -6,10 +6,6 @@ import pytest
 from fisseq_common.schema import META_BARCODE_COL, META_BATCH_COL
 from fisseq_common.utils.metadata import get_aggregate_meta_data
 
-# ---------------------------------------------------------------------------
-# get_aggregate_meta_data
-# ---------------------------------------------------------------------------
-
 # 2 variants × 2 batches × 2 barcodes/variant — straightforward ground truth
 _AGG_META_LF = pl.LazyFrame(
     {

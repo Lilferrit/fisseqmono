@@ -1,8 +1,6 @@
 // COMBINE_BLOCKLISTS: one experiment's per-method blocklists, concatenated
 // (python -m fisseq_common.stages.combineblocklists). Stat suffixes (f_median vs f_KS) keep each
 // method's feature names disjoint.
-//
-// Shared by both pipelines. conf/modules.config sets publishDir.
 
 include { threadEnv } from '../functions'
 

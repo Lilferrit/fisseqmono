@@ -23,7 +23,8 @@ def _scale(
     metric: Metric, matrix: MetricMatrix, vmin: float | None, vmax: float | None
 ) -> tuple[float, float]:
     """Color limits: 0 to 1 for a similarity, 0 to the largest value for a distance,
-    unless given."""
+    unless given.
+    """
     if metric.kind == "similarity":
         return (0.0 if vmin is None else vmin, 1.0 if vmax is None else vmax)
     finite = matrix.values[np.isfinite(matrix.values)]
@@ -45,7 +46,8 @@ def pivot_by_batch(
     data: pl.DataFrame, batch: str, label: str, col: str, aggregate: str | None
 ) -> pl.DataFrame:
     """``col`` with one column per batch (as strings) and one row per ``label``; null
-    where a batch lacks the label."""
+    where a batch lacks the label.
+    """
     return data.select(
         pl.col(batch).cast(pl.String), label, pl.col(col).cast(pl.Float64)
     ).pivot(on=batch, index=label, values=col, aggregate_function=aggregate)  # type: ignore[arg-type]
@@ -53,7 +55,8 @@ def pivot_by_batch(
 
 class _BatchScores:
     """The long-form scores pivoted to one column per batch, and the metric between
-    every pair of batches; shared by `BatchCorrelationHeatmap` and `BatchCorrelationGrid`."""
+    every pair of batches; shared by `BatchCorrelationHeatmap` and `BatchCorrelationGrid`.
+    """
 
     def __init__(
         self,
@@ -99,8 +102,8 @@ class _BatchScores:
 
 class BatchCorrelationHeatmap(Heatmap):
     """Heatmap of a metric (by default the Spearman correlation) of ``score`` between every
-    pair of batches, with one point per ``label`` the two batches share (e.g. replicate-vs-replicate OVWT AUROCs, one point
-    per variant).
+    pair of batches, with one point per ``label`` the two batches share (e.g.
+    replicate-vs-replicate OVWT AUROCs, one point per variant).
 
     Pairs of batches with fewer than ``min_shared`` shared labels, such as replicates from
     different tiles, are left missing and drawn in ``nan_color`` (black by default).
@@ -136,12 +139,20 @@ class BatchCorrelationHeatmap(Heatmap):
         polars aggregation for duplicate ``(batch, label)`` rows, which are otherwise an error.
     order : Sequence | None
         Batch order for both rows and columns. Default: natural sort.
+    figsize : tuple[float, float] | None
+        Figure size in inches; by default it grows with the number of batches.
     **kw
         Passed to `Heatmap`. Defaults: ``annot=True, nan_color="black", linewidths=0.5,
         linecolor="black"``; ``cmap="Blues", vmin=0, vmax=1`` for a similarity, or
         ``cmap="Blues_r"`` from 0 to the largest value for a distance; and a colorbar
         labeled with the metric, e.g. ``"Spearman ρ"``. With ``y_score`` the axes are labeled
         ``score`` and ``y_score``; override with ``.set(xlabel=..., ylabel=...)``.
+
+    Raises
+    ------
+    ValueError
+        If a column is missing from ``data``, ``(batch, label)`` repeats without an
+        ``aggregate``, or ``metric`` is unknown.
     """
 
     def __init__(
@@ -210,7 +221,13 @@ class BatchCorrelationHeatmap(Heatmap):
         """One row per unordered batch pair (including each batch with itself):
         ``batch_a, batch_b, value, n_shared``. With ``y_score``, one row per ordered
         pair: ``batch_a`` is the row batch (``y_score``), ``batch_b`` the column batch
-        (``score``)."""
+        (``score``).
+
+        Returns
+        -------
+        pl.DataFrame
+            Columns ``batch_a``, ``batch_b``, ``value`` and ``n_shared``.
+        """
         return self._batch_scores.pairs
 
     def _draw(self, ax: Axes) -> None:
@@ -229,8 +246,8 @@ class BatchCorrelationGrid(FigurePlot):
     ``y_score``) on y, one point per shared ``label``.
 
     Without ``y_score`` the diagonal panels are histograms of each batch's scores (one per
-    ``hue`` level, overlaid, when ``hue`` is given). Pairs with
-    fewer than ``min_shared`` shared labels get no points and a ``nan_color`` background.
+    ``hue`` level, overlaid, when ``hue`` is given). Pairs with fewer than ``min_shared``
+    shared labels get no points and a ``nan_color`` background.
     Columns share x limits and rows share y limits, so each batch has one scale; every
     panel has x tick labels, the left column y tick labels.
 
@@ -284,6 +301,14 @@ class BatchCorrelationGrid(FigurePlot):
         and ``ax.hist`` (defaults ``bins=20, color="gray"``; with ``hue``, overlaid
         ``histtype="stepfilled", alpha=0.4`` histograms on shared bins), for the diagonal
         and the marginal histograms.
+    title, dpi
+        See `Plot`.
+
+    Raises
+    ------
+    ValueError
+        If ``order`` names unknown batches, ``hue`` is not constant per ``label``,
+        ``marginals`` is not an allowed value, plus the errors of `BatchCorrelationHeatmap`.
     """
 
     def __init__(
@@ -386,7 +411,13 @@ class BatchCorrelationGrid(FigurePlot):
         self.hist_kws = {"bins": 20, **(hist_kws or {})}
 
     def pairs(self) -> pl.DataFrame:
-        """The numbers behind the panels, as `BatchCorrelationHeatmap.pairs`."""
+        """The numbers behind the panels.
+
+        Returns
+        -------
+        pl.DataFrame
+            As `BatchCorrelationHeatmap.pairs`.
+        """
         return self._batch_scores.pairs
 
     def _draw_figure(self) -> tuple[Figure, np.ndarray]:
@@ -537,7 +568,8 @@ class BatchCorrelationGrid(FigurePlot):
 
     def _levels(self, ok: np.ndarray) -> list[tuple[Any, np.ndarray]]:
         """``(color, mask)`` per hue level in drawing order (one uncolored entry without
-        ``hue``)."""
+        ``hue``).
+        """
         if self._hue is None or self.hue_order is None or self.palette is None:
             return [(None, ok)]
         # reversed: the first level is drawn last, on top
@@ -611,7 +643,8 @@ class BatchCorrelationGrid(FigurePlot):
         self, ax: Axes, xs: np.ndarray, ys: np.ndarray, ok: np.ndarray
     ) -> None:
         """Distribution strips of a scatter panel's shared points above (x) and to the
-        right (y) of it."""
+        right (y) of it.
+        """
         size = self.marginal_size
         top = ax.inset_axes((0, 1, 1, size), sharex=ax)
         right = ax.inset_axes((1, 0, size, 1), sharey=ax)

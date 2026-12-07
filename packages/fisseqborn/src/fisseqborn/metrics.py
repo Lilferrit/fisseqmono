@@ -38,7 +38,8 @@ _METADATA_KEY = b"fisseqborn.metric"
 
 class Metric(ABC):
     """How to compare two vectors. Get one by name with `Metric.get`, or construct a
-    subclass: `Euclidean`, `CosineDistance`, `Cosine`, `Pearson`, `Spearman`."""
+    subclass: `Euclidean`, `CosineDistance`, `Cosine`, `Pearson`, `Spearman`.
+    """
 
     #: ``"similarity"`` (higher is more alike) or ``"distance"`` (lower is).
     kind: ClassVar[Kind]
@@ -76,7 +77,20 @@ class Metric(ABC):
 
     @staticmethod
     def get(metric: "str | Metric") -> "Metric":
-        """The metric named ``metric`` (a `Metric` is returned as is)."""
+        """The metric named ``metric`` (a `Metric` is returned as is).
+
+        Parameters
+        ----------
+        metric : str | Metric
+            A name from `names`, or a `Metric` instance.
+
+        Raises
+        ------
+        TypeError
+            If ``metric`` is a `MetricMatrix`.
+        ValueError
+            If the name is unknown.
+        """
         if isinstance(metric, Metric):
             return metric
         if isinstance(metric, MetricMatrix):
@@ -88,8 +102,6 @@ class Metric(ABC):
                 f"Unknown metric {metric!r}; expected one of {names()}"
             ) from None
 
-    # ----- the formula ---------------------------------------------------------------
-
     def _prepare(self, x: np.ndarray) -> np.ndarray:
         """Each row of ``x`` made ready for the base distance (ranked, centred, ...)."""
         return x
@@ -100,18 +112,33 @@ class Metric(ABC):
 
     def to_distance(self, values: np.ndarray) -> np.ndarray:
         """``values`` of this metric as distances: unchanged for a distance, ``1 - s`` for
-        a similarity (``1 - s²`` for a squared one, as ``s`` is then already squared)."""
+        a similarity (``1 - s²`` for a squared one, as ``s`` is then already squared).
+
+        Parameters
+        ----------
+        values : np.ndarray
+            Values of this metric, any shape.
+
+        Returns
+        -------
+        np.ndarray
+            Float array of the same shape.
+        """
         values = np.asarray(values, dtype=float)
         return values if self.kind == "distance" else 1.0 - values
 
     def value(self, x: np.ndarray, y: np.ndarray) -> float:
         """The metric between two finite vectors; NaN where it is undefined (a zero
-        vector for cosine, zero variance for Pearson / Spearman)."""
+        vector for cosine, zero variance for Pearson / Spearman).
+
+        Parameters
+        ----------
+        x, y : np.ndarray
+            1-D vectors of equal length.
+        """
         x = np.asarray(x, dtype=float)[None, :]
         y = np.asarray(y, dtype=float)[None, :]
         return float(self._from_prepared(self._prepare(x), self._prepare(y))[0, 0])
-
-    # ----- comparing rows ------------------------------------------------------------
 
     def between_rows(
         self,
@@ -125,6 +152,27 @@ class Metric(ABC):
         From a DataFrame, ``features`` defaults to every numeric column that isn't
         ``key`` or prefixed ``meta_``, and the rows are labelled by ``key`` (so consumers
         can line the matrix up with their own rows).
+
+        Parameters
+        ----------
+        data : pl.DataFrame | np.ndarray
+            Frame or 2-D array with one row per item.
+        features : Sequence[str] | None, default None
+            Columns to compare (DataFrame only).
+        key : str | None, default None
+            Column that labels the rows (DataFrame only).
+
+        Returns
+        -------
+        MetricMatrix
+            Symmetric ``(n_rows, n_rows)`` matrix; a similarity has an exact 1 on the
+            diagonal where defined, a distance 0.
+
+        Raises
+        ------
+        ValueError
+            If the values are not finite, ``data`` is an array that is not 2-D, or
+            ``features`` / ``key`` are given with an array.
         """
         x, labels = _rows(data, features, key)
         if not np.isfinite(x).all():
@@ -143,11 +191,17 @@ class Metric(ABC):
     def native(self, x: np.ndarray) -> tuple[np.ndarray, str] | None:
         """``(rows, name)`` such that the ``name`` distance (``"euclidean"``,
         ``"manhattan"`` or ``"cosine"``, which scikit-learn and umap-learn both know)
-        between ``rows`` is this metric's distance; ``None`` when there is no such form (squared metrics),
-        so the full distance matrix is needed."""
-        return None
+        between ``rows`` is this metric's distance.
 
-    # ----- comparing columns ---------------------------------------------------------
+        ``None`` when there is no such form (squared metrics), so the full distance
+        matrix is needed.
+
+        Parameters
+        ----------
+        x : np.ndarray
+            ``(n_rows, n_features)`` values.
+        """
+        return None
 
     def pairwise(
         self,
@@ -162,6 +216,26 @@ class Metric(ABC):
         Spearman ranks within each pair's shared rows, matching `scipy.stats.spearmanr`
         on that pair. Pairs with fewer than ``min_shared`` shared rows are NaN; the
         counts are the matrix's ``n_shared``.
+
+        Parameters
+        ----------
+        data : pl.DataFrame | np.ndarray
+            Frame or 2-D array; nulls and NaN count as missing.
+        columns : Sequence[str] | None, default None
+            Columns to compare (DataFrame only); ``None`` uses every numeric column.
+        min_shared : int, default 10
+            Minimum finite shared rows for a pair; fewer gives NaN.
+
+        Returns
+        -------
+        MetricMatrix
+            Symmetric ``(n_columns, n_columns)`` matrix labelled by column, with
+            ``n_shared`` set.
+
+        Raises
+        ------
+        ValueError
+            If ``data`` is an array that is not 2-D, or ``columns`` is given with an array.
         """
         mat, labels = _columns(data, columns)
         values, n_shared = self._column_values(mat, mat, min_shared, symmetric=True)
@@ -187,7 +261,25 @@ class Metric(ABC):
     ) -> "MetricMatrix":
         """The metric between each column of ``a`` (the matrix rows) and each column of
         ``b`` (its columns), on the same rows; as `pairwise` otherwise, so
-        ``cross(m, m)`` has the values of ``pairwise(m)``."""
+        ``cross(m, m)`` has the values of ``pairwise(m)``.
+
+        Parameters
+        ----------
+        a, b : pl.DataFrame | np.ndarray
+            Frames or 2-D arrays with the same number of rows; every column is used.
+        min_shared : int, default 10
+            Minimum finite shared rows for a pair; fewer gives NaN.
+
+        Returns
+        -------
+        MetricMatrix
+            ``(a_columns, b_columns)`` matrix with ``n_shared`` set; not symmetric.
+
+        Raises
+        ------
+        ValueError
+            If ``a`` and ``b`` differ in row count.
+        """
         mat_a, labels_a = _columns(a, None)
         mat_b, labels_b = _columns(b, None)
         if mat_a.shape[0] != mat_b.shape[0]:
@@ -221,9 +313,6 @@ class Metric(ABC):
         return values, n_shared
 
 
-# ----- the metrics ---------------------------------------------------------------------
-
-
 @dataclasses.dataclass(frozen=True)
 class Euclidean(Metric):
     """Euclidean distance."""
@@ -237,9 +326,11 @@ class Euclidean(Metric):
         return cdist(a, b)
 
     def value(self, x: np.ndarray, y: np.ndarray) -> float:
+        """Return the distance between two vectors."""
         return float(np.linalg.norm(np.asarray(x, float) - np.asarray(y, float)))
 
     def native(self, x: np.ndarray) -> tuple[np.ndarray, str]:
+        """See `Metric.native`."""
         return x, "euclidean"
 
 
@@ -256,6 +347,7 @@ class Cityblock(Metric):
         return cdist(a, b, "cityblock")
 
     def native(self, x: np.ndarray) -> tuple[np.ndarray, str]:
+        """See `Metric.native`."""
         return x, "manhattan"
 
 
@@ -264,7 +356,8 @@ class _Normalized(Metric):
 
     def _center(self, x: np.ndarray) -> np.ndarray:
         """Rows before normalizing: as they are (cosine), centred (Pearson), ranked and
-        centred (Spearman)."""
+        centred (Spearman).
+        """
         return x
 
     def _prepare(self, x: np.ndarray) -> np.ndarray:
@@ -354,6 +447,7 @@ class CosineDistance(_Normalized):
 
     @property
     def distance_bound(self) -> float:
+        """Largest value the distance can take."""
         return 2.0
 
     def _from_prepared(self, a: np.ndarray, b: np.ndarray) -> np.ndarray:
@@ -364,7 +458,8 @@ class CosineDistance(_Normalized):
 class Precomputed(Metric):
     """The metric of a `MetricMatrix` computed outside fisseqborn: only its ``kind``
     and labels are known, so it can't compute anything itself. A precomputed similarity
-    is taken to be at most 1, so ``1 - s`` is its distance."""
+    is taken to be at most 1, so ``1 - s`` is its distance.
+    """
 
     kind: Kind = "distance"  # type: ignore[misc]
     name: str = "precomputed"  # type: ignore[assignment]
@@ -379,6 +474,7 @@ class Precomputed(Metric):
 
     @property
     def default_scale(self) -> dict[str, Any]:
+        """Colour-scale defaults for heatmaps of this metric."""
         if self.kind == "distance":
             return super().default_scale
         return {"cmap": "Blues", "vmin": None, "vmax": None, "center": None}
@@ -408,9 +504,6 @@ _REGISTRY: dict[str, Metric] = {
 def names() -> list[str]:
     """Every metric name `Metric.get` accepts."""
     return list(_REGISTRY)
-
-
-# ----- results ---------------------------------------------------------------------------
 
 
 @dataclasses.dataclass(frozen=True, eq=False)
@@ -460,8 +553,6 @@ class MetricMatrix:
         if self.symmetric and values.shape[0] != values.shape[1]:
             raise ValueError(f"A symmetric matrix must be square, got {values.shape}")
 
-    # ----- constructors --------------------------------------------------------------
-
     @classmethod
     def from_array(
         cls,
@@ -475,7 +566,28 @@ class MetricMatrix:
     ) -> Self:
         """A matrix computed elsewhere. Without ``col_labels`` it compares ``labels`` with
         themselves, so it must be square and symmetric; with them it is rectangular,
-        ``labels`` on the rows."""
+        ``labels`` on the rows.
+
+        Parameters
+        ----------
+        values : np.ndarray
+            2-D matrix of metric values.
+        labels : Sequence | None, default None
+            Row labels (and column labels when ``col_labels`` is omitted).
+        col_labels : Sequence | None, default None
+            Column labels; makes the matrix rectangular and not symmetric.
+        kind : {"similarity", "distance"}, default "distance"
+            What the values are; a similarity is taken to be at most 1.
+        label : str | None, default None
+            Axis / colorbar label; ``None`` uses the capitalized ``kind``.
+        key : str | None, default None
+            Data column the labels are values of, so consumers can align by it.
+
+        Raises
+        ------
+        ValueError
+            If there are no ``col_labels`` and the matrix is not square and symmetric.
+        """
         values = np.asarray(values, dtype=float)
         metric = Precomputed(
             kind=kind,
@@ -506,7 +618,17 @@ class MetricMatrix:
         key: str | None = None,
     ) -> Self:
         """A matrix from a wide frame: labels in ``index``, one column per label. It is
-        symmetric when the column names are the ``index`` values (as strings)."""
+        symmetric when the column names are the ``index`` values (as strings).
+
+        Parameters
+        ----------
+        df : pl.DataFrame
+            Wide frame; nulls become NaN.
+        index : str
+            Column holding the row labels.
+        kind, label, key
+            As in `from_array`.
+        """
         cols = [c for c in df.columns if c != index]
         values = df.select(pl.col(cols).cast(pl.Float64)).fill_null(np.nan).to_numpy()
         rows = df.get_column(index).to_list()
@@ -518,7 +640,13 @@ class MetricMatrix:
 
     @classmethod
     def load(cls, path: str | PathLike) -> Self:
-        """Read a matrix written by `save`."""
+        """Read a matrix written by `save`.
+
+        Parameters
+        ----------
+        path : str | PathLike
+            Parquet file written by `save`.
+        """
         table = pq.read_table(path)
         meta = json.loads((table.schema.metadata or {})[_METADATA_KEY])
         df = pl.from_arrow(table)
@@ -545,10 +673,9 @@ class MetricMatrix:
             symmetric=meta["symmetric"],
         )
 
-    # ----- views ---------------------------------------------------------------------
-
     @property
     def shape(self) -> tuple[int, int]:
+        """Shape ``(n_rows, n_cols)`` of the matrix."""
         return self.values.shape  # type: ignore[return-value]
 
     def _replace(self, **changes: Any) -> Self:
@@ -590,7 +717,18 @@ class MetricMatrix:
 
     def align(self, labels: Sequence[Any]) -> Self:
         """The matrix reordered (or subset) to ``labels``: its rows, and its columns too
-        when symmetric. Raises if a label is missing."""
+        when symmetric.
+
+        Parameters
+        ----------
+        labels : Sequence
+            Row labels to keep, in the order wanted.
+
+        Raises
+        ------
+        ValueError
+            If the matrix has no labels or a label is missing from it.
+        """
         if self.row_labels is None:
             raise ValueError("This matrix has no labels to align by")
         pos: dict[Any, int] = {}
@@ -617,7 +755,19 @@ class MetricMatrix:
 
     def for_rows(self, data: pl.DataFrame) -> Self:
         """The matrix lined up with the rows of ``data``: by its ``key`` column when it
-        has one, otherwise it must already have one row per row of ``data``."""
+        has one, otherwise it must already have one row per row of ``data``.
+
+        Parameters
+        ----------
+        data : pl.DataFrame
+            Frame whose rows the matrix should follow.
+
+        Raises
+        ------
+        ValueError
+            If ``key`` is not a column of ``data``, or there is no key and the row counts
+            differ.
+        """
         if self.key is not None:
             if self.key not in data.columns:
                 raise ValueError(
@@ -633,7 +783,13 @@ class MetricMatrix:
 
     def to_frame(self, index: str | None = None) -> pl.DataFrame:
         """Wide form: a label column (``index``, default the ``key`` or ``"label"``),
-        then one column per column label (as a string)."""
+        then one column per column label (as a string).
+
+        Parameters
+        ----------
+        index : str | None, default None
+            Name of the label column.
+        """
         index = index or self.key or "label"
         rows = self.row_labels if self.row_labels is not None else range(self.shape[0])
         cols = self.col_labels if self.col_labels is not None else range(self.shape[1])
@@ -643,7 +799,13 @@ class MetricMatrix:
 
     def pairs(self, a: str = "a", b: str = "b") -> pl.DataFrame:
         """Long form ``a, b, value, n_shared``: one row per unordered pair (including each
-        item with itself) when symmetric, else one per cell (``a`` the row)."""
+        item with itself) when symmetric, else one per cell (``a`` the row).
+
+        Parameters
+        ----------
+        a, b : str, default "a", "b"
+            Names of the two label columns.
+        """
         n_rows, n_cols = self.shape
         rows = self.row_labels if self.row_labels is not None else list(range(n_rows))
         cols = self.col_labels if self.col_labels is not None else list(range(n_cols))
@@ -674,7 +836,15 @@ class MetricMatrix:
 
     def save(self, path: str | PathLike) -> Self:
         """Write the matrix to parquet (wide form, see `to_frame`), keeping the metric and
-        key in the file's metadata so `load` restores them. Returns the matrix."""
+        key in the file's metadata so `load` restores them.
+
+        Creates parent directories. Returns the matrix unchanged, so it can sit in a chain.
+
+        Parameters
+        ----------
+        path : str | PathLike
+            Output parquet file.
+        """
         index = self.key or "label"
         table = self.to_frame(index).to_arrow()
         meta = {
@@ -695,14 +865,26 @@ class MetricMatrix:
         return self
 
 
-# ----- helpers for consumers -------------------------------------------------------------
-
-
 def row_distances(
     metric: "str | Metric | MetricMatrix", data: pl.DataFrame, x: np.ndarray | None
 ) -> MetricMatrix:
     """Distances between the rows of ``data``: from a `MetricMatrix` lined up with them
-    (`MetricMatrix.for_rows`), or computed from their features ``x``."""
+    (`MetricMatrix.for_rows`), or computed from their features ``x``.
+
+    Parameters
+    ----------
+    metric : str | Metric | MetricMatrix
+        Metric to compute, or a precomputed matrix.
+    data : pl.DataFrame
+        The rows; used to align a `MetricMatrix`.
+    x : np.ndarray | None
+        ``(n_rows, n_features)`` finite features; required unless ``metric`` is a matrix.
+
+    Raises
+    ------
+    ValueError
+        If ``x`` is None and ``metric`` is not a matrix.
+    """
     if isinstance(metric, MetricMatrix):
         return metric.for_rows(data).to_distance()
     if x is None:
@@ -716,7 +898,24 @@ def nearest_neighbor_graph(
     x: np.ndarray | None,
     n_neighbors: int,
 ) -> Any:
-    """Sparse connectivity graph of each row's ``n_neighbors`` nearest other rows."""
+    """Sparse connectivity graph of each row's ``n_neighbors`` nearest other rows.
+
+    Parameters
+    ----------
+    metric : str | Metric | MetricMatrix
+        Metric to compare rows with, or a precomputed matrix.
+    data : pl.DataFrame
+        The rows; used to align a `MetricMatrix`.
+    x : np.ndarray | None
+        ``(n_rows, n_features)`` features; required unless ``metric`` is a matrix.
+    n_neighbors : int
+        Neighbors per row.
+
+    Raises
+    ------
+    ValueError
+        If the distances contain NaN.
+    """
     from sklearn.neighbors import kneighbors_graph
 
     if not isinstance(metric, MetricMatrix):

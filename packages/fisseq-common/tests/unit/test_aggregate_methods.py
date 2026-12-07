@@ -18,10 +18,6 @@ from polars.testing import assert_frame_equal
 import fisseq_common.stages.aggregate as m
 from fisseq_common.schema import EMBEDDING_SELECTOR
 
-# ---------------------------------------------------------------------------
-# Fixtures
-# ---------------------------------------------------------------------------
-
 
 def aggregate_embeddings(*args, feature_selector=EMBEDDING_SELECTOR, **kwargs):
     """aggregate_methods with the embeddings pipeline's feature selector."""
@@ -93,11 +89,6 @@ def _group_and_ref(df: pl.DataFrame, label: str) -> tuple[list[float], list[floa
     return group, ref
 
 
-# ---------------------------------------------------------------------------
-# MeanAggregator / MedianAggregator
-# ---------------------------------------------------------------------------
-
-
 def test_mean_aggregator(simple_df: pl.DataFrame) -> None:
     result = m.MeanAggregator().aggregate(simple_df.lazy()).collect()
     assert {"meta_aa_changes", "emb_0000_mean", "emb_0001_mean"}.issubset(
@@ -119,11 +110,6 @@ def test_median_aggregator(simple_df: pl.DataFrame) -> None:
     row_a = _get_row(result, "A")
     assert row_a["emb_0000_median"] == pytest.approx(np.median([1.0, 2.0, 3.0]))
     assert row_a["emb_0001_median"] == pytest.approx(np.median([4.0, 5.0, 6.0]))
-
-
-# ---------------------------------------------------------------------------
-# KSAggregator — native vs. scipy ground truth
-# ---------------------------------------------------------------------------
 
 
 def test_ks_aggregator_returns_expected_columns(toy_norm_df: pl.DataFrame) -> None:
@@ -157,11 +143,6 @@ def test_ks_aggregator_null_when_reference_empty() -> None:
     )
     row = _get_row(m.KSAggregator().aggregate(df.lazy()).collect(), "A")
     assert row["emb_0000_KS"] is None
-
-
-# ---------------------------------------------------------------------------
-# KSNegLogPValueAggregator -- native vs. scipy.stats.kstwobign ground truth
-# ---------------------------------------------------------------------------
 
 
 def test_ks_neg_log_p_aggregator_returns_expected_columns(
@@ -257,11 +238,6 @@ def test_ks_neg_log_p_null_when_reference_empty() -> None:
     assert row["emb_0000_KSnegLogP"] is None
 
 
-# ---------------------------------------------------------------------------
-# AUROCAggregator — native vs. sklearn ground truth
-# ---------------------------------------------------------------------------
-
-
 def test_auroc_aggregator_returns_expected_columns(toy_norm_df: pl.DataFrame) -> None:
     result = m.AUROCAggregator().aggregate(toy_norm_df.lazy()).collect()
     assert {"meta_aa_changes", "emb_0000_AUROC", "emb_0001_AUROC"}.issubset(
@@ -342,11 +318,6 @@ def test_auroc_aggregator_null_when_reference_empty() -> None:
     assert row["emb_0000_AUROC"] is None
 
 
-# ---------------------------------------------------------------------------
-# AUROCNegLogPValueAggregator -- native vs. scipy.stats.mannwhitneyu
-# ---------------------------------------------------------------------------
-
-
 def test_auroc_neg_log_p_aggregator_returns_expected_columns(
     native_stats_df: pl.DataFrame,
 ) -> None:
@@ -411,11 +382,6 @@ def test_auroc_neg_log_p_null_when_reference_empty() -> None:
     )
     row = _get_row(m.AUROCNegLogPValueAggregator().aggregate(df.lazy()).collect(), "A")
     assert row["emb_0000_AUROCnegLogP"] is None
-
-
-# ---------------------------------------------------------------------------
-# AUROCNegLogPValueAggregator's numerical helpers, tested standalone
-# ---------------------------------------------------------------------------
 
 
 def test_log_erfc_expr_matches_scipy_into_the_far_tail() -> None:
@@ -500,12 +466,6 @@ def test_tie_term_rank_identity_matches_counter_reference() -> None:
         assert rank_term == pytest.approx(counter_term)
 
 
-# ---------------------------------------------------------------------------
-# Control-row exclusion: every aggregator, including mean/median, excludes
-# control rows.
-# ---------------------------------------------------------------------------
-
-
 def test_all_aggregators_exclude_control_rows() -> None:
     df = pl.DataFrame(
         {
@@ -543,11 +503,6 @@ def test_wt_label_is_not_treated_as_control() -> None:
     result = m.MeanAggregator().aggregate(df.lazy()).collect()
     assert "WT" in result["meta_aa_changes"].to_list()
     assert "A1A" not in result["meta_aa_changes"].to_list()
-
-
-# ---------------------------------------------------------------------------
-# aggregate_embeddings() -- combination & backward-compat
-# ---------------------------------------------------------------------------
 
 
 @pytest.fixture
@@ -653,12 +608,6 @@ def test_aggregate_embeddings_duplicate_aggregator_raises(
         )
 
 
-# ---------------------------------------------------------------------------
-# feature_selector -- CellProfiler-shaped columns via FEATURE_SELECTOR,
-# reused (unforked) by AGGREGATE_CP_FEATURES (aggregate_cp_features.py).
-# ---------------------------------------------------------------------------
-
-
 @pytest.fixture
 def cp_style_df() -> pl.DataFrame:
     """Same shape as simple_df, but with CellProfiler-style feature-column
@@ -723,14 +672,6 @@ def test_aggregate_embeddings_with_feature_selector_matches_cp_style_columns(
     )
 
 
-# ---------------------------------------------------------------------------
-
-
-# ---------------------------------------------------------------------------
-# Column batching (feature_chunk_size) -- a pure memory dial
-# ---------------------------------------------------------------------------
-
-
 @pytest.mark.parametrize("chunk_size", [1, 2, 3, 5, 1000, None])
 def test_chunking_does_not_change_the_output(
     agg_embeddings_lf: pl.LazyFrame, chunk_size
@@ -778,11 +719,6 @@ def test_feature_chunk_size_below_one_raises() -> None:
 def test_default_feature_chunk_size_is_32() -> None:
     assert m.DEFAULT_FEATURE_CHUNK_SIZE == 32
     assert m.MedianAggregator().feature_chunk_size == 32
-
-
-# ---------------------------------------------------------------------------
-# aggregate_embeddings -- lean mode, used by AGGREGATE_HALF / AGGREGATE_PASSTHROUGH
-# ---------------------------------------------------------------------------
 
 
 def test_include_metadata_false_returns_a_lean_frame(

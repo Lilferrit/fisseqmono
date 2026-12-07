@@ -74,7 +74,41 @@ class Blocklists(Dataset):
         file present). A remote ``pipeline_dir``, ``layout`` and ``track`` are handled as in
         `Profiles.from_pipeline`: with ``types=None`` the blocklists are listed with one
         ssh call, and only they are downloaded. The embeddings pipeline's CellProfiler
-        track has no blocklists."""
+        track has no blocklists.
+
+        Parameters
+        ----------
+        pipeline_dir : str | PathLike | Source
+            Run directory, an scp-style ``"[user@]host:path"`` spec, or an open source.
+        types : Sequence[str] | None
+            Statistic types (blocklist file stems) to read; every file present by default.
+        batches : Sequence[str] | None
+            Batches to read, in this order; every batch by default.
+        exclude : Patterns | None
+            Batch-name globs or regexes to leave out.
+        cache : bool | str | PathLike
+            Where a remote run's files are kept; see `Profiles.from_pipeline`.
+        refresh : bool
+            Download remote files again even if cached.
+        layout : PipelineLayout | {"data", "embeddings"} | None
+            The run's layout; detected by default.
+        track : {"embeddings", "cp_features"}
+            The embeddings pipeline's track.
+        batch_col : str
+            Name of the batch column added to the rows.
+
+        Returns
+        -------
+        Blocklists
+            All rows, lazily read.
+
+        Raises
+        ------
+        ValueError
+            If the layout writes no blocklists.
+        FileNotFoundError
+            If a batch has no blocklist file.
+        """
         src = _pipeline.source(pipeline_dir, cache, refresh, layout, track)
         lay = src.layout
         names = src.batches("feature_select", batches, exclude)
@@ -111,7 +145,18 @@ class Blocklists(Dataset):
         self._require("feature", "feature_ok", self.batch_col)
 
     def rethreshold(self, min_r: float) -> Self:
-        """Set ``feature_ok`` to ``median_r >= min_r``. A null ``median_r`` is not OK."""
+        """Set ``feature_ok`` to ``median_r >= min_r``. A null ``median_r`` is not OK.
+
+        Parameters
+        ----------
+        min_r : float
+            Smallest split-half correlation a feature may have and be OK.
+
+        Returns
+        -------
+        Blocklists
+            A new object with the ``feature_ok`` column.
+        """
         self._require("median_r")
         return self.with_columns(
             (pl.col("median_r") >= min_r).fill_null(False).alias("feature_ok")
@@ -131,6 +176,27 @@ class Blocklists(Dataset):
 
         ``tiles`` maps experiment names to tiles; experiments it doesn't name get the tile
         parsed from their ``T{tile}_R{replicate}`` name.
+
+        Parameters
+        ----------
+        replicate_fraction : float
+            Share of a tile's replicates that must mark a feature OK, in ``(0, 1]``.
+        tiles : Mapping[str, str] | None
+            Experiment name to tile.
+        missing : {"ignore", "fail"}
+            ``"ignore"``: a feature absent from a batch's blocklist is judged on the batches
+            that report it. ``"fail"``: it counts as not OK there.
+
+        Returns
+        -------
+        pl.DataFrame
+            Sorted by ``tile`` and ``feature``.
+
+        Raises
+        ------
+        ValueError
+            If ``feature_ok`` is not set (see `rethreshold`), ``missing`` is not allowed or
+            ``replicate_fraction`` is outside ``(0, 1]``.
         """
         self._require_verdict()
         _check_missing(missing)
@@ -193,14 +259,38 @@ class Blocklists(Dataset):
 
         A feature is OK when ``n_ok >= min_batches``. Without ``min_batches`` it has to be
         OK in every batch that reports it (``missing="ignore"``, the default:
-        `fisseq_common.global_aggregation.blocklist_vote`, the embeddings pipeline's former
-        GLOBAL_BLOCKLIST rule), or with ``missing="fail"`` in every batch loaded, so a batch
+        `fisseq_common.global_aggregation.blocklist_vote`), or with ``missing="fail"`` in every batch loaded, so a batch
         that doesn't report the feature counts against it.
 
         With ``tilewise`` the vote is per tile (`tile_table`, with ``replicate_fraction``
         and ``tiles``), and the columns are ``feature``, ``n_tiles`` (the tiles reporting
         it; with ``missing="fail"``, every tile loaded), ``n_tiles_ok`` and ``feature_ok``:
         OK in all ``n_tiles``. ``min_batches`` can't be combined with it.
+
+        Parameters
+        ----------
+        min_batches : int | None
+            Fewest batches that must mark a feature OK; every reporting batch by default.
+        missing : {"ignore", "fail"}
+            ``"ignore"``: a feature absent from a batch's blocklist is judged on the batches
+            that report it. ``"fail"``: it counts as not OK there.
+        tilewise : bool
+            Vote per tile instead of per batch.
+        replicate_fraction : float
+            Per-tile share of replicates that must mark a feature OK; only with ``tilewise``.
+        tiles : Mapping[str, str] | None
+            Experiment name to tile; only with ``tilewise``.
+
+        Returns
+        -------
+        pl.DataFrame
+            One row per feature, sorted by ``feature``.
+
+        Raises
+        ------
+        ValueError
+            If ``feature_ok`` is not set (see `rethreshold`), ``missing`` is not allowed, or
+            ``min_batches`` is combined with ``tilewise``.
         """
         self._require_verdict()
         _check_missing(missing)
@@ -262,6 +352,16 @@ class Blocklists(Dataset):
 
         With ``missing="fail"`` a feature absent from a batch's blocklist counts as not OK
         there. See `table`.
+
+        Parameters
+        ----------
+        min_batches, missing, tilewise, replicate_fraction, tiles
+            As in `table`.
+
+        Returns
+        -------
+        list[str]
+            The ``feature`` names that are OK, sorted.
         """
         table = self.table(
             min_batches,

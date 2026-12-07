@@ -126,14 +126,12 @@ Every parameter from `random_seed` down to the `ovwt_*` set, except the `cell_di
 fisseq-data-pipeline: downstream of `EMBED_CELLS` this pipeline runs that pipeline's stages
 (see [Shared stages](../common/stages.md)).
 
-The parameters this pipeline used to have under its own names were renamed to the data
-pipeline's: `aggregate_methods` → `feature_select_types`, `aggregate_methods_passthrough` →
+Old parameter names are warned about and ignored (`RENAMED_PARAMS` in
+`config/experiments.py`); set the data pipeline's name instead: `aggregate_methods` → `feature_select_types`, `aggregate_methods_passthrough` →
 `feature_select_passthrough_types`, `aggregate_methods_cp_features` →
 `feature_select_types_cp_features`, `reproducibility_bootstrap_reps` →
-`feature_select_bootstrap_reps` (`RENAMED_PARAMS` in `config/experiments.py`). An old
-`params.yaml` that still sets an old name runs, with a warning that it is ignored: set the new
-name instead. `feature_select_min_correlation` (and its old name
-`reproducibility_min_correlation`) was removed: the blocklists report each feature's `median_r`
+`feature_select_bootstrap_reps`. `feature_select_min_correlation` (and
+`reproducibility_min_correlation`) has no effect: the blocklists report each feature's `median_r`
 with no threshold, and `fisseqborn-global --min-correlation` applies one. Setting it is warned
 about and ignored.
 

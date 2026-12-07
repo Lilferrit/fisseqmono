@@ -37,11 +37,29 @@ def _join_methods(frames: list[pl.DataFrame], label_column: str) -> pl.DataFrame
 
 @dataclasses.dataclass
 class CombatFeaturesParams(CombatInput):
-    """Hydra structured configuration for COMBAT_FEATURES (see :class:`CombatInput`)."""
+    """Hydra structured configuration for COMBAT_FEATURES; all fields are :class:`CombatInput`'s."""
 
 
 def run_combat_features(cfg: CombatFeaturesParams) -> None:
-    """Run the stage with ``cfg`` (``output_dir`` must exist)."""
+    """
+    Run COMBAT_FEATURES: stack every experiment's aggregates and ComBat-correct the features.
+
+    Parameters
+    ----------
+    cfg : CombatFeaturesParams
+        Stage configuration; ``output_dir`` must already exist (see
+        :func:`fisseq_common.stages.config.prepare_output`).
+
+    Raises
+    ------
+    ValueError
+        If ``input_files`` and ``batch_names`` differ in length, or two files of one
+        experiment share a column other than ``label_column``.
+
+    Notes
+    -----
+    Writes ``{output_root.}features.parquet`` to ``cfg.output_dir`` and logs progress.
+    """
     prefix = f"{cfg.output_root}." if cfg.output_root is not None else ""
     batches = {
         name: _join_methods(frames, cfg.label_column)

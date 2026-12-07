@@ -24,7 +24,8 @@ def assign_points(
     scores: np.ndarray, point_ranges: Mapping[int, Sequence[Sequence[float]]]
 ) -> np.ndarray:
     """Points for each score: the first point (in `POINT_ORDER`) with a range containing
-    it (bounds inclusive), else 0. NaN scores get 0."""
+    it (bounds inclusive), else 0. NaN scores get 0.
+    """
     scores = np.asarray(scores, dtype=float)
     out = np.zeros(scores.shape, dtype=np.int64)
     unset = ~np.isnan(scores)
@@ -91,6 +92,7 @@ class Calibration:
     reliable : bool
         False when a control group is small or another warning applies; see ``warnings``.
     warnings : list[str]
+        Notes logged during the fit, e.g. dropped groups and unreliable estimates.
     settings : dict
         The arguments the calibration was fit with, including ``seed``.
     fits : list[dict]
@@ -119,15 +121,35 @@ class Calibration:
     settings: dict[str, Any]
     fits: list[dict[str, Any]] = dataclasses.field(repr=False)
 
-    # ----- scoring --------------------------------------------------------------------
-
     def points(self, scores: Any) -> np.ndarray:
-        """Evidence points (``-8..8``, 0 for indeterminate) for each score."""
+        """Evidence points (``-8..8``, 0 for indeterminate) for each score.
+
+        Parameters
+        ----------
+        scores : array-like
+            Score values; NaN gets 0 points.
+
+        Returns
+        -------
+        np.ndarray
+            Integer points, same shape as ``scores``.
+        """
         return assign_points(scores, self.point_ranges)
 
     def log_lr(self, scores: Any) -> np.ndarray:
         """Median bootstrap ``log LR+`` at each score (linear interpolation on ``grid``,
-        held constant beyond its ends)."""
+        held constant beyond its ends).
+
+        Parameters
+        ----------
+        scores : array-like
+            Score values.
+
+        Returns
+        -------
+        np.ndarray
+            ``log LR+``, same shape as ``scores``; NaN for NaN scores.
+        """
         grid = np.asarray(self.grid)
         curve = np.asarray(self.log_lr_median, dtype=float)
         ok = np.isfinite(curve)
@@ -137,17 +159,45 @@ class Calibration:
         return out
 
     def lr(self, scores: Any) -> np.ndarray:
-        """Median bootstrap local positive likelihood ratio at each score."""
+        """Median bootstrap local positive likelihood ratio at each score.
+
+        Parameters
+        ----------
+        scores : array-like
+            Score values.
+
+        Returns
+        -------
+        np.ndarray
+            Likelihood ratios, same shape as ``scores``.
+        """
         return np.exp(self.log_lr(scores))
 
     def posterior(self, scores: Any) -> np.ndarray:
-        """Posterior probability of pathogenicity at each score, from `lr` and ``prior``."""
+        """Posterior probability of pathogenicity at each score, from `lr` and ``prior``.
+
+        Parameters
+        ----------
+        scores : array-like
+            Score values.
+
+        Returns
+        -------
+        np.ndarray
+            Probabilities, same shape as ``scores``.
+        """
         return posterior_from_lr(self.lr(scores), self.prior)
 
     def thresholds(self) -> dict[int, float | None]:
         """For each point value, the score where that strength begins (the bound of its
         range nearest the indeterminate region), or ``None`` if never reached. Only
-        meaningful for a one-directional calibration."""
+        meaningful for a one-directional calibration.
+
+        Returns
+        -------
+        dict[int, float | None]
+            Keyed by every point value ``-8..-1`` and ``1..8``.
+        """
         out: dict[int, float | None] = {}
         higher = self.direction == "higher_pathogenic"
         for point in POINT_ORDER:
@@ -162,9 +212,10 @@ class Calibration:
             out[point] = float(max(highs) if facing_high else min(lows))
         return out
 
-    # ----- serialization --------------------------------------------------------------
-
     def to_dict(self) -> dict[str, Any]:
+        """The calibration as a JSON-compatible dict, with ``point_ranges`` keyed by strings
+        and a ``format_version`` entry; `from_dict` inverts it.
+        """
         d = dataclasses.asdict(self)
         d["point_ranges"] = {
             str(k): [list(r) for r in v] for k, v in self.point_ranges.items()
@@ -174,6 +225,22 @@ class Calibration:
 
     @classmethod
     def from_dict(cls, d: Mapping[str, Any]) -> "Calibration":
+        """Rebuild a calibration from `to_dict` output.
+
+        Parameters
+        ----------
+        d : Mapping[str, Any]
+            A dict as returned by `to_dict` (or its JSON round trip).
+
+        Returns
+        -------
+        Calibration
+
+        Raises
+        ------
+        ValueError
+            If ``format_version`` is unsupported or ``d`` has unknown fields.
+        """
         d = dict(d)
         version = d.pop("format_version", FORMAT_VERSION)
         if version != FORMAT_VERSION:
@@ -190,7 +257,20 @@ class Calibration:
 
     def to_json(self, path: str | PathLike | None = None, **dump_kw: Any) -> str:
         """The calibration as JSON (infinite bounds as ``Infinity``, as upstream ExCALIBR
-        writes them); also written to ``path`` if given."""
+        writes them); also written to ``path`` if given.
+
+        Parameters
+        ----------
+        path : str | PathLike | None
+            File to write, creating parent directories; nothing is written when ``None``.
+        **dump_kw
+            Arguments for `json.dumps`, e.g. ``indent``.
+
+        Returns
+        -------
+        str
+            The JSON text.
+        """
         text = json.dumps(_plain(self.to_dict()), **dump_kw)
         if path is not None:
             path = pathlib.Path(path)
@@ -200,7 +280,22 @@ class Calibration:
 
     @classmethod
     def from_json(cls, source: str | PathLike) -> "Calibration":
-        """Load a calibration from a JSON string or a path to a JSON file."""
+        """Load a calibration from a JSON string or a path to a JSON file.
+
+        Parameters
+        ----------
+        source : str | PathLike
+            JSON text (a string starting with ``{``) or the path of a file holding it.
+
+        Returns
+        -------
+        Calibration
+
+        Raises
+        ------
+        ValueError
+            As `from_dict`.
+        """
         if isinstance(source, PathLike) or (
             isinstance(source, str) and not source.lstrip().startswith("{")
         ):
@@ -209,7 +304,7 @@ class Calibration:
 
 
 def _plain(value: Any) -> Any:
-    """numpy scalars and arrays -> Python types, recursively."""
+    """Numpy scalars and arrays -> Python types, recursively."""
     if isinstance(value, dict):
         return {k: _plain(v) for k, v in value.items()}
     if isinstance(value, (list, tuple)):

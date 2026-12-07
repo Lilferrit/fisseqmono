@@ -59,7 +59,21 @@ def split_keys(
     """
     Split ``keys_df``'s cells 50/50, stratified by ``label_column``.
 
-    Returns the two halves' ``join_keys`` columns, each in ``keys_df``'s row order.
+    Parameters
+    ----------
+    keys_df : pl.DataFrame
+        One row per cell: ``join_keys`` and ``label_column``.
+    label_column : str
+        Variant label the split is stratified on.
+    join_keys : sequence of str
+        Columns of ``keys_df`` kept in the output.
+    seed : int
+        ``random_state`` of the split.
+
+    Returns
+    -------
+    tuple of pl.DataFrame
+        The two halves' ``join_keys`` columns, each in ``keys_df``'s row order.
 
     Raises
     ------
@@ -92,8 +106,23 @@ def split_keys(
 
 def run_generate_split(cfg: GenerateSplitParams) -> None:
     """
-    Run the stage with ``cfg`` (``output_dir`` must exist): write ``{prefix}half1.parquet``
-    and ``{prefix}half2.parquet``, with ``prefix`` = ``{output_root}.`` when set.
+    Run GENERATE_SPLIT: write one bootstrap replicate's two cell-key halves.
+
+    Parameters
+    ----------
+    cfg : GenerateSplitParams
+        Stage configuration; ``output_dir`` must already exist (see
+        :func:`fisseq_common.stages.config.prepare_output`).
+
+    Raises
+    ------
+    ValueError
+        If a label has fewer than two QC-passed cells (see :func:`split_keys`).
+
+    Notes
+    -----
+    Writes ``{output_root.}half1.parquet`` and ``{output_root.}half2.parquet`` to
+    ``cfg.output_dir``. The split is seeded with ``random_seed + bootstrap_idx``.
     """
     join_keys = row_keys(cfg.join_keys)
     output_dir = pathlib.Path(cfg.output_dir)

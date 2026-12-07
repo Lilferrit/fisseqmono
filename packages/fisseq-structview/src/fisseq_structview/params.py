@@ -34,6 +34,7 @@ class StructureSpec:
 
     @property
     def name(self) -> str:
+        """Display name: the label if set, else the file name."""
         return self.label or self.path.name
 
 
@@ -61,6 +62,8 @@ class RegionSpec:
 
 @dataclass(frozen=True)
 class Params:
+    """Everything the viewer needs to load a pipeline run and its structures."""
+
     pipeline_dir: str
     structures: tuple[StructureSpec, ...]
     layout: str | None = None
@@ -99,7 +102,8 @@ CHOICES = {
 
 def _resolve(value: "str | PathLike[str]", base: pathlib.Path | None) -> pathlib.Path:
     """``value`` with ``~`` expanded, relative to ``base`` (the file's directory) when not
-    absolute; relative to the working directory without a ``base`` (command-line values)."""
+    absolute; relative to the working directory without a ``base`` (command-line values).
+    """
     path = pathlib.Path(value).expanduser()
     return path if path.is_absolute() or base is None else base / path
 
@@ -112,7 +116,8 @@ def resolve_paths(
     values: Mapping[str, Any], base: pathlib.Path | None
 ) -> dict[str, Any]:
     """``values`` (a parameters mapping) with its paths resolved against ``base``: the
-    structures, the ClinVar table, a cache directory and a local pipeline directory."""
+    structures, the ClinVar table, a cache directory and a local pipeline directory.
+    """
     out = dict(values)
     if isinstance(out.get("pipeline_dir"), (str, PathLike)) and not _is_remote(
         out["pipeline_dir"]

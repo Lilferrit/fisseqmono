@@ -7,7 +7,6 @@ an experiment's ``wells:`` entry) into the experiment's
 ``cell_table.parquet``: one row per cell, :data:`CELL_META_SCHEMA` first
 (``utils/cell_table.py``) and then, with ``cp_features``, the CellProfiler
 feature columns ``feature_pattern`` matches, under their own names.
-BUILD_CELL_METADATA and BUILD_CP_FEATURES read only this table.
 
 A cell's ``meta_cell_index`` is its 0-based row in its well's CSV: what
 starcall's cell dataset calls ``table_row``, so EMBED_CELLS' embeddings join
@@ -58,9 +57,7 @@ class BuildCellTableConfig(AppConfig):
     """
     Hydra structured configuration for BUILD_CELL_TABLE.
 
-    Extends AppConfig (output_dir, output_root, log_level, random_seed);
-    this stage's own logic doesn't consume random_seed itself, but every
-    stage config inherits it uniformly.
+    ``random_seed`` (inherited from AppConfig) is unused by this stage.
 
     Attributes
     ----------
@@ -101,6 +98,22 @@ def well_cell_table(
     celltable: str, well: str, cfg: BuildCellTableConfig
 ) -> pl.DataFrame:
     """One well's rows of ``cell_table.parquet``, in the CSV's row order.
+
+    Parameters
+    ----------
+    celltable : str
+        Path to the well's starcall cell table CSV.
+    well : str
+        Well name, written to ``meta_well``.
+    cfg : BuildCellTableConfig
+        Supplies the genotype column names, ``wt_label``, ``cp_features`` and
+        ``feature_pattern``.
+
+    Returns
+    -------
+    pl.DataFrame
+        ``CELL_META_SCHEMA`` columns, then the CellProfiler feature columns if
+        ``cp_features`` is set.
 
     Raises
     ------
@@ -155,6 +168,17 @@ def well_cell_table(
 def build_cell_table(cfg: BuildCellTableConfig) -> pl.DataFrame:
     """Every well's rows (:func:`well_cell_table`), stacked in ``wells:`` order.
 
+    Parameters
+    ----------
+    cfg : BuildCellTableConfig
+        Supplies ``celltables`` and ``celldatasets`` plus what
+        :func:`well_cell_table` reads.
+
+    Returns
+    -------
+    pl.DataFrame
+        One row per cell across all wells.
+
     Raises
     ------
     ValueError
@@ -197,7 +221,12 @@ _cs.store(name="build_cell_table_main", node=BuildCellTableConfig)
 @hydra.main(version_base=None, config_path=None, config_name="build_cell_table_main")
 def main(cfg: DictConfig) -> None:
     """
-    Hydra entry point: one experiment's wells into one cell_table.parquet.
+    Write one experiment's wells to one ``cell_table.parquet`` in ``output_dir``.
+
+    Parameters
+    ----------
+    cfg : DictConfig
+        Hydra config for :class:`BuildCellTableConfig`.
 
     Configuration
     -------------

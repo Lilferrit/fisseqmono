@@ -240,12 +240,8 @@ CellProfiler outputs still land.
 failed; the failure shows up as an `Error executing process` line and as
 missing output files, not as an exit code.
 
-QC sees every row of `cell_table.parquet`, so `filtered_cells.parquet`
-can cover cells that never reached `embeddings.parquet` (say, a table row starcall cut no
-crop for). Every consumer inner-joins it back on the pipeline's
-`join_keys`, so the extra rows drop out where they don't apply -- and QC
-thresholds don't shift depending on whether the embedding pass
-succeeded.
+The extra rows QC keeps for cells that were never embedded are covered in
+[Architecture](architecture.md#architecture-decisions), decision 17.
 
 ## Profiles and containers
 

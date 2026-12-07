@@ -118,9 +118,6 @@ def test_detect():
     )
 
 
-# --- data pipeline ----------------------------------------------------------------------
-
-
 def test_data_profiles_load():
     profiles = fb.Profiles.from_pipeline(
         DATA_RUN, types=["median", "KS"], passthrough=[], metadata=["meta_num_cells"]
@@ -148,9 +145,6 @@ def test_data_blocklists_and_ovwt_load():
     scores = fb.OvwtScores.from_pipeline(DATA_RUN).collect()
     assert {"auroc_median_fold", "auroc_folds"} <= set(scores.columns)
     assert sorted(scores["meta_experiment"].unique()) == ["batch1", "batch2"]
-
-
-# --- embeddings pipeline, Cell-DINO track --------------------------------------------------
 
 
 def test_embeddings_profiles_load():
@@ -189,9 +183,6 @@ def test_embeddings_blocklists_and_ovwt_load():
     assert sorted(scores["meta_experiment"].unique()) == ["batch1", "batch2"]
 
 
-# --- embeddings pipeline, CellProfiler track ------------------------------------------------
-
-
 def test_cp_features_profiles_load():
     df = fb.Profiles.from_pipeline(
         EMB_RUN, types=["median"], track="cp_features"
@@ -218,9 +209,6 @@ def test_cp_features_ovwt_load():
 def test_cp_features_track_has_no_blocklists():
     with pytest.raises(ValueError, match="no blocklists"):
         fb.Blocklists.from_pipeline(EMB_RUN, track="cp_features")
-
-
-# --- fisseqborn-global ------------------------------------------------------------------------
 
 
 def test_fisseqborn_global_runs_on_the_embeddings_run(tmp_path):

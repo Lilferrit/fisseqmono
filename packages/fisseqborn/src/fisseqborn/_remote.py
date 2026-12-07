@@ -54,7 +54,8 @@ def parse(spec: object) -> tuple[str, str] | None:
 
 def temp_dir(host: str, root: str) -> pathlib.Path:
     """The session's download dir for ``host:root``, created on first use. It is not
-    deleted: the loaders' lazy frames read from it."""
+    deleted: the loaders' lazy frames read from it.
+    """
     key = (host, root)
     if key not in _TEMP_DIRS:
         _TEMP_DIRS[key] = pathlib.Path(tempfile.mkdtemp(prefix="fisseqborn-"))
@@ -65,7 +66,8 @@ def temp_dir(host: str, root: str) -> pathlib.Path:
 def local_dir(host: str, root: str, cache: "_cache.Cache") -> pathlib.Path:
     """Where the files of ``host:root`` are copied: ``<cache>/remote/<host>/<root>`` (a
     relative ``root``, which scp reads from the remote home, under ``~/``), or without a
-    ``cache`` the session's `temp_dir`."""
+    ``cache`` the session's `temp_dir`.
+    """
     remote = pathlib.PurePosixPath(root)
     parts = remote.parts[1:] if remote.is_absolute() else ("~", *remote.parts)
     local = _cache.cache_dir(cache, "remote", host, *parts)
@@ -75,7 +77,8 @@ def local_dir(host: str, root: str, cache: "_cache.Cache") -> pathlib.Path:
 def _run(argv: Sequence[str]) -> subprocess.CompletedProcess[str]:
     """Run ssh / scp, capturing their output. ssh asks for passwords and 2FA codes on the
     terminal (``/dev/tty``), so prompts still work from a shell; without a terminal (e.g. a
-    notebook) it needs a key or a running agent."""
+    notebook) it needs a key or a running agent.
+    """
     return subprocess.run(list(argv), capture_output=True, text=True, check=False)
 
 
@@ -112,7 +115,8 @@ class Remote:
     def glob(self, patterns: Sequence[str]) -> list[str]:
         """The paths (relative to the run) matching any of ``patterns``, which may use
         ``*``; a pattern ending in ``/`` matches directories only. Runs one ``ssh ls``.
-        Raises `FileNotFoundError` if nothing matches."""
+        Raises `FileNotFoundError` if nothing matches.
+        """
         command = f"cd {_quote_root(self.root)} && ls -1d -- " + " ".join(
             _quote_glob(p) for p in patterns
         )

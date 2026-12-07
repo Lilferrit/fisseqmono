@@ -54,6 +54,15 @@ class ExplainedVariancePlot(Plot):
     palette : mapping | str | list | None
         Colors of the threshold lines, keyed by threshold; with several datasets, colors
         of the datasets, keyed by name.
+    title, figsize, dpi
+        See `Plot`.
+
+    Raises
+    ------
+    ValueError
+        If no dataset is given, ``order`` names an unknown dataset, ``kind`` or ``x`` is
+        not an allowed value, no PCA was fitted on a `Profiles`, or
+        ``explained_variance_ratio`` is missing.
     """
 
     def __init__(
@@ -112,8 +121,25 @@ class ExplainedVariancePlot(Plot):
         return self.ratios[name]
 
     def n_components(self, threshold: float, name: str | None = None) -> int:
-        """The fewest components whose cumulative explained variance reaches ``threshold``
-        (in dataset ``name`` when there are several)."""
+        """The fewest components whose cumulative explained variance reaches ``threshold``.
+
+        Parameters
+        ----------
+        threshold : float
+            Cumulative explained-variance ratio, 0 to 1.
+        name : str, optional
+            Dataset to use; required when several were given.
+
+        Returns
+        -------
+        int
+            At most the dataset's number of components.
+
+        Raises
+        ------
+        ValueError
+            If ``name`` is missing for several datasets or unknown.
+        """
         ratios = self._ratios_of(name)
         k = int(np.searchsorted(np.cumsum(ratios), threshold - 1e-12)) + 1
         return min(k, len(ratios))

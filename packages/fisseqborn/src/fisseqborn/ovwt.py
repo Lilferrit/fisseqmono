@@ -86,12 +86,12 @@ class OvwtScores(Dataset):
         variant_col: str = "meta_aa_changes",
         batch_col: str = "meta_experiment",
     ) -> Self:
-        """Read each batch's OvWT ``results.parquet`` (``ovwt_batchwise/<batch>/``; the
-        embeddings pipeline's CellProfiler track: ``ovwt_batchwise_cp_features/<batch>/``)
-        for every batch (or ``batches``, minus those matching ``exclude``), tagging each
-        row with its batch in ``batch_col``. A remote ``pipeline_dir``
-        (``"user@host:/path"``, with ``cache`` and ``refresh``), ``layout`` and
-        ``track`` are handled as in `Profiles.from_pipeline`.
+        """Read each batch's OvWT ``results.parquet`` into one row per (variant, batch).
+
+        Reads ``ovwt_batchwise/<batch>/`` (the embeddings pipeline's CellProfiler track:
+        ``ovwt_batchwise_cp_features/<batch>/``) for every batch, tagging each row with its
+        batch in ``batch_col``. Remote runs, ``layout`` and ``track`` work as in
+        `Profiles.from_pipeline`.
 
         Columns are those the pipeline writes: ``auroc_median_fold``, the per-fold
         ``auroc_folds`` list, ``meta_n_barcodes`` and ``meta_n_cells``. Earlier runs also
@@ -103,6 +103,33 @@ class OvwtScores(Dataset):
         detected per batch: ``variant`` becomes ``variant_col`` and the counts are renamed
         by `LEGACY_RENAMES`, while the score columns keep their names, e.g.
         ``profiles.distinguishability(ovwt, score="test_auroc")``.
+
+        Parameters
+        ----------
+        pipeline_dir : str | PathLike | Source
+            Local run directory, remote ``"user@host:/path"``, or an open pipeline source.
+        cache : bool | str | PathLike, default False
+            Where remote files are copied; ``True`` for the user cache directory, ``False``
+            for a temporary directory kept for the session. Ignored for a local run.
+        refresh : bool, default False
+            Copy remote files again instead of reusing cached ones.
+        layout : str | None, default None
+            ``"data"`` or ``"embeddings"``; ``None`` detects it from the run's directories.
+        track : str, default "embeddings"
+            ``"cp_features"`` reads the embeddings pipeline's CellProfiler track.
+        batches : Sequence[str] | None, default None
+            Batches to read; ``None`` reads every batch the run has.
+        exclude : str | re.Pattern | Sequence | None, default None
+            ``fnmatch`` globs or compiled regexes; matching batches are dropped.
+        variant_col : str, default "meta_aa_changes"
+            Variant label column; the legacy ``variant`` column is renamed to it.
+        batch_col : str, default "meta_experiment"
+            Column that holds each row's batch name.
+
+        Returns
+        -------
+        OvwtScores
+            One row per (variant, batch).
         """
         src = _pipeline.source(pipeline_dir, cache, refresh, layout, track)
         names = src.batches("ovwt", batches, exclude)
@@ -132,7 +159,30 @@ class OvwtScores(Dataset):
         """Read the pipeline's ComBat-corrected scores (``combat/ovwt_scores.parquet``; the
         embeddings pipeline's CellProfiler track: ``combat_cp_features/``): one row per
         (variant, batch), the scores corrected in place (same names) by COMBAT_OVWT, without
-        ``auroc_folds``. Arguments as in `from_pipeline`. Collapse with `per_variant`.
+        ``auroc_folds``. Collapse with `per_variant`.
+
+        Parameters
+        ----------
+        pipeline_dir : str | PathLike | Source
+            Local run directory, remote ``"user@host:/path"``, or an open pipeline source.
+        cache : bool | str | PathLike, default False
+            Where remote files are copied; ``True`` for the user cache directory, ``False``
+            for a temporary directory kept for the session. Ignored for a local run.
+        refresh : bool, default False
+            Copy remote files again instead of reusing cached ones.
+        layout : str | None, default None
+            ``"data"`` or ``"embeddings"``; ``None`` detects it from the run's directories.
+        track : str, default "embeddings"
+            ``"cp_features"`` reads the embeddings pipeline's CellProfiler track.
+        variant_col : str, default "meta_aa_changes"
+            Variant label column.
+        batch_col : str, default "meta_experiment"
+            Column that holds each row's batch name.
+
+        Returns
+        -------
+        OvwtScores
+            One row per (variant, batch).
         """
         src = _pipeline.source(pipeline_dir, cache, refresh, layout, track)
         (path,) = src.files([src.layout.combat_ovwt()])
@@ -142,6 +192,20 @@ class OvwtScores(Dataset):
     def from_global(cls, pipeline_dir: str | PathLike, channel: str, **kw: Any) -> Self:
         """Read ``global/<channel>/ovwt_distinguishability/global_scores.parquet`` from
         an older pipeline run.
+
+        Parameters
+        ----------
+        pipeline_dir : str | PathLike
+            Local run directory.
+        channel : str
+            Channel subdirectory of ``global/``.
+        **kw
+            Passed to the constructor.
+
+        Returns
+        -------
+        OvwtScores
+            The per-variant scores.
 
         One row per variant with ``meta_median_auroc_pooled``,
         ``meta_median_auroc_median_barcode`` and ``meta_median_auroc_median_fold`` (each
@@ -174,7 +238,8 @@ class OvwtScores(Dataset):
 
     def _score_columns(self, score: str | Sequence[str] | None) -> list[str]:
         """``score`` as a list of numeric score columns; ``None`` means every column of
-        `SCORES` present."""
+        `SCORES` present.
+        """
         if score is None:
             scores = [s for s in SCORES if s in self.columns]
             if not scores:
@@ -211,6 +276,23 @@ class OvwtScores(Dataset):
         score columns still holding a null (each logged as a warning). Unlike `correct`,
         scores aren't kept on a reference scale: an AUROC can leave [0, 1]. The pipeline's
         COMBAT_OVWT runs the same correction (`from_combat`).
+
+        Parameters
+        ----------
+        score : str | Sequence[str] | None, default None
+            Score column(s); ``None`` uses every column of `SCORES` present.
+        mean_only : bool, default False
+            Correct only each batch's location, not its scale.
+
+        Returns
+        -------
+        OvwtScores
+            The scores plus ``<score>_corrected`` columns.
+
+        Raises
+        ------
+        ValueError
+            If no score column is found or a score column is not numeric.
         """
         from fisseq_common.combat import combat_frame
 
@@ -255,6 +337,30 @@ class OvwtScores(Dataset):
         The standard deviation uses ``ddof=1``; when it is below float32 epsilon (or a
         batch has fewer than two reference scores, which is logged as a warning) every
         corrected score of that batch is null.
+
+        Parameters
+        ----------
+        score : str | Sequence[str] | None, default None
+            Score column(s); ``None`` uses every column of `SCORES` present.
+        reference : {"synonymous", "all"}, default "synonymous"
+            Rows whose scores set each batch's mean and standard deviation.
+        rescale : bool, default True
+            Rescale to the median batch mean and standard deviation (True) or return the
+            plain z-score (False).
+        output_col : str | None, default None
+            Name of the corrected column; only with a single score. ``None`` uses
+            ``<score>_corrected``.
+
+        Returns
+        -------
+        OvwtScores
+            The scores plus the corrected columns.
+
+        Raises
+        ------
+        ValueError
+            If ``output_col`` is given with several scores, ``reference`` is unknown, or
+            a score column is missing or not numeric.
         """
         scores = self._score_columns(score)
         if output_col is not None and len(scores) != 1:
@@ -338,6 +444,20 @@ class OvwtScores(Dataset):
         where any of them is present), sums ``meta_n_cells`` and ``meta_n_barcodes`` when
         present, and keeps the first value of any other ``meta_`` column. Other score
         columns, and ``auroc_folds``, are dropped.
+
+        Parameters
+        ----------
+        score : str | Sequence[str], default "auroc_median_fold"
+            Score column(s) to aggregate.
+        agg : {"median", "mean"}, default "median"
+            Statistic across batches.
+        n_col : str, default "meta_n_experiments"
+            Output column counting the batches with a score.
+
+        Returns
+        -------
+        OvwtScores
+            One row per variant.
         """
         scores = self._score_columns(score)
         self._require(self.variant_col, self.batch_col)

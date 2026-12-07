@@ -22,53 +22,33 @@ the shared Nextflow modules from `packages/fisseq-common/nextflow/`, so it needs
 workspace checkout. See [Installation](installation.md) for requirements and the pip-only
 path.
 
-## 2. Get a `nextflow.config`
+## 2. Write a site config
 
-The package ships a `nextflow.config` with default `params` and a set
-of commented-out profile stubs (`venv`, `conda`, `singularity`, `sge`). You can
-either run with it as-is, or copy it and use it as a template for your own
-site.
+The package's `nextflow.config` holds container settings and two profiles (`local`, no
+container; `singularity`), no executor or resource settings, and no parameter defaults
+(those are in `params.yaml`). A cluster run takes a config of your own, passed with `-c`,
+with a profile naming your executor, queue and resources:
 
-If you've already cloned the repo, you have it at
-`packages/fisseq-data-pipeline/nextflow.config`. To fetch just the config file on its own,
-download it directly from GitHub:
-
-```bash
-wget https://raw.githubusercontent.com/Lilferrit/fisseqmono/main/packages/fisseq-data-pipeline/nextflow.config -O your.config
+```groovy
+// your.config
+profiles {
+    my_sge {
+        process {
+            executor       = 'sge'
+            queue          = 'all.q'           // SGE queue name
+            clusterOptions = '-V'              // forward current environment to each job
+            cpus           = 4
+            memory         = '16 GB'
+            time           = '4h'
+        }
+    }
+}
 ```
 
-### Making your own profile
-
-Nextflow profiles control *where* and *how* each process runs (executor,
-queue, resources, environment setup) — separate from the pipeline `params` in
-the same file. To add one:
-
-1. Copy `your.config` (or `nextflow.config`) somewhere you can edit it.
-2. Uncomment one of the stub blocks in `profiles { }` — the `sge` stub is the
-   right starting point for a Sun Grid Engine cluster:
-
-   ```groovy
-   sge {
-       process {
-           executor       = 'sge'
-           queue          = 'all.q'           // SGE queue name
-           clusterOptions = '-V'              // forward current environment to each job
-           cpus           = 4
-           memory         = '16 GB'
-           time           = '4h'
-           beforeScript   = "source /path/to/.venv/bin/activate"
-       }
-   }
-   ```
-
-3. Rename the block to something specific to your site if you like (e.g.
-   `my_sge`) and fill in your actual queue name, resource limits, and a
-   `beforeScript` that makes `fisseq_data_pipeline` and `fisseq_common[stages]` importable
-   on each compute node — either activating a pre-built venv (recommended) or installing it
-   fresh on every run. See [Installation: Cluster / HPC](installation.md#cluster-hpc)
-   for both `beforeScript` options in full.
-4. Pass your config and profile name at run time with `-c your.config -profile
-   my_sge` (see the run commands below).
+Add a `beforeScript` that makes `fisseq_data_pipeline` and `fisseq_common[stages]` importable
+on each compute node when running without a container; see
+[Installation: Cluster / HPC](installation.md#cluster-hpc). Pass the config and profile name
+at run time with `-c your.config -profile my_sge`.
 
 ## 3. Run commands
 
@@ -78,7 +58,7 @@ From `packages/fisseq-data-pipeline/` in your clone:
 nextflow run . -c your.config -profile my_sge --pipeline_dir /path/to/experiment -params-file params.yaml
 ```
 
-Resume a previously interrupted run instead of starting over:
+Resume an interrupted run:
 
 ```bash
 nextflow run . -c your.config -profile my_sge --pipeline_dir /path/to/experiment -params-file params.yaml -resume

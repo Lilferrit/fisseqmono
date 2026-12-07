@@ -18,7 +18,15 @@ def _natural_sorted(values: Sequence[Any]) -> list[Any]:
 
 
 def with_cbar_label(kw: dict[str, Any], label: str) -> dict[str, Any]:
-    """``kw`` with ``label`` as the default colorbar label; a caller's ``cbar_kws`` wins."""
+    """``kw`` with ``label`` as the default colorbar label; a caller's ``cbar_kws`` wins.
+
+    Parameters
+    ----------
+    kw : dict[str, Any]
+        Heatmap keyword arguments; not mutated.
+    label : str
+        Default colorbar label.
+    """
     return {**kw, "cbar_kws": {"label": label, **(kw.get("cbar_kws") or {})}}
 
 
@@ -29,6 +37,7 @@ class Heatmap(Plot):
     Parameters
     ----------
     data : pl.DataFrame
+        Long-form or wide-form matrix data.
     index : str
         Row-label column.
     columns : str | Sequence[str] | None
@@ -49,7 +58,13 @@ class Heatmap(Plot):
     row_order, col_order : Sequence | None
         Label orders. Default: natural sort.
     cmap, vmin, vmax, center, annot, fmt, **kw
-        Passed to `seaborn.heatmap`.
+        Passed to `seaborn.heatmap`; ``annot`` defaults to False and ``fmt`` to ``".2f"``.
+    title : str | None
+        Figure title; ``None`` for no title.
+    figsize : tuple[float, float] | None
+        Figure size in inches; ``None`` uses ``default_figsize`` (6 x 5).
+    dpi : int | None
+        Figure resolution; ``None`` uses the configured default.
     """
 
     default_figsize = (6.0, 5.0)
@@ -118,15 +133,30 @@ class Heatmap(Plot):
     def from_matrix(
         cls, matrix: MetricMatrix, *, index: str | None = None, **kw: Any
     ) -> Self:
-        """Heatmap of a `MetricMatrix`, computed (e.g. `Metric.pairwise`,
-        `Profiles.distances`) or loaded (`MetricMatrix.from_array`, `MetricMatrix.load`).
+        """Build a heatmap from a `MetricMatrix`.
+
+        The matrix is computed (e.g. `Metric.pairwise`, `Profiles.distances`) or loaded
+        (`MetricMatrix.from_array`, `MetricMatrix.load`).
 
         The rows and columns keep the matrix's order. The color scale defaults to the
         metric's (`Metric.default_scale`: ``vlag`` from -1 to 1 for a similarity,
         ``Blues`` from 0 to 1 for a squared one, ``Blues_r`` from 0 for a distance), the
         colorbar is labeled with it, and cells are annotated when the matrix is at most
         20 × 20. The matrix's ``n_shared`` (if any) becomes the plot's ``n_shared``.
-        ``index`` names the label column (default: the matrix's ``key`` or ``"label"``).
+
+        Parameters
+        ----------
+        matrix : MetricMatrix
+            Matrix to draw.
+        index : str | None, default None
+            Name of the row-label column; ``None`` uses the matrix's ``key`` or ``"label"``.
+        **kw
+            Passed to the constructor, overriding the defaults above.
+
+        Returns
+        -------
+        Heatmap
+            Heatmap in the matrix's row and column order.
         """
         index = index or matrix.key or "label"
         wide = matrix.to_frame(index).with_columns(pl.col(index).cast(pl.String))
@@ -158,8 +188,9 @@ class Heatmap(Plot):
         min_shared: int = 10,
         **kw: Any,
     ) -> Self:
-        """Heatmap of ``metric`` (see `fisseqborn.metrics`; default Pearson r) between
-        every pair of ``columns`` (default: all numeric columns). Each cell is computed
+        """Build a heatmap of ``metric`` between every pair of columns.
+
+        ``metric`` is any in `fisseqborn.metrics` (default Pearson r). Each cell is computed
         over the rows where both of its columns are finite, so sparse inputs (e.g. one
         column per batch, with batches covering different tiles) still work; see
         `Metric.pairwise`.
@@ -174,6 +205,32 @@ class Heatmap(Plot):
 
         The color scale is the metric's (see `from_matrix`), with ``annot=True``; the
         colorbar is labeled with the metric, e.g. ``"Pearson r²"``.
+
+        Parameters
+        ----------
+        data : pl.DataFrame
+            Frame holding the columns to compare.
+        columns : Sequence[str] | None, default None
+            Columns for the x axis (and the y axis without ``y_columns``); ``None`` uses
+            every numeric column.
+        y_columns : Sequence[str] | None, default None
+            Columns for the y axis; ``None`` compares ``columns`` with themselves.
+        metric : str | Metric, default "pearson"
+            Metric name or instance, resolved with `Metric.get`.
+        min_shared : int, default 10
+            Minimum finite shared rows for a cell; fewer gives NaN.
+        **kw
+            Passed to the constructor; ``annot`` defaults to True.
+
+        Returns
+        -------
+        Heatmap
+            Heatmap with ``n_shared`` set.
+
+        Raises
+        ------
+        ValueError
+            If a named column is missing from ``data``.
         """
         data = _data.as_frame(data)
         if columns is None:

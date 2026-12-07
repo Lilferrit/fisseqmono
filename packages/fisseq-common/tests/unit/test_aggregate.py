@@ -12,10 +12,6 @@ import sklearn.metrics
 import fisseq_common.stages.aggregate as m
 from fisseq_common.schema import CONTROL_COLUMN_NAME
 
-# ---------------------------------------------------------------------------
-# Fixtures
-# ---------------------------------------------------------------------------
-
 
 @pytest.fixture
 def toy_norm_df() -> pl.DataFrame:
@@ -45,11 +41,6 @@ def simple_df() -> pl.DataFrame:
 
 def _get_row(df: pl.DataFrame, label: str) -> dict:
     return df.filter(pl.col("meta_aa_changes") == label).to_dicts().pop()
-
-
-# ---------------------------------------------------------------------------
-# variant_classification
-# ---------------------------------------------------------------------------
 
 
 def test_variant_classification_adds_column():
@@ -106,12 +97,6 @@ def test_variant_classification_tagged_synonymous_is_false():
     assert result[CONTROL_COLUMN_NAME][0] is False
 
 
-# ---------------------------------------------------------------------------
-# KSAggregator / AUROCAggregator / QQCorrelationAggregator — native vs.
-# scipy/sklearn ground truth
-# ---------------------------------------------------------------------------
-
-
 @pytest.fixture
 def native_stats_df() -> pl.DataFrame:
     """
@@ -164,11 +149,6 @@ def test_ks_aggregator_matches_scipy(native_stats_df: pl.DataFrame, label: str) 
     group, ref = _group_and_ref(native_stats_df, label)
     expected = scipy.stats.ks_2samp(group, ref).statistic
     assert row["f1_KS"] == pytest.approx(expected, abs=1e-9)
-
-
-# ---------------------------------------------------------------------------
-# KSNegLogPValueAggregator — native vs. scipy ground truth
-# ---------------------------------------------------------------------------
 
 
 def test_ks_neg_log_p_aggregator_returns_expected_columns(
@@ -447,11 +427,6 @@ def test_auroc_aggregator_fully_overlapping_near_half() -> None:
     assert row["f1_AUROC"] == pytest.approx(0.5)
 
 
-# ---------------------------------------------------------------------------
-# AUROCNegLogPValueAggregator — native vs. scipy ground truth
-# ---------------------------------------------------------------------------
-
-
 def test_auroc_neg_log_p_aggregator_returns_expected_columns(
     toy_norm_df: pl.DataFrame,
 ) -> None:
@@ -602,11 +577,6 @@ def test_auroc_neg_log_p_null_when_reference_all_null() -> None:
     assert row["f1_AUROCnegLogP"] is None
 
 
-# ---------------------------------------------------------------------------
-# AUROCNegLogPValueAggregator — standalone numerical-helper verification
-# ---------------------------------------------------------------------------
-
-
 def test_standard_normal_cdf_expr_matches_scipy() -> None:
     rng = np.random.default_rng(123)
     z_vals = np.concatenate(
@@ -721,11 +691,6 @@ def test_qq_aggregator_constant_reference_returns_null() -> None:
     assert row["f1_QQ"] is None
 
 
-# ---------------------------------------------------------------------------
-# ReferenceBasedAggregator._reference_lf
-# ---------------------------------------------------------------------------
-
-
 def test_reference_pool_collected_once(toy_norm_df: pl.DataFrame) -> None:
     with patch.object(
         m.ReferenceBasedAggregator,
@@ -758,11 +723,6 @@ def test_reference_pool_drops_non_finite_values() -> None:
     assert pool["f1_ref"][0].to_list() == [1.0, 3.0]
 
 
-# ---------------------------------------------------------------------------
-# Null-value fixtures
-# ---------------------------------------------------------------------------
-
-
 @pytest.fixture
 def null_df() -> pl.DataFrame:
     """Variant group A has one null per feature; group B is all-null for f1."""
@@ -787,11 +747,6 @@ def null_ref_df() -> pl.DataFrame:
             "f2": pl.Series([None, None, None], dtype=pl.Float64),
         }
     )
-
-
-# ---------------------------------------------------------------------------
-# NativeAggregator subclasses
-# ---------------------------------------------------------------------------
 
 
 def test_mean_aggregator(simple_df: pl.DataFrame) -> None:
@@ -846,11 +801,6 @@ def test_native_aggregators_exclude_control_rows() -> None:
     ):
         result = agg_cls().aggregate(df.lazy()).collect()
         assert "WT" not in result["meta_aa_changes"].to_list()
-
-
-# ---------------------------------------------------------------------------
-# Native aggregators — edge cases
-# ---------------------------------------------------------------------------
 
 
 @pytest.fixture
@@ -973,11 +923,6 @@ def test_reference_pool_built_once_per_feature_chunk(
     assert spy.call_count == expected_calls
     for call in spy.call_args_list:
         assert len(call.args[1]) <= chunk_size
-
-
-# ---------------------------------------------------------------------------
-# feature chunking
-# ---------------------------------------------------------------------------
 
 
 @pytest.fixture
@@ -1135,11 +1080,6 @@ def test_feature_chunks_partition(
     assert [f for c in chunks for f in c] == [f"f{i}" for i in range(n_features)]
 
 
-# ---------------------------------------------------------------------------
-# aggregate() function
-# ---------------------------------------------------------------------------
-
-
 def test_aggregate_ks_returns_expected_columns(toy_norm_df: pl.DataFrame) -> None:
     result = m.aggregate(
         toy_norm_df.lazy(), label_col="meta_aa_changes", aggregator_name="KS"
@@ -1167,11 +1107,6 @@ def test_aggregate_unknown_raises() -> None:
     ).lazy()
     with pytest.raises(ValueError, match="Unknown aggregator"):
         m.aggregate(lf, label_col="meta_aa_changes", aggregator_name="bogus")
-
-
-# ---------------------------------------------------------------------------
-# main()
-# ---------------------------------------------------------------------------
 
 
 def write_agg_input_parquet(tmp_path, *, with_barcode: bool = False) -> None:
@@ -1226,11 +1161,6 @@ def write_agg_input_parquet(tmp_path, *, with_barcode: bool = False) -> None:
     pl.DataFrame(data).write_parquet(tmp_path / "input.parquet")
 
 
-# ---------------------------------------------------------------------------
-# Null handling — native aggregators
-# ---------------------------------------------------------------------------
-
-
 def test_mean_aggregator_ignores_nulls(null_df: pl.DataFrame) -> None:
     result = m.MeanAggregator().aggregate(null_df.lazy()).collect()
     row_a = _get_row(result, "A")
@@ -1280,11 +1210,6 @@ def test_std_aggregator_all_null_returns_null(null_df: pl.DataFrame) -> None:
     result = m.StdAggregator().aggregate(null_df.lazy()).collect()
     row_b = _get_row(result, "B")
     assert row_b["f1_std"] is None
-
-
-# ---------------------------------------------------------------------------
-# Null handling — reference-based aggregators
-# ---------------------------------------------------------------------------
 
 
 def _ref_based_null_df() -> pl.DataFrame:
@@ -1481,11 +1406,6 @@ def test_auroc_aggregator_all_null_reference_returns_null() -> None:
     assert row["f1_AUROC"] is None
 
 
-# ---------------------------------------------------------------------------
-# Infinity / NaN handling — reference-based aggregators
-# ---------------------------------------------------------------------------
-
-
 def test_auroc_aggregator_inf_in_variant_returns_null_not_exception() -> None:
     """inf in variant values must be silently dropped, not crash sklearn."""
     full = pl.DataFrame(
@@ -1544,11 +1464,6 @@ def test_auroc_aggregator_inf_in_reference_returns_null() -> None:
         .pop()
     )
     assert row["f1_AUROC"] is None
-
-
-# ---------------------------------------------------------------------------
-# get_aggregate_meta_data
-# ---------------------------------------------------------------------------
 
 
 @pytest.fixture
@@ -1642,11 +1557,6 @@ def test_get_aggregate_meta_data_unique_barcodes_correct(
     assert counts["B"] == 1
 
 
-# ---------------------------------------------------------------------------
-# compute_impact_score — main() integration
-# ---------------------------------------------------------------------------
-
-
 def write_agg_input_parquet_asymmetric(tmp_path) -> None:
     """Cell-level data with 3 asymmetric synonymous controls.
 
@@ -1673,11 +1583,6 @@ def test_get_aggregate_meta_data_barcode_counts_not_null(
         meta_lf_with_barcode, "meta_aa_changes"
     ).collect()
     assert result["meta_barcode_counts"].null_count() == 0
-
-
-# ---------------------------------------------------------------------------
-# downsample_control
-# ---------------------------------------------------------------------------
 
 
 def _control_df(n_control: int, n_variant: int = 2) -> pl.DataFrame:

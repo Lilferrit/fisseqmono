@@ -61,9 +61,6 @@ def _config(**overrides):
     return config
 
 
-# ── validate_config ────────────────────────────────────────────────────────
-
-
 def test_valid_config_returns_experiments():
     experiments = validate_config(_config())
     assert [e["batch_stem"] for e in experiments] == ["expt1"]
@@ -74,9 +71,6 @@ def test_returned_entries_are_copies():
     returned = validate_config(config)
     returned[0]["batch_stem"] = "mutated"
     assert config["experiments"][0]["batch_stem"] == "expt1"
-
-
-# ── validate_config: aggregation methods ───────────────────────────────────
 
 
 def test_unknown_aggregate_method_raises():
@@ -128,9 +122,6 @@ def test_valid_passthrough_selection_is_accepted():
             feature_select_passthrough_types=["KSnegLogP", "AUROCnegLogP"],
         )
     )
-
-
-# ── validate_config: reproducibility knobs ─────────────────────────────────
 
 
 @pytest.mark.parametrize("reps", [1, 0, -1, None, "ten", True])
@@ -204,9 +195,6 @@ def test_bootstrap_reps_from_cli_string_is_accepted():
         validate_config(_config(feature_select_bootstrap_reps="1"))
 
 
-# ── validate_config: renamed params ────────────────────────────────────────
-
-
 def test_renamed_params_map_to_the_data_pipelines_names():
     assert RENAMED_PARAMS == {
         "aggregate_methods": "feature_select_types",
@@ -240,9 +228,6 @@ def test_unset_renamed_params_dont_warn(caplog):
     with caplog.at_level("WARNING"):
         validate_config(_config(aggregate_methods=None))
     assert "is ignored" not in caplog.text
-
-
-# ── validate_config: OVWT cross-validation ─────────────────────────────────
 
 
 @pytest.mark.parametrize("mode", ["leave_one_barcode_out", "KFOLD", "", None])
@@ -330,9 +315,6 @@ def test_unknown_entry_field_raises():
         validate_config(_config(experiments=[_entry(welz=[])]))
 
 
-# ── wells ──────────────────────────────────────────────────────────────────
-
-
 @pytest.mark.parametrize("wells", [None, [], {"celltable": "t", "celldataset": "d"}])
 def test_wells_must_be_a_non_empty_list(wells):
     entry = {"batch_stem": "expt1"} if wells is None else _entry(wells=wells)
@@ -386,9 +368,6 @@ def test_wells_are_checked_per_experiment():
     validate_config(_config(experiments=[_entry("a"), _entry("b")]))
 
 
-# ── routing ────────────────────────────────────────────────────────────────
-
-
 def test_cell_table_overrides_carry_cp_features_and_the_table_fields():
     entry = _entry(
         cp_features=True,
@@ -416,9 +395,6 @@ def test_cell_table_fields_must_be_non_empty_strings(key, value):
 
 def test_a_null_feature_pattern_is_the_default():
     validate_config(_config(experiments=[_entry(feature_pattern=None)]))
-
-
-# ── hydra_overrides ────────────────────────────────────────────────────────
 
 
 def test_hydra_overrides_quotes_strings_for_hydra_and_the_shell():
@@ -462,9 +438,6 @@ def test_publish_mode_accepts_link_or_copy(mode):
 def test_publish_mode_rejects_anything_else(mode):
     with pytest.raises(ValueError, match="publish_mode must be"):
         validate_config(_config(publish_mode=mode))
-
-
-# ── plan_experiments / main ────────────────────────────────────────────────
 
 
 def test_plan_experiments_renders_each_experiment():

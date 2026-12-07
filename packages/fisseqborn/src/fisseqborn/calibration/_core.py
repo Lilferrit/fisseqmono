@@ -60,8 +60,6 @@ PATHOGENIC_PERCENTILE, BENIGN_PERCENTILE = 5.0, 95.0
 _UNMIX_FLOOR, _UNMIX_DISCARD, _UNMIX_NO_SIGNAL = 0.01, 0.99, 0.1
 
 
-# ----- Tavtigian constant ------------------------------------------------------------
-
 _FRACS = np.array(
     [1 / 8, 1 / 4, 1 / 2, 1.0]
 )  # supporting, moderate, strong, very strong
@@ -101,7 +99,8 @@ def _tavtigian_fails(c: np.ndarray, prior: float) -> np.ndarray:
 def tavtigian_constant(prior: float) -> int:
     """The integer ``C`` (odds of pathogenicity for very strong evidence) whose implied
     posteriors break the fewest ACMG/AMP combining rules at ``prior`` (Tavtigian et al.
-    2018): a coarse log-spaced scan of ``1..1e15``, then every integer near the best."""
+    2018): a coarse log-spaced scan of ``1..1e15``, then every integer near the best.
+    """
     coarse = np.unique(np.round(np.logspace(0, 15, 600)).astype(np.int64))
     best = int(np.argmin(_tavtigian_fails(coarse, prior)))
     lo = int(coarse[max(best - 1, 0)])
@@ -121,9 +120,6 @@ def point_thresholds(prior: float) -> tuple[np.ndarray, int]:
     return np.log(float(c)) * np.asarray(POINT_VALUES) / len(POINT_VALUES), c
 
 
-# ----- prior --------------------------------------------------------------------------
-
-
 def label_shift_prior(
     f_pathogenic: np.ndarray,
     f_benign: np.ndarray,
@@ -133,7 +129,8 @@ def label_shift_prior(
 ) -> float:
     """Prior from densities at the gnomAD scores by label-shift EM (Saerens et al. 2002;
     Supp. 1.5): ``prior <- mean(posterior(s))`` from 0.5 until it changes by < ``tol``.
-    Returns NaN outside ``(0.001, 0.999)``."""
+    Returns NaN outside ``(0.001, 0.999)``.
+    """
     prior = 0.5
     with np.errstate(divide="ignore", invalid="ignore", over="ignore"):
         ratio = f_benign / f_pathogenic
@@ -152,7 +149,8 @@ def unmixing_prior(f_class: np.ndarray, f_population: np.ndarray, mode: str) -> 
     """Prior with one control class: the mixture-proportion boundary
     ``min f_population / f_class`` over the gnomAD scores (Blanchard et al. 2010), as
     upstream does. It is the prior itself for positive-unlabeled data and one minus it
-    for negative-unlabeled. Floored at 0.01; NaN at 0.99 or above."""
+    for negative-unlabeled. Floored at 0.01; NaN at 0.99 or above.
+    """
     valid = f_class > 0
     if not valid.any():
         return _UNMIX_NO_SIGNAL
@@ -196,7 +194,8 @@ def fit_log_densities(
 ) -> tuple[np.ndarray, np.ndarray]:
     """``log f_P`` and ``log f_B`` on ``grid``. With one control class the missing density
     is unmixed from gnomAD: ``f_B = (f_G - prior f_P) / (1 - prior)`` (Supp. Eq. S8, S9),
-    floored at ``1e-10 f_G``."""
+    floored at ``1e-10 f_G``.
+    """
     w = mixture.weights
     if mode == "standard":
         return (
@@ -214,14 +213,13 @@ def fit_log_densities(
         return np.log(np.maximum(f_p, f_pop * 1e-10)), log_fb
 
 
-# ----- point ranges -------------------------------------------------------------------
-
 Ranges = dict[int, list[list[float]]]
 
 
 def _segments(grid: np.ndarray, points: np.ndarray, ranges: Ranges) -> None:
     """Add a ``[start, end]`` range per run of equal nonzero points along ``grid``. A run
-    ends at the first grid point of the next run, as upstream's ``get_point_ranges``."""
+    ends at the first grid point of the next run, as upstream's ``get_point_ranges``.
+    """
     change = np.flatnonzero(np.diff(points) != 0) + 1
     starts = np.concatenate([[0], change])
     ends = np.concatenate([change, [len(grid) - 1]])
@@ -235,7 +233,8 @@ def raw_point_ranges(
     grid: np.ndarray, log_lr_low: np.ndarray, log_lr_high: np.ndarray, prior: float
 ) -> tuple[Ranges, int]:
     """Score ranges reaching each point before post-processing: pathogenic points from
-    ``log_lr_low``, benign points from ``log_lr_high``. NaN scores give no evidence."""
+    ``log_lr_low``, benign points from ``log_lr_high``. NaN scores give no evidence.
+    """
     tau, c = point_thresholds(prior)
     ranges: Ranges = {p: [] for p in (*POINT_VALUES, *(-p for p in POINT_VALUES))}
     with np.errstate(invalid="ignore"):
@@ -251,7 +250,8 @@ def raw_point_ranges(
 def _enforce_monotonicity(ranges: Ranges, flipped: bool) -> None:
     """Liberal monotonicity (upstream's default): keep one fragment per point (the one
     nearest the benign side for pathogenic points, and vice versa), then drop any point
-    whose range lies inside a stronger point's range."""
+    whose range lies inside a stronger point's range.
+    """
     for p in POINT_VALUES:
         if ranges[p]:
             ranges[p] = [ranges[p][0] if flipped else ranges[p][-1]]
@@ -272,7 +272,8 @@ def _enforce_monotonicity(ranges: Ranges, flipped: bool) -> None:
 
 def _extend_to_limits(ranges: Ranges, flipped: bool) -> None:
     """Extend the strongest pathogenic and benign points to -inf/inf on their side, then
-    drop any point that spans the whole axis (a misjudged direction)."""
+    drop any point that spans the whole axis (a misjudged direction).
+    """
     for p in POINT_VALUES:
         stronger = [q for q in POINT_VALUES if q > p]
         if ranges[p] and not any(ranges[q] for q in stronger):
@@ -300,7 +301,8 @@ def _postprocess_one_sided(ranges: Ranges, flipped: bool) -> None:
 
 def _clean_benign_no_extend(ranges: Ranges) -> None:
     """Bidirectional benign cleanup (liberal): strongest point first, each takes the
-    envelope of its fragments minus what stronger points already claimed; no extension."""
+    envelope of its fragments minus what stronger points already claimed; no extension.
+    """
     claimed: list[list[float]] = []
     for p in sorted(POINT_VALUES, reverse=True):
         frags = ranges[-p]
@@ -325,7 +327,8 @@ def _clean_benign_no_extend(ranges: Ranges) -> None:
 
 def _clean_bidirectional_pathogenic(ranges: Ranges, benign_center: float) -> None:
     """Split pathogenic fragments at ``benign_center`` and post-process each side as a
-    one-sided calibration (left: lower is pathogenic; right: higher is)."""
+    one-sided calibration (left: lower is pathogenic; right: higher is).
+    """
     sides = []
     for flipped in (False, True):
         side: Ranges = {q: [] for q in (*POINT_VALUES, *(-p for p in POINT_VALUES))}
@@ -379,9 +382,6 @@ def _sandwiched(path_like: Sequence[bool]) -> bool:
     return False
 
 
-# ----- bootstrap ----------------------------------------------------------------------
-
-
 @dataclasses.dataclass
 class _Boot:
     fits: dict[int, tuple[_mixture.Mixture | None, float]]
@@ -397,7 +397,8 @@ def _split(
     sample: np.ndarray, rng: np.random.Generator
 ) -> tuple[np.ndarray, np.ndarray]:
     """Resample each group with replacement at its own size; held-out rows are those not
-    drawn (a group of one is used whole, with nothing held out)."""
+    drawn (a group of one is used whole, with nothing held out).
+    """
     train, held = [], []
     for s in range(len(GROUPS)):
         idx = np.flatnonzero(sample == s)
@@ -449,9 +450,6 @@ def _bootstrap(
         )
         fits[k] = (mixture.rescaled(center, spread) if mixture else None, val_ll)
     return _Boot(fits, held)
-
-
-# ----- calibration --------------------------------------------------------------------
 
 
 def _check_groups(member: np.ndarray, notes: list[str]) -> tuple[np.ndarray, list[str]]:
@@ -602,6 +600,31 @@ def fit_calibration(
     member : bool array, shape (n, 4)
         Membership in the pathogenic, benign, gnomAD and synonymous groups (`GROUPS`
         order). A variant may belong to several.
+    direction : {"auto", "lower_pathogenic", "higher_pathogenic", "both"}
+        Which end of the score is pathogenic; see `Dataset.excalibr`.
+    benign_method : {"avg", "benign", "synonymous"}
+        Benign reference; falls back to the available group when one is missing.
+    n_components : {"auto", 2, 3}
+        Skew-normal components per mixture.
+    n_bootstrap : int
+        Bootstrap iterations.
+    n_restarts : int
+        EM restarts per iteration.
+    prior : float | None
+        Fixed prior probability of pathogenicity in ``(0, 1)``; estimated when ``None``.
+    strict_constraint : bool
+        Enforce the mixture density constraint over the whole score range.
+    out_of_bag : bool
+        Compute out-of-bag points for control variants.
+    seed : int
+        Root seed; each bootstrap draws from its own spawned stream, so the result does not
+        depend on ``n_jobs``.
+    n_jobs : int | None
+        Parallel workers (joblib; -1 is every core).
+    extra_warnings : Sequence[str]
+        Notes from the caller, logged and stored in ``Calibration.warnings``.
+    em_kw : dict | None
+        Extra arguments for `_mixture.fit_em`, overriding the defaults set here.
 
     Returns
     -------
@@ -609,6 +632,13 @@ def fit_calibration(
     oob_points : array, shape (n,)
         Out-of-bag points for each control variant (NaN for variants in no group, with
         too few out-of-bag fits, or with ``out_of_bag=False``).
+
+    Raises
+    ------
+    ValueError
+        If ``member`` has the wrong shape, an argument is outside its allowed values,
+        no score is finite, the gnomAD sample or every control group is too small, all
+        control scores are identical, or no bootstrap fit gives a usable prior.
     """
     scores = np.asarray(scores, dtype=float)
     member = np.asarray(member, dtype=bool)
@@ -811,7 +841,8 @@ def _bidirectional_votes(
     benign_method: str,
 ) -> float:
     """Share of fits that look bidirectional: by component weights with 3 or more
-    components, else by each fit's own raw point ranges."""
+    components, else by each fit's own raw point ranges.
+    """
     flagged = 0
     for (_, m), p, lr in zip(fits, priors, log_lr, strict=True):
         if k >= 3:

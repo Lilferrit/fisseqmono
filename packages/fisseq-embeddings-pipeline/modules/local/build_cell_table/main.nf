@@ -1,13 +1,10 @@
-// BUILD_CELL_TABLE. One experiment's wells -- each a starcall cell table CSV
-// (celltable) and the well's cell dataset (celldataset, the WebDataset
-// starcall writes per well) -- into its cell_table.parquet: the cells' meta_*
-// columns and, with cp_features, their CellProfiler features. Only the first
-// sample of each cell dataset is read, for the well's name; EMBED_CELLS reads
-// the rest.
+// BUILD_CELL_TABLE. One experiment's wells (each a starcall cell table CSV and the well's
+// cell dataset) into its cell_table.parquet. Only the first sample of each cell dataset is
+// read, for the well's name.
 //
-// The paths are staged (one directory per well, so two wells' files may share
-// a name), which also mounts them into the container. They pair up by
-// position: celltables/<n>/ with celldatasets/<n>/.
+// The paths are staged one directory per well (two wells' files may share a name), which also
+// mounts them into the container. They pair by position: celltables/<n>/ with
+// celldatasets/<n>/.
 
 include { threadEnv; hydraList } from '../../../../fisseq-common/nextflow/modules/local/functions'
 

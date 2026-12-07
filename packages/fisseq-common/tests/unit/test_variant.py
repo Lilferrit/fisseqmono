@@ -9,10 +9,6 @@ from fisseq_common.variant import (
     variant_type_expr,
 )
 
-# ---------------------------------------------------------------------------
-# classify_variant
-# ---------------------------------------------------------------------------
-
 
 class TestClassifyVariant:
     @pytest.mark.parametrize(

@@ -11,9 +11,6 @@ from fisseqborn import fisseq
 UMAP = {"x": "meta_notebook_umap_1", "y": "meta_notebook_umap_2"}
 
 
-# ----- BoxPlot ------------------------------------------------------------------------
-
-
 def test_boxplot_counts_and_fisseq_palette(profiles):
     plot = fb.BoxPlot(profiles, x="meta_variant_type", y="meta_impact_score")
     _, ax = plot.plot()
@@ -78,9 +75,6 @@ def test_boxplot_points(profiles, points):
     assert sum(len(c.get_offsets()) for c in ax.collections) == profiles.height
 
 
-# ----- EmbeddingPlot -------------------------------------------------------------------
-
-
 def test_embedding_categorical_scatter_with_highlights(profiles):
     _, ax = (
         fb.EmbeddingPlot(profiles, **UMAP, hue="meta_variant_type")
@@ -133,9 +127,6 @@ def test_embedding_hexbin_centered(profiles):
     plot.plot()
 
 
-# ----- CorrelationPlot -----------------------------------------------------------------
-
-
 def test_correlation_identity_and_stat(profiles):
     plot = fb.CorrelationPlot(
         profiles,
@@ -164,9 +155,6 @@ def test_correlation_kde_lowess_spearman(profiles):
         stat="spearman",
     ).plot()
     assert any("Spearman" in t.get_text() for t in ax.texts)
-
-
-# ----- RocPlot -------------------------------------------------------------------------
 
 
 def test_roc_multiple_scores(profiles):
@@ -213,9 +201,6 @@ def test_roc_rejects_scores_and_group(profiles):
             score=["meta_impact_score", "meta_distinguishability_score"],
             group="meta_experiment",
         )
-
-
-# ----- Heatmap / ClusterMap -------------------------------------------------------------
 
 
 def test_heatmap_long_form_symmetric():
@@ -606,9 +591,6 @@ def test_embedding_draws_largest_group_first(profiles):
     # Single Missense (grey, the largest class) is drawn first, Frameshift (purple) last
     assert tuple(colors[0][:3]) == pytest.approx((0.5, 0.5, 0.5), abs=0.01)
     assert tuple(colors[-1][:3]) == pytest.approx((0.5, 0.0, 0.5), abs=0.01)
-
-
-# ----- VolcanoPlot ---------------------------------------------------------------------
 
 
 @pytest.fixture
@@ -1069,9 +1051,6 @@ def test_highlight_hue_rejects_float_column(profiles):
     )
     with pytest.raises(TypeError, match="categorical"):
         plot.highlight(pl.lit(True), hue="meta_impact_score").plot()
-
-
-# ----- PairPlot -----------------------------------------------------------------------
 
 
 def test_pairplot_uses_fisseq_palette(profiles):

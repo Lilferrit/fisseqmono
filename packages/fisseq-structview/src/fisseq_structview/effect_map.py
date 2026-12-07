@@ -125,7 +125,8 @@ def _span(structure: Structure) -> list[int]:
 @dataclass(frozen=True)
 class Rows:
     """The vertical layout shared by the map, labels and color bar figures: the figure
-    height and each row's y domain (fractions of the plot area)."""
+    height and each row's y domain (fractions of the plot area).
+    """
 
     height: int
     map: tuple[float, float]
@@ -172,7 +173,8 @@ def map_width(structure: Structure, cell_px: float = CELL_PX) -> int:
 
 def geometry(structure: Structure, cell_px: float = CELL_PX) -> dict[str, float]:
     """Where residues sit in the map figure, for the browser to scroll to one: residue ``r``'s
-    column is centered ``(r - first + 0.5) * cell`` pixels from the figure's left edge."""
+    column is centered ``(r - first + 0.5) * cell`` pixels from the figure's left edge.
+    """
     span = _span(structure)
     return {"first": span[0] if span else 0, "cell": float(cell_px)}
 
@@ -230,7 +232,8 @@ def _region_traces(
     fig: go.Figure, tracks: Sequence[Track], span: list[int], cell_px: float
 ) -> None:
     """Each track as a heatmap of region index over (lane, residue), with names written on
-    the regions wide enough for them."""
+    the regions wide enough for them.
+    """
     if not span:
         return
     col = {r: i for i, r in enumerate(span)}
@@ -509,7 +512,8 @@ def labels_figure(
     tracks: Sequence[Track] = (),
 ) -> go.Figure:
     """The amino-acid row labels, the track's y axis and the region bars' labels, to sit
-    left of the scrolling map."""
+    left of the scrolling map.
+    """
     colors = _theme(theme)
     layout = rows(len(tracks))
     fig = go.Figure()
@@ -620,7 +624,8 @@ def colorbar_figure(
 
 def residue_of_click(click_data: Mapping | None) -> int | None:
     """The residue of a map cell or a track point a user clicked (``None`` for a region
-    bar)."""
+    bar).
+    """
     if not click_data or not click_data.get("points"):
         return None
     point = click_data["points"][0]

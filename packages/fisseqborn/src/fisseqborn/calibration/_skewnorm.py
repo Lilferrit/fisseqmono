@@ -23,7 +23,8 @@ def logpdf(x: np.ndarray, a: float, loc: float, scale: float) -> np.ndarray:
 
 def component_logpdf(x: np.ndarray, params: np.ndarray) -> np.ndarray:
     """Log density of each component (``params`` rows ``(a, loc, scale)``) at ``x``,
-    shape ``(K, len(x))``."""
+    shape ``(K, len(x))``.
+    """
     params = np.asarray(params, dtype=float)
     return logpdf(
         np.asarray(x, dtype=float)[None, :], *(params[:, i, None] for i in range(3))

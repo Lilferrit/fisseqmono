@@ -17,10 +17,6 @@ from fisseq_data_pipeline.input import (
     select_output_columns,
 )
 
-# ---------------------------------------------------------------------------
-# load_and_tag / load_and_concat
-# ---------------------------------------------------------------------------
-
 
 def _identity(n, **features):
     """n rows of the three identity columns, plus ``features``."""
@@ -87,7 +83,7 @@ def test_load_and_tag_custom_feature_pattern(tmp_path):
 
     result = load_and_tag(str(p), feature_pattern="^Cells_").collect()
 
-    # Cells_Location_Center_X matches now; Nuclei_* doesn't.
+    # Cells_Location_Center_X matches the pattern; Nuclei_* does not.
     assert "Cells_Location_Center_X" in result.columns
     assert "Cells_AreaShape_Area" in result.columns
     assert "Nuclei_Intensity_MeanIntensity_DAPI" not in result.columns
@@ -164,11 +160,6 @@ def test_load_and_concat_mixes_csv_and_parquet_identity_dtypes(tmp_path):
     assert result["editDistance"].to_list() == [0, None, 1, 0]
 
 
-# ---------------------------------------------------------------------------
-# select_output_columns
-# ---------------------------------------------------------------------------
-
-
 def test_select_output_columns_keeps_identity_columns_unprefixed():
     lf = pl.DataFrame(
         {
@@ -239,11 +230,6 @@ def test_select_output_columns_blocked_feature_not_recovered_via_meta_catchall()
     assert "meta_Nuclei_Texture_Contrast" not in result.columns
 
 
-# ---------------------------------------------------------------------------
-# load_feature_patterns
-# ---------------------------------------------------------------------------
-
-
 def test_load_feature_patterns_strips_and_skips_blank_lines(tmp_path):
     p = tmp_path / "patterns.txt"
     p.write_text("Cells_AreaShape_*\n\n  Nuclei_Texture_*  \n\n")
@@ -251,11 +237,6 @@ def test_load_feature_patterns_strips_and_skips_blank_lines(tmp_path):
     result = load_feature_patterns(str(p))
 
     assert result == ["Cells_AreaShape_*", "Nuclei_Texture_*"]
-
-
-# ---------------------------------------------------------------------------
-# select_output_columns — allowlist/blocklist
-# ---------------------------------------------------------------------------
 
 
 def _feature_lf():
@@ -303,11 +284,6 @@ def test_select_output_columns_allowlist_then_blocklist():
     assert "Cells_AreaShape_Area" in result.columns
     assert "Cells_Intensity_Mean" not in result.columns
     assert "Nuclei_Texture_Contrast" not in result.columns
-
-
-# ---------------------------------------------------------------------------
-# main()
-# ---------------------------------------------------------------------------
 
 
 def _write_source(path, variants):
@@ -403,11 +379,6 @@ def test_main_merges_multiple_sources(tmp_path):
     assert set(result["aaChanges"].to_list()) == {"WT", "A1A", "M1K", "M2L"}
 
 
-# ---------------------------------------------------------------------------
-# main() — feature_blocklist_file
-# ---------------------------------------------------------------------------
-
-
 def test_main_blocked_feature_absent_from_output(tmp_path):
     source = tmp_path / "source.parquet"
     rows = [
@@ -439,11 +410,6 @@ def test_main_blocked_feature_absent_from_output(tmp_path):
     result = pl.read_parquet(tmp_path / "out" / "output.parquet")
     assert "Cells_AreaShape_Area" in result.columns
     assert "Nuclei_Texture_Contrast" not in result.columns
-
-
-# ---------------------------------------------------------------------------
-# main() — feature_pattern
-# ---------------------------------------------------------------------------
 
 
 def test_main_starcall_csv_output_columns(tmp_path):
@@ -482,11 +448,6 @@ def test_main_feature_pattern_from_config(tmp_path):
     result = pl.read_parquet(tmp_path / "out" / "output.parquet")
     features = [c for c in result.columns if c.startswith(("Cells_", "Nuclei_"))]
     assert features == ["Nuclei_Intensity_MeanIntensity_DAPI"]
-
-
-# ---------------------------------------------------------------------------
-# per-experiment identity column names and dtypes
-# ---------------------------------------------------------------------------
 
 
 def test_select_output_columns_renames_and_casts_identity_columns():
@@ -552,10 +513,6 @@ def test_select_output_columns_missing_identity_column():
     with pytest.raises(ValueError, match="edit_distance"):
         select_output_columns(lf, edit_distance_col="edit_distance")
 
-
-# ---------------------------------------------------------------------------
-# NaN / ±inf -> null
-# ---------------------------------------------------------------------------
 
 INF = float("inf")
 NAN = float("nan")

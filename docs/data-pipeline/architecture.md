@@ -41,10 +41,9 @@ params.yaml (experiments: [...])
                                        └─► FINALIZE_FEATURE_SELECT_BATCHWISE
 ```
 
-There is a single pipeline mode. `main.nf` includes one workflow,
-`workflows/fisseq.nf`, and runs it. Every stage runs per experiment; nothing in
-the pipeline combines experiments (see
-[Cross-experiment aggregation](#cross-experiment-aggregation)).
+`main.nf` includes one workflow, `workflows/fisseq.nf`, and runs it. Every stage runs per
+experiment except ComBat (`run_combat`), which stacks every experiment's table; other
+pooling is fisseqborn's (see [Cross-experiment aggregation](#cross-experiment-aggregation)).
 
 Only INPUT is this pipeline's own. Every stage after it is a
 [shared stage](../common/stages.md), `python -m fisseq_common.stages.<stage>`, run from the
@@ -65,7 +64,7 @@ Anything else is rejected with an error naming the key. See
 
 ## Cross-experiment aggregation
 
-The pipeline stops at per-experiment outputs. Combining experiments — merging
+Apart from ComBat, the pipeline stops at per-experiment outputs. Combining experiments — merging
 blocklists across experiments, z-scoring each experiment's per-variant profiles
 and taking the per-variant median across experiments, and re-centering OvWT
 AUROCs against synonymous variants before a cross-experiment median — is the job
@@ -156,6 +155,7 @@ it creates. A pseudo-variant row is a copy of its source cell with the same
     blocklists/<feature_type>.parquet
     blocklist.parquet
     output.parquet
+  combat/                    # run_combat: features.parquet, ovwt_scores.parquet
 ```
 
 The layout is `fisseq_common.layout.DataPipelineLayout`; `tests/unit/test_publish_layout.py`

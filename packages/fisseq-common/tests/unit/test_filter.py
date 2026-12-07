@@ -133,11 +133,6 @@ def test_meta_columns_come_from_the_qc_side():
     assert keys.height == 7
 
 
-# ---------------------------------------------------------------------------
-# QC pseudo-variant rows
-# ---------------------------------------------------------------------------
-
-
 def test_pseudo_variant_rows_are_not_duplicated_with_data_join_keys():
     """A pseudo-variant row shares its source cell's ``meta_cell_index`` but has its own
     ``meta_variant_tag``: each of the two rows joins only itself."""
@@ -200,12 +195,6 @@ def test_embeddings_pseudo_variant_row_gets_its_source_cells_features():
     assert pseudo["emb_0000"].to_list() == source["emb_0000"].to_list()
     # WT (1.0, 3.0) -> mean 2, std sqrt(2)
     assert pseudo["emb_0000"][0] == pytest.approx((10.0 - 2.0) / 2**0.5)
-
-
-# ---------------------------------------------------------------------------
-# The entry point (python -m fisseq_common.stages.filter), as the data pipeline runs it:
-# QC_FILTER's filtered_cells is both the cell table and the QC side.
-# ---------------------------------------------------------------------------
 
 
 def write_qc_cells(tmp_path) -> str:

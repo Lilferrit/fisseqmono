@@ -112,8 +112,7 @@ def ovwtNFolds() {
 }
 
 // Nextflow CLI overrides (--run_ovwt false) arrive as the Groovy-truthy
-// String "false", so every gate must be coerced before use. Replaces
-// lib/BatchParams.groovy's asBool(), which went away with per-batch overrides.
+// String "false", so every gate must be coerced before use.
 def asBool(v) {
     v == null ? false : v.toString().toBoolean()
 }

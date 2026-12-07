@@ -56,12 +56,10 @@ from .xgbparams import (
     train_binary_xgboost,
 )
 
-# Minimum members a (barcode, is_wt) stratum needs before StratifiedKFold's
-# outer split is guaranteed not to raise. The *inner* split
-# (split_indices_stratified) tolerates strata this leaves behind -- it moves
-# singleton strata into its train half rather than raising -- but a variant can
-# still be too small for the outer split itself, which is why
-# ovwt_batchwise()'s per-variant try/except stays.
+# Minimum members a (barcode, is_wt) stratum needs for StratifiedKFold's outer
+# split not to raise. The inner split (split_indices_stratified) tolerates
+# leftover singleton strata, but a variant can still be too small for the outer
+# split, which is why ovwt_batchwise()'s per-variant try/except stays.
 _MIN_STRATUM_SIZE = 10
 
 #: Cross-validation scheme: ``n_folds`` folds stratified on
@@ -131,11 +129,8 @@ def predict_binary(
     """
     Raw predicted P(wildtype) scores for every row of ``df``.
 
-    Thin wrapper around :func:`get_dmatrix` + ``model.predict`` -- no metric
-    computation. Reuses
-    ``get_dmatrix``'s own feature-column handling and non-finite-to-NaN masking, so
-    scoring stays identical to what :func:`train_binary_xgboost` used to fit the
-    model.
+    Thin wrapper around :func:`get_dmatrix` + ``model.predict``, so the feature-column
+    handling and non-finite-to-NaN masking match what :func:`train_binary_xgboost` fitted on.
 
     Parameters
     ----------
@@ -159,9 +154,6 @@ def predict_binary(
         in the same row order.
     """
     return model.predict(get_dmatrix(df, label_col, wt_label))
-
-
-# --- Pre-filtering ---
 
 
 def filter_min_cells(
@@ -413,8 +405,7 @@ def _barcode_groups(
     if n_folds is not None:
         n_groups = min(n_folds, n_groups)
     if n_groups == len(variant_barcodes):
-        # np.unique already sorted them; keep that order so this stays
-        # byte-identical to the pre-grouping behaviour.
+        # np.unique already sorted them; keep that order.
         return [np.array([b]) for b in variant_barcodes]
 
     groups: "list[list[str]]" = [[] for _ in range(n_groups)]
@@ -595,10 +586,8 @@ def ovwt_batchwise(
         cfg.cv_mode,
     )
 
-    # train_binary_xgboost does `dict(cfg.xgboost.params)` internally, which
-    # raises on a plain dataclass -- OmegaConf.structured() produces a properly
-    # nested DictConfig all the way down. Computed once and reused for every
-    # fold/variant below, since cfg does not change across the loop.
+    # train_binary_xgboost does `dict(cfg.xgboost.params)`, which raises on a
+    # plain dataclass; OmegaConf.structured() gives a DictConfig all the way down.
     xgb_cfg = OmegaConf.structured(cfg)
 
     per_variant_results: list[dict] = []
@@ -787,11 +776,27 @@ def run_ovwt(
     """
     Score ``cells_lf`` with :func:`ovwt_batchwise` and write the stage's outputs.
 
-    Output files, under ``cfg.output_dir`` with ``prefix`` = ``{output_root}.`` when
-    ``output_root`` is set:
+    Parameters
+    ----------
+    cells_lf : pl.LazyFrame
+        QC-passed, normalized cell-level features, one row per cell.
+    cfg : OvwtParams
+        Scoring settings; ``output_dir`` must already exist.
+    feature_selector : pl.Expr
+        Polars selector identifying the feature columns (see :func:`ovwt_batchwise`).
 
-    - ``{prefix}results.parquet`` -- one row per scored variant.
-    - ``{prefix}models.pkl`` -- every fold's booster per variant.
+    Raises
+    ------
+    ValueError
+        As :func:`ovwt_batchwise`, for an invalid ``cv_mode`` or ``n_folds``.
+
+    Notes
+    -----
+    Writes to ``cfg.output_dir``, each name prefixed ``{output_root}.`` when ``output_root``
+    is set:
+
+    - ``results.parquet`` -- one row per scored variant.
+    - ``models.pkl`` -- pickled dict of every fold's booster per variant.
     """
     output_dir = pathlib.Path(cfg.output_dir)
     prefix = f"{cfg.output_root}." if cfg.output_root is not None else ""
@@ -815,12 +820,27 @@ def run_ovwt(
 
 @dataclasses.dataclass
 class OvwtConfig(CellsInput, OvwtParams):
-    """OVWT_BATCHWISE's configuration: the normalized cells (:class:`~.config.CellsInput`) and
-    :class:`OvwtParams`."""
+    """
+    OVWT_BATCHWISE's configuration: the normalized cells (:class:`~.config.CellsInput`) and
+    the scoring settings (:class:`OvwtParams`); all fields are those classes'.
+    """
 
 
 def run_ovwt_stage(cfg: OvwtConfig) -> None:
-    """Score the normalized cells ``cfg`` names (:func:`run_ovwt`)."""
+    """
+    Run OVWT_BATCHWISE: score the normalized cells ``cfg`` names (:func:`run_ovwt`).
+
+    Parameters
+    ----------
+    cfg : OvwtConfig
+        Stage configuration; ``output_dir`` must already exist (see
+        :func:`fisseq_common.stages.config.prepare_output`).
+
+    Raises
+    ------
+    ValueError
+        For an unknown ``feature_selector``, ``cv_mode``, or invalid ``n_folds``.
+    """
     run_ovwt(load_cells(cfg), cfg, feature_selector(cfg.feature_selector))
 
 

@@ -89,7 +89,8 @@ def residue_colors(
     colorscale: str = COLORSCALE,
 ) -> dict[int, str]:
     """Residue -> hex color of its value on ``colorscale`` over ``[low, high]`` (binned;
-    values outside the range take the end colors)."""
+    values outside the range take the end colors).
+    """
     palette = _bins(colorscale, n_bins)
     return {
         r: palette[quantize(normalize(v, low, high), n_bins)] for r, v in values.items()

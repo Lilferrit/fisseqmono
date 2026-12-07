@@ -11,9 +11,6 @@ BUILD_CELL_METADATA and BUILD_CP_FEATURES each add ``meta_batch`` and keep
 :data:`CELL_METADATA_SCHEMA`'s six columns -- the embeddings pipeline's
 ``join_keys`` plus the three QC fields. The variant class stays out of them:
 every downstream stage derives it from ``meta_aa_changes`` itself.
-
-Not to be confused with ``utils/metadata.py``, which is the vendored
-*per-variant* aggregation helper (``get_aggregate_meta_data``).
 """
 
 import polars as pl

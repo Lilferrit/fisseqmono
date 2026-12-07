@@ -101,7 +101,7 @@ class Structure:
     _per_residue_bfactors: bool = field(default=False, repr=False)
 
     def with_chains(self, chains: Sequence[str] | None) -> "Structure":
-        """This structure painted on ``chains`` (those of `matching`; others are dropped).
+        """Return this structure painted on ``chains`` (those of `matching`; others are dropped).
 
         ``None`` or no matching chain paints `default_painted`.
         """
@@ -146,7 +146,8 @@ MATCH_MIN_SHARED = 10
 
 def same_protein(a: Mapping[int, str], b: Mapping[int, str]) -> bool:
     """Whether two chains' residues (number -> code) are copies of the same protein in the
-    same numbering."""
+    same numbering.
+    """
     shared = a.keys() & b.keys()
     if not shared or len(shared) < min(MATCH_MIN_SHARED, min(len(a), len(b)) / 2):
         return False

@@ -37,7 +37,8 @@ def position_expr(column: str, *, strict: bool = False) -> pl.Expr:
 def substitution_exprs(column: str) -> tuple[pl.Expr, pl.Expr, pl.Expr]:
     """``(wt, position, mut)`` of a single substitution like ``"A12V"`` (``"A12A"`` for a
     synonymous one). Every other label (frameshifts, deletions, ``|`` multi-codon changes,
-    ``:<tag>`` pseudo-variants, ``"WT"``) gets null in all three."""
+    ``:<tag>`` pseudo-variants, ``"WT"``) gets null in all three.
+    """
     pattern = r"^([A-Z])(\d+)([A-Z])$"
     label = pl.col(column)
     return (
@@ -62,7 +63,8 @@ def tile_expr(
     position: pl.Expr, tiles: Sequence[tuple[str, int, int]], *, allow_multiple: bool
 ) -> pl.Expr:
     """Tile(s) covering ``position``; overlaps give the first tile, or all of them
-    joined with ``","`` when ``allow_multiple``. Positions outside every tile are null."""
+    joined with ``","`` when ``allow_multiple``. Positions outside every tile are null.
+    """
     matches = pl.concat_list(
         [
             pl.when(position.is_between(first, last)).then(pl.lit(name))
