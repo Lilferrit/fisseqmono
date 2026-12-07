@@ -289,12 +289,14 @@ class PipelineLayout(abc.ABC):
 
     def combat_features(self) -> str:
         """Every experiment's per-variant aggregates (every feature), stacked and
-        ComBat-corrected: one row per (variant, experiment), with ``meta_experiment``."""
+        ComBat-corrected: one row per (variant, experiment), with ``meta_experiment``.
+        """
         return f"{self.stage_dirs['combat']}/features.parquet"
 
     def combat_ovwt(self) -> str:
         """Every experiment's OvWT scores, stacked and ComBat-corrected: one row per
-        (variant, experiment), with ``meta_experiment``."""
+        (variant, experiment), with ``meta_experiment``.
+        """
         return f"{self.stage_dirs['combat']}/ovwt_scores.parquet"
 
 

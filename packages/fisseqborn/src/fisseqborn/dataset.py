@@ -524,7 +524,8 @@ class Dataset:
 
     def _join_on_key(self, table: pl.LazyFrame, columns: Sequence[str]) -> pl.LazyFrame:
         """Left-join ``table`` (a ``key`` column plus ``columns``) on the key of
-        `variant_col`, replacing any ``columns`` already there."""
+        `variant_col`, replacing any ``columns`` already there.
+        """
         from .calibration import _inputs
 
         return (

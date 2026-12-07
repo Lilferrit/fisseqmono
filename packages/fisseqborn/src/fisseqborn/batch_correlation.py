@@ -23,7 +23,8 @@ def _scale(
     metric: Metric, matrix: MetricMatrix, vmin: float | None, vmax: float | None
 ) -> tuple[float, float]:
     """Color limits: 0 to 1 for a similarity, 0 to the largest value for a distance,
-    unless given."""
+    unless given.
+    """
     if metric.kind == "similarity":
         return (0.0 if vmin is None else vmin, 1.0 if vmax is None else vmax)
     finite = matrix.values[np.isfinite(matrix.values)]
@@ -45,7 +46,8 @@ def pivot_by_batch(
     data: pl.DataFrame, batch: str, label: str, col: str, aggregate: str | None
 ) -> pl.DataFrame:
     """``col`` with one column per batch (as strings) and one row per ``label``; null
-    where a batch lacks the label."""
+    where a batch lacks the label.
+    """
     return data.select(
         pl.col(batch).cast(pl.String), label, pl.col(col).cast(pl.Float64)
     ).pivot(on=batch, index=label, values=col, aggregate_function=aggregate)  # type: ignore[arg-type]
@@ -53,7 +55,8 @@ def pivot_by_batch(
 
 class _BatchScores:
     """The long-form scores pivoted to one column per batch, and the metric between
-    every pair of batches; shared by `BatchCorrelationHeatmap` and `BatchCorrelationGrid`."""
+    every pair of batches; shared by `BatchCorrelationHeatmap` and `BatchCorrelationGrid`.
+    """
 
     def __init__(
         self,
@@ -565,7 +568,8 @@ class BatchCorrelationGrid(FigurePlot):
 
     def _levels(self, ok: np.ndarray) -> list[tuple[Any, np.ndarray]]:
         """``(color, mask)`` per hue level in drawing order (one uncolored entry without
-        ``hue``)."""
+        ``hue``).
+        """
         if self._hue is None or self.hue_order is None or self.palette is None:
             return [(None, ok)]
         # reversed: the first level is drawn last, on top
@@ -639,7 +643,8 @@ class BatchCorrelationGrid(FigurePlot):
         self, ax: Axes, xs: np.ndarray, ys: np.ndarray, ok: np.ndarray
     ) -> None:
         """Distribution strips of a scatter panel's shared points above (x) and to the
-        right (y) of it."""
+        right (y) of it.
+        """
         size = self.marginal_size
         top = ax.inset_axes((0, 1, 1, size), sharex=ax)
         right = ax.inset_axes((1, 0, size, 1), sharey=ax)

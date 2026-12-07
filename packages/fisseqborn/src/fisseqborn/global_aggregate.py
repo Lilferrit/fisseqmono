@@ -468,7 +468,8 @@ def _write_track(
 
 def _threshold(df: pl.DataFrame, min_correlation: float) -> pl.DataFrame:
     """An experiment's blocklist with ``feature_ok = median_r >= min_correlation`` (a null
-    ``median_r`` is not OK)."""
+    ``median_r`` is not OK).
+    """
     return df.with_columns(
         (pl.col("median_r") >= min_correlation).fill_null(False).alias("feature_ok")
     )
@@ -513,7 +514,8 @@ def _batch_blocklists(
     src: "_pipeline.Source", names: Sequence[str]
 ) -> list[pl.DataFrame]:
     """Each experiment's combined ``blocklist.parquet``; for an experiment without one
-    (an older run), its per-method blocklists, concatenated (the same rows)."""
+    (an older run), its per-method blocklists, concatenated (the same rows).
+    """
     lay = src.layout
     combined = {b: lay.blocklist(b) for b in names}
     found = set(src.glob(list(combined.values())))
@@ -556,7 +558,8 @@ def _paired_median(
     batch_col: str,
 ) -> pl.DataFrame:
     """`median_across_batches` over the common features, taking each ``paired`` companion
-    from the experiment that holds its value's median."""
+    from the experiment that holds its value's median.
+    """
     common = sorted(
         set.intersection(
             *(set(lf.collect_schema().names()) - {variant_col} for lf in batch_lfs)
@@ -596,7 +599,8 @@ def _extras(
     variant_col: str,
 ) -> pl.DataFrame:
     """The opt-in steps on the pooled table: feature selection, impact score, UMAP and
-    summed metadata."""
+    summed metadata.
+    """
     if operations:
         selected = (
             Profiles(median_df, variant_col=variant_col)

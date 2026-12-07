@@ -99,7 +99,8 @@ def _tavtigian_fails(c: np.ndarray, prior: float) -> np.ndarray:
 def tavtigian_constant(prior: float) -> int:
     """The integer ``C`` (odds of pathogenicity for very strong evidence) whose implied
     posteriors break the fewest ACMG/AMP combining rules at ``prior`` (Tavtigian et al.
-    2018): a coarse log-spaced scan of ``1..1e15``, then every integer near the best."""
+    2018): a coarse log-spaced scan of ``1..1e15``, then every integer near the best.
+    """
     coarse = np.unique(np.round(np.logspace(0, 15, 600)).astype(np.int64))
     best = int(np.argmin(_tavtigian_fails(coarse, prior)))
     lo = int(coarse[max(best - 1, 0)])
@@ -128,7 +129,8 @@ def label_shift_prior(
 ) -> float:
     """Prior from densities at the gnomAD scores by label-shift EM (Saerens et al. 2002;
     Supp. 1.5): ``prior <- mean(posterior(s))`` from 0.5 until it changes by < ``tol``.
-    Returns NaN outside ``(0.001, 0.999)``."""
+    Returns NaN outside ``(0.001, 0.999)``.
+    """
     prior = 0.5
     with np.errstate(divide="ignore", invalid="ignore", over="ignore"):
         ratio = f_benign / f_pathogenic
@@ -147,7 +149,8 @@ def unmixing_prior(f_class: np.ndarray, f_population: np.ndarray, mode: str) -> 
     """Prior with one control class: the mixture-proportion boundary
     ``min f_population / f_class`` over the gnomAD scores (Blanchard et al. 2010), as
     upstream does. It is the prior itself for positive-unlabeled data and one minus it
-    for negative-unlabeled. Floored at 0.01; NaN at 0.99 or above."""
+    for negative-unlabeled. Floored at 0.01; NaN at 0.99 or above.
+    """
     valid = f_class > 0
     if not valid.any():
         return _UNMIX_NO_SIGNAL
@@ -191,7 +194,8 @@ def fit_log_densities(
 ) -> tuple[np.ndarray, np.ndarray]:
     """``log f_P`` and ``log f_B`` on ``grid``. With one control class the missing density
     is unmixed from gnomAD: ``f_B = (f_G - prior f_P) / (1 - prior)`` (Supp. Eq. S8, S9),
-    floored at ``1e-10 f_G``."""
+    floored at ``1e-10 f_G``.
+    """
     w = mixture.weights
     if mode == "standard":
         return (
@@ -214,7 +218,8 @@ Ranges = dict[int, list[list[float]]]
 
 def _segments(grid: np.ndarray, points: np.ndarray, ranges: Ranges) -> None:
     """Add a ``[start, end]`` range per run of equal nonzero points along ``grid``. A run
-    ends at the first grid point of the next run, as upstream's ``get_point_ranges``."""
+    ends at the first grid point of the next run, as upstream's ``get_point_ranges``.
+    """
     change = np.flatnonzero(np.diff(points) != 0) + 1
     starts = np.concatenate([[0], change])
     ends = np.concatenate([change, [len(grid) - 1]])
@@ -228,7 +233,8 @@ def raw_point_ranges(
     grid: np.ndarray, log_lr_low: np.ndarray, log_lr_high: np.ndarray, prior: float
 ) -> tuple[Ranges, int]:
     """Score ranges reaching each point before post-processing: pathogenic points from
-    ``log_lr_low``, benign points from ``log_lr_high``. NaN scores give no evidence."""
+    ``log_lr_low``, benign points from ``log_lr_high``. NaN scores give no evidence.
+    """
     tau, c = point_thresholds(prior)
     ranges: Ranges = {p: [] for p in (*POINT_VALUES, *(-p for p in POINT_VALUES))}
     with np.errstate(invalid="ignore"):
@@ -244,7 +250,8 @@ def raw_point_ranges(
 def _enforce_monotonicity(ranges: Ranges, flipped: bool) -> None:
     """Liberal monotonicity (upstream's default): keep one fragment per point (the one
     nearest the benign side for pathogenic points, and vice versa), then drop any point
-    whose range lies inside a stronger point's range."""
+    whose range lies inside a stronger point's range.
+    """
     for p in POINT_VALUES:
         if ranges[p]:
             ranges[p] = [ranges[p][0] if flipped else ranges[p][-1]]
@@ -265,7 +272,8 @@ def _enforce_monotonicity(ranges: Ranges, flipped: bool) -> None:
 
 def _extend_to_limits(ranges: Ranges, flipped: bool) -> None:
     """Extend the strongest pathogenic and benign points to -inf/inf on their side, then
-    drop any point that spans the whole axis (a misjudged direction)."""
+    drop any point that spans the whole axis (a misjudged direction).
+    """
     for p in POINT_VALUES:
         stronger = [q for q in POINT_VALUES if q > p]
         if ranges[p] and not any(ranges[q] for q in stronger):
@@ -293,7 +301,8 @@ def _postprocess_one_sided(ranges: Ranges, flipped: bool) -> None:
 
 def _clean_benign_no_extend(ranges: Ranges) -> None:
     """Bidirectional benign cleanup (liberal): strongest point first, each takes the
-    envelope of its fragments minus what stronger points already claimed; no extension."""
+    envelope of its fragments minus what stronger points already claimed; no extension.
+    """
     claimed: list[list[float]] = []
     for p in sorted(POINT_VALUES, reverse=True):
         frags = ranges[-p]
@@ -318,7 +327,8 @@ def _clean_benign_no_extend(ranges: Ranges) -> None:
 
 def _clean_bidirectional_pathogenic(ranges: Ranges, benign_center: float) -> None:
     """Split pathogenic fragments at ``benign_center`` and post-process each side as a
-    one-sided calibration (left: lower is pathogenic; right: higher is)."""
+    one-sided calibration (left: lower is pathogenic; right: higher is).
+    """
     sides = []
     for flipped in (False, True):
         side: Ranges = {q: [] for q in (*POINT_VALUES, *(-p for p in POINT_VALUES))}
@@ -387,7 +397,8 @@ def _split(
     sample: np.ndarray, rng: np.random.Generator
 ) -> tuple[np.ndarray, np.ndarray]:
     """Resample each group with replacement at its own size; held-out rows are those not
-    drawn (a group of one is used whole, with nothing held out)."""
+    drawn (a group of one is used whole, with nothing held out).
+    """
     train, held = [], []
     for s in range(len(GROUPS)):
         idx = np.flatnonzero(sample == s)
@@ -830,7 +841,8 @@ def _bidirectional_votes(
     benign_method: str,
 ) -> float:
     """Share of fits that look bidirectional: by component weights with 3 or more
-    components, else by each fit's own raw point ranges."""
+    components, else by each fit's own raw point ranges.
+    """
     flagged = 0
     for (_, m), p, lr in zip(fits, priors, log_lr, strict=True):
         if k >= 3:

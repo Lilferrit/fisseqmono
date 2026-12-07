@@ -440,7 +440,8 @@ class VolcanoPlot(Plot):
     @staticmethod
     def _point_style(n_points: int) -> dict[str, float]:
         """Default marker size and transparency: ``s`` 20 and ``alpha`` 0.8 up to about a
-        thousand points, shrinking to ``s`` 1 and ``alpha`` 0.1 by a million."""
+        thousand points, shrinking to ``s`` 1 and ``alpha`` 0.1 by a million.
+        """
         n = max(n_points, 1)
         return {
             "s": float(np.clip(np.sqrt(4e5 / n), 1, 20)),

@@ -145,7 +145,8 @@ def _ss_within_distances(
     d2: np.ndarray, labels: np.ndarray, counts: np.ndarray
 ) -> float:
     """Within-level sum of squares from the squared distances ``d2``:
-    ``Σ_g 1_gᵀD²1_g / 2n_g``."""
+    ``Σ_g 1_gᵀD²1_g / 2n_g``.
+    """
     z = np.zeros((len(labels), len(counts)))
     z[np.arange(len(labels)), labels] = 1.0
     return float(((z * (d2 @ z)).sum(axis=0) / (2 * counts)).sum())

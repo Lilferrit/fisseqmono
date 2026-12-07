@@ -38,7 +38,8 @@ _METADATA_KEY = b"fisseqborn.metric"
 
 class Metric(ABC):
     """How to compare two vectors. Get one by name with `Metric.get`, or construct a
-    subclass: `Euclidean`, `CosineDistance`, `Cosine`, `Pearson`, `Spearman`."""
+    subclass: `Euclidean`, `CosineDistance`, `Cosine`, `Pearson`, `Spearman`.
+    """
 
     #: ``"similarity"`` (higher is more alike) or ``"distance"`` (lower is).
     kind: ClassVar[Kind]
@@ -325,9 +326,11 @@ class Euclidean(Metric):
         return cdist(a, b)
 
     def value(self, x: np.ndarray, y: np.ndarray) -> float:
+        """Return the distance between two vectors."""
         return float(np.linalg.norm(np.asarray(x, float) - np.asarray(y, float)))
 
     def native(self, x: np.ndarray) -> tuple[np.ndarray, str]:
+        """See `Metric.native`."""
         return x, "euclidean"
 
 
@@ -344,6 +347,7 @@ class Cityblock(Metric):
         return cdist(a, b, "cityblock")
 
     def native(self, x: np.ndarray) -> tuple[np.ndarray, str]:
+        """See `Metric.native`."""
         return x, "manhattan"
 
 
@@ -352,7 +356,8 @@ class _Normalized(Metric):
 
     def _center(self, x: np.ndarray) -> np.ndarray:
         """Rows before normalizing: as they are (cosine), centred (Pearson), ranked and
-        centred (Spearman)."""
+        centred (Spearman).
+        """
         return x
 
     def _prepare(self, x: np.ndarray) -> np.ndarray:
@@ -442,6 +447,7 @@ class CosineDistance(_Normalized):
 
     @property
     def distance_bound(self) -> float:
+        """Largest value the distance can take."""
         return 2.0
 
     def _from_prepared(self, a: np.ndarray, b: np.ndarray) -> np.ndarray:
@@ -452,7 +458,8 @@ class CosineDistance(_Normalized):
 class Precomputed(Metric):
     """The metric of a `MetricMatrix` computed outside fisseqborn: only its ``kind``
     and labels are known, so it can't compute anything itself. A precomputed similarity
-    is taken to be at most 1, so ``1 - s`` is its distance."""
+    is taken to be at most 1, so ``1 - s`` is its distance.
+    """
 
     kind: Kind = "distance"  # type: ignore[misc]
     name: str = "precomputed"  # type: ignore[assignment]
@@ -467,6 +474,7 @@ class Precomputed(Metric):
 
     @property
     def default_scale(self) -> dict[str, Any]:
+        """Colour-scale defaults for heatmaps of this metric."""
         if self.kind == "distance":
             return super().default_scale
         return {"cmap": "Blues", "vmin": None, "vmax": None, "center": None}
@@ -667,6 +675,7 @@ class MetricMatrix:
 
     @property
     def shape(self) -> tuple[int, int]:
+        """Shape ``(n_rows, n_cols)`` of the matrix."""
         return self.values.shape  # type: ignore[return-value]
 
     def _replace(self, **changes: Any) -> Self:

@@ -148,7 +148,8 @@ class ViewSettings:
     @property
     def threshold_value(self) -> float:
         """The deleterious threshold: the one chosen, else the source's default (an AUROC,
-        or a |z|)."""
+        or a |z|).
+        """
         if self.threshold is not None:
             return self.threshold
         return DEFAULT_FEATURE_THRESHOLD if self.features else DEFAULT_THRESHOLD
@@ -156,7 +157,8 @@ class ViewSettings:
     @property
     def value_range(self) -> tuple[float, float]:
         """The default range of a value: `FEATURE_RANGE` for z-scores, else
-        `DEFAULT_RANGE`."""
+        `DEFAULT_RANGE`.
+        """
         return FEATURE_RANGE if self.features else DEFAULT_RANGE
 
     @property
@@ -172,7 +174,8 @@ class ViewSettings:
     @property
     def structure_range(self) -> tuple[float, float]:
         """The color range of the per-position aggregate, on the structure and the map's
-        track."""
+        track.
+        """
         return _range(
             self.structure_vmin, self.structure_vmax, self.default_structure_range
         )
@@ -201,7 +204,8 @@ class View:
 
 def coloring_key(viewer_data: dict[str, Any]) -> str:
     """A digest of the viewer components (colors and fading), to tell whether the structure
-    needs re-sending."""
+    needs re-sending.
+    """
     blob = json.dumps(viewer_data.get("component"), sort_keys=True, default=str)
     return hashlib.sha1(blob.encode()).hexdigest()
 
@@ -210,7 +214,8 @@ def faded_residues(
     structure: Structure, settings: ViewSettings
 ) -> set[tuple[str, int]]:
     """``(chain, residue)`` of the painted residues whose pLDDT is below the cutoff, if
-    fading is on."""
+    fading is on.
+    """
     if not settings.fade:
         return set()
     return {
@@ -223,7 +228,8 @@ def faded_residues(
 
 def clinvar_sites(cells: pl.DataFrame, classes: Sequence[str]) -> dict[int, str]:
     """Residue -> marker color of the most severe of ``classes`` among its variants' ClinVar
-    calls (``cells`` from `effect_map.map_cells`, with ClinVar)."""
+    calls (``cells`` from `effect_map.map_cells`, with ClinVar).
+    """
     if CLINVAR_CLASS not in cells.columns:
         return {}
     sites: dict[int, str] = {}
@@ -321,7 +327,8 @@ def map_figures(
     tracks: Sequence[Track] = (),
 ) -> tuple[go.Figure, go.Figure, go.Figure]:
     """The effect map of ``view`` with ``selected`` outlined and ``tracks`` on top, and its
-    labels and color bar figures."""
+    labels and color bar figures.
+    """
     method = METHODS.get(settings.method, settings.method)
     return (
         effect_map_figure(
@@ -353,6 +360,7 @@ def map_figures(
 
 
 def map_title(structure: Structure, selected: int | None) -> str:
+    """Return the variant-effect map title, naming the selected residue if any."""
     if selected is None:
         return "Variant effect map · click a cell or a residue to link the views"
     return f"Variant effect map · residue {structure.residues.get(selected, '?')}{selected}"
@@ -365,7 +373,8 @@ def link_residue(
     structure: Structure,
 ) -> tuple[int | None, bool]:
     """``(residue, from_map)``: the residue just clicked in the viewer (``trigger ==
-    "viewer"``) or on the map (``"plot"``), and whether the viewer should zoom to it."""
+    "viewer"``) or on the map (``"plot"``), and whether the viewer should zoom to it.
+    """
     if trigger == "plot":
         residue = residue_of_click(click_data)
         return (residue, True) if residue is not None else (None, False)
@@ -463,7 +472,8 @@ def _range_inputs(prefix: str, value: tuple, placeholder: tuple) -> html.Div:
 
 def modal(name: str, title: str, body: Any, is_open: bool = False) -> html.Div:
     """A dialog over the page: ``{name}-modal`` (class ``open`` shows it), closed by
-    ``{name}-close``, ``{name}-backdrop`` or Esc (``assets/structview.js``)."""
+    ``{name}-close``, ``{name}-backdrop`` or Esc (``assets/structview.js``).
+    """
     return html.Div(
         [
             html.Div(id=f"{name}-backdrop", className="sv-modal-backdrop", n_clicks=0),
@@ -558,7 +568,8 @@ def _info_body(info: DataInfo, messages: Sequence[str]) -> html.Div:
 def _viewer(data: dict[str, Any] | None, theme: str) -> html.Div:
     """The Mol* viewer in a wrapper whose id names the theme. dash-molstar reads its layout
     (and so the background) only when it mounts; a new wrapper id makes React mount a new
-    viewer."""
+    viewer.
+    """
     return html.Div(
         dash_molstar.MolstarViewer(
             id="viewer",
@@ -648,7 +659,8 @@ def _fade_controls(
     """The fade checklist's options and value, whether the cutoff is disabled and the
     "not pLDDT" hint's style, for a structure with (``plddt``) or without pLDDT. Without,
     fading is unchecked as well as disabled: a checked, disabled box couldn't be unchecked
-    and would fade by B-factor."""
+    and would fade by B-factor.
+    """
     options = [{"label": " fade pLDDT below", "value": "fade", "disabled": not plddt}]
     value = list(fade or ()) if plddt else []
     return options, value, not plddt, {} if not plddt else {"display": "none"}
@@ -656,7 +668,8 @@ def _fade_controls(
 
 def _chain_options(structure: Structure) -> list[dict[str, Any]]:
     """The chain checklist's options: every protein chain; those that aren't a copy of the
-    painted protein are disabled."""
+    painted protein are disabled.
+    """
     return [
         {
             "label": f" {chain}"
@@ -697,7 +710,8 @@ def feature_options(
 ) -> list[dict[str, Any]]:
     """The feature dropdown's options: up to ``limit`` features (landmarks, by name, first)
     whose name or column contains every word of ``search`` (case-insensitive), plus ``value``,
-    which the dropdown would otherwise clear."""
+    which the dropdown would otherwise clear.
+    """
     if features is None:
         return []
     tokens = (search or "").lower().split()
@@ -1228,7 +1242,8 @@ def create_app(
 
     def current_structure(index: Any, chains: Sequence[str] | None = None) -> Structure:
         """The structure picked in the nav bar, painted on ``chains`` (the chain
-        checklist's value; ``None``: its default)."""
+        checklist's value; ``None``: its default).
+        """
         s = structures[int(index) if index is not None else current]
         return s.with_chains(chains)
 

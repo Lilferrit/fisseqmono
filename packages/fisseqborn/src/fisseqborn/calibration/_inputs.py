@@ -97,14 +97,16 @@ _HGVS = r"^p\.([A-Z][a-z]{2})(\d+)([A-Z][a-z]{2}|=)$"
 
 def key_expr(column: str | pl.Expr) -> pl.Expr:
     """The join key of a one-letter label: single substitutions only (``"A12V"``,
-    ``"A12A"``, ``"A12*"``; ``X`` is read as ``*``), else null."""
+    ``"A12A"``, ``"A12*"``; ``X`` is read as ``*``), else null.
+    """
     col = pl.col(column) if isinstance(column, str) else column
     return col.str.replace(r"X$", "*").str.extract(r"^([A-Z]\d+[A-Z*])$", 1)
 
 
 def dataset_key_expr(variant_col: str) -> pl.Expr:
     """The key of a dataset's variant labels; null for ``:<tag>`` / ``|`` labels, which
-    are never matched to gnomAD or ClinVar."""
+    are never matched to gnomAD or ClinVar.
+    """
     col = pl.col(variant_col)
     return (
         pl.when(col.str.contains(r"[:|]").fill_null(True))
@@ -117,7 +119,8 @@ def hgvs_key_expr(column: str | pl.Expr) -> pl.Expr:
     """``p.Arg123Trp`` -> ``R123W`` (``p.Arg123Ter`` -> ``R123*``, ``p.Arg123=`` ->
     ``R123R``); null for anything that is not a single-codon substitution. A leading
     accession (``NP_000268.1:p.Arg123Trp``) and predicted-change parentheses
-    (``p.(Arg123Trp)``) are ignored."""
+    (``p.(Arg123Trp)``) are ignored.
+    """
     col = pl.col(column) if isinstance(column, str) else column
     col = col.str.replace(r"^[^:]*:", "").str.replace(r"^p\.\((.*)\)$", "p.$1")
     ref = col.str.extract(_HGVS, 1).replace_strict(THREE_TO_ONE, default=None)
@@ -206,7 +209,7 @@ def gnomad_rows(
     cache: "_cache.Cache" = False,
     refresh: bool = False,
 ) -> tuple[pl.DataFrame, str]:
-    """gnomAD's nucleotide variants in `_gnomad_api.VARIANT_SCHEMA`, and where they came
+    """GnomAD's nucleotide variants in `_gnomad_api.VARIANT_SCHEMA`, and where they came
     from.
 
     ``gnomad`` is the gnomAD browser's "Export variants to CSV" for the gene (a path or a
@@ -249,7 +252,7 @@ def gnomad_table(
     splice_max: float | None = None,
     notes: list[str] | None = None,
 ) -> pl.DataFrame:
-    """gnomAD per amino-acid key, from `gnomad_rows`.
+    """GnomAD per amino-acid key, from `gnomad_rows`.
 
     Columns: ``key``; ``in_gnomad`` (at least one nucleotide variant passes the joint
     filters (``PASS``) and, with ``splice_max``, has ``spliceai_ds_max`` at most
@@ -329,7 +332,8 @@ def _split_lists(
     table: pl.DataFrame, protein_col: str, columns: dict[str, str]
 ) -> pl.DataFrame:
     """``key`` (from ``protein_col``) and the ``|``-separated list ``columns`` (renamed as
-    mapped) split into one row per element, blanks as null."""
+    mapped) split into one row per element, blanks as null.
+    """
     lists = table.select(
         hgvs_key_expr(protein_col).alias("key"),
         *(
@@ -473,7 +477,8 @@ def variant_annotation_alphamissense(
 
 def _highest_score(entries: pl.DataFrame, notes: list[str] | None) -> pl.DataFrame:
     """One row per ``key`` of ``entries``: the one with the highest
-    ``alphamissense_pathogenicity``; a note says how many keys had several scores."""
+    ``alphamissense_pathogenicity``; a note says how many keys had several scores.
+    """
     score = pl.col("alphamissense_pathogenicity")
     n_multiple = (
         entries.group_by("key")
@@ -547,7 +552,8 @@ def filter_min_stars(
 ) -> pl.DataFrame:
     """The ``records`` with at least ``min_stars`` review stars (from ``clinvar_stars``, else
     ``clinvar_review_status``, ClinVar's own mapping); all of them when ``min_stars`` is
-    ``None``. Without either column nothing is dropped, and a note says so."""
+    ``None``. Without either column nothing is dropped, and a note says so.
+    """
     if min_stars is None:
         return records
     stars = _stars_expr(records.schema)

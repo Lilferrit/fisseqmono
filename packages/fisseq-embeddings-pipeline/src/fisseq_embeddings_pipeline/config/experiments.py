@@ -341,7 +341,8 @@ def _warn_removed_experiment_fields(i: int, entry: Mapping[str, Any]) -> None:
 
 def _warn_removed_global_params(config: Mapping[str, Any]) -> None:
     """Warn about each set parameter of the removed global stages: the pipeline no longer
-    aggregates across experiments; ``fisseqborn-global`` does."""
+    aggregates across experiments; ``fisseqborn-global`` does.
+    """
     for key, option in REMOVED_GLOBAL_PARAMS.items():
         if config.get(key) is not None:
             logging.warning(
@@ -420,7 +421,8 @@ def _validate_ovwt(config: Mapping[str, Any]) -> None:
 
 def _validate_publish_mode(config: Mapping[str, Any]) -> None:
     """``publish_mode`` is every publishDir's ``mode``. Unset, Nextflow would
-    publish symlinks into ``work/``, which break once ``work/`` is cleaned."""
+    publish symlinks into ``work/``, which break once ``work/`` is cleaned.
+    """
     mode = config.get("publish_mode")
     if mode not in ("link", "copy"):
         raise ValueError(f"publish_mode must be 'link' or 'copy', got {mode!r}.")
@@ -445,7 +447,8 @@ def cell_table_overrides(entry: Mapping[str, Any]) -> Dict[str, Any]:
 def _hydra_string(value: str) -> str:
     """``value`` as a single-quoted Hydra string. Hydra unescapes a run of
     backslashes only before a quote or at the end, so only those are
-    doubled: a regex's ``\\d`` reaches the stage as written."""
+    doubled: a regex's ``\\d`` reaches the stage as written.
+    """
     escaped = re.sub(
         r"(\\*)('|$)",
         lambda m: m.group(1) * 2 + ("\\'" if m.group(2) else ""),

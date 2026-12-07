@@ -511,7 +511,8 @@ class Profiles(Dataset):
 
     def _keep_columns(self, features: Iterable[str]) -> list[str]:
         """Every ``meta_`` column, ``features``, and the passthrough columns of those
-        features, in their current order."""
+        features, in their current order.
+        """
         keep = set(features)
         bases = {c.rsplit("_", 1)[0] for c in keep}
         for col in self.features:
@@ -553,7 +554,8 @@ class Profiles(Dataset):
 
     def drop_nonfinite_rows(self) -> Self:
         """Drop the rows whose profile values are all null, NaN or infinite (passthrough
-        columns don't count)."""
+        columns don't count).
+        """
         if not self.values:
             return self
         return self.filter(
@@ -930,7 +932,8 @@ class Profiles(Dataset):
     ) -> tuple[pl.DataFrame, np.ndarray, str]:
         """``(df, inputs, name)`` for a library that takes a metric name: the profile
         values (prepared, see `Metric.native`) and ``"euclidean"`` / ``"cosine"``, or the
-        full distance matrix and ``"precomputed"``."""
+        full distance matrix and ``"precomputed"``.
+        """
         if isinstance(metric, MetricMatrix):
             df = self.df
             d = metric.for_rows(df).to_distance().values.copy()

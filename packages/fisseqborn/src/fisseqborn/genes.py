@@ -99,7 +99,8 @@ class Gene:
     @property
     def protein_sequence(self) -> str | None:
         """`reference_sequence` translated, without the stop codon (position ``i`` is
-        index ``i - 1``)."""
+        index ``i - 1``).
+        """
         if self.reference_sequence is None:
             return None
         return translate(self.reference_sequence).removesuffix("*")

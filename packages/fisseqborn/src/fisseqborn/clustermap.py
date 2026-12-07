@@ -145,7 +145,8 @@ def _color_scales(
     group: FeatureGroup, feats: list[str], mat: np.ndarray
 ) -> list[tuple[Colormap, Normalize, str]]:
     """``(cmap, norm, colorbar extend)`` per feature column of ``mat``; the same scale
-    for every feature unless the group is `per_feature`."""
+    for every feature unless the group is `per_feature`.
+    """
 
     def default_cmap(center: float | None) -> str | Colormap:
         if group.cmap is not None and not isinstance(group.cmap, Mapping):
@@ -261,7 +262,8 @@ def _longest_word_width(title: str) -> float:
 
 def _wrap_title(title: str, width_in: float) -> tuple[list[str], float]:
     """Wrap ``title`` to a block ``width_in`` inches wide, shrinking the font until every
-    word fits on a line. Returns the lines and the font size."""
+    word fits on a line. Returns the lines and the font size.
+    """
     for fontsize in _TITLE_FONTSIZES:
         chars = max(1, int(width_in * 72 / (_CHAR_W * fontsize)))
         if all(len(word) <= chars for word in title.split()):

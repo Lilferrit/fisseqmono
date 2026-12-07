@@ -91,7 +91,8 @@ def _float(value: Any) -> float | None:
 
 def variant_rows(variants: list[dict[str, Any]]) -> pl.DataFrame:
     """`VARIANT_SCHEMA` rows of the API's variants: ``filters`` is ``"PASS"`` when the
-    joint callset has no filters, else the filters joined by ``,``."""
+    joint callset has no filters, else the filters joined by ``,``.
+    """
     rows = []
     for v in variants:
         call = _callset(v) or {}
@@ -125,7 +126,8 @@ def fetch_variants(
 ) -> pl.DataFrame:
     """Every gnomAD variant of ``gene`` in ``dataset``, as `VARIANT_SCHEMA` rows (HGVS
     protein consequence on the canonical transcript), cached as
-    ``<cache>/gnomad/<dataset>/<gene>.parquet``."""
+    ``<cache>/gnomad/<dataset>/<gene>.parquet``.
+    """
 
     def fetch() -> pl.DataFrame:
         data = query(_VARIANTS, gene=gene, dataset=dataset)
@@ -138,7 +140,8 @@ def fetch_variants(
 
 def clinvar_rows(variants: list[dict[str, Any]], release: str | None) -> pl.DataFrame:
     """The API's ClinVar variants in the normalised ClinVar columns (see
-    `fisseqborn.calibration._inputs.CLINVAR_SCHEMA`), keyed by ``hgvsp``."""
+    `fisseqborn.calibration._inputs.CLINVAR_SCHEMA`), keyed by ``hgvsp``.
+    """
     from .calibration import _inputs
 
     rows = [
@@ -169,7 +172,8 @@ def fetch_clinvar(
     gene: str, *, cache: "_cache.Cache" = False, refresh: bool = False
 ) -> pl.DataFrame:
     """The ClinVar variants gnomAD mirrors for ``gene`` (GRCh38), with the ClinVar
-    release in ``clinvar_release``, cached as ``<cache>/clinvar/gnomad/<gene>.parquet``."""
+    release in ``clinvar_release``, cached as ``<cache>/clinvar/gnomad/<gene>.parquet``.
+    """
 
     def fetch() -> pl.DataFrame:
         data = query(_CLINVAR, gene=gene)

@@ -500,7 +500,8 @@ class VariantEffectMap(FigurePlot):
         self, lo: int, hi: int, track: int
     ) -> list[tuple[int, int, tuple[str, ...]]]:
         """``(first, last, regions)`` runs of consecutive positions in ``lo..hi`` covered
-        by the same regions of bar ``track`` (uncovered runs left out)."""
+        by the same regions of bar ``track`` (uncovered runs left out).
+        """
         runs: list[tuple[int, int, tuple[str, ...]]] = []
         for p in range(lo, hi + 1):
             names = tuple(self._regions_at(p, track))
@@ -566,7 +567,8 @@ class VariantEffectMap(FigurePlot):
 
         def rect(offset: float, thickness: float, length: float) -> tuple:
             """(x, y, w, h) of the current strip's panel ``offset`` inches in from its
-            region-bar edge, ``thickness`` across and ``length`` along the positions."""
+            region-bar edge, ``thickness`` across and ``length`` along the positions.
+            """
             if self._portrait:
                 top = height - _PORTRAIT_TOP
                 return (x0 + offset, top - length, thickness, length)
@@ -765,7 +767,8 @@ class VariantEffectMap(FigurePlot):
         """45-degree stripes cycling through ``colors`` over positions ``p0..p1`` of the
         region bar (whose first color is already filled in). Worked out in inches so the
         angle holds whatever the bar's shape; the phase follows the absolute position, so
-        stripes line up across runs and wrapped rows."""
+        stripes line up across runs and wrapped rows.
+        """
         band = _STRIPE * np.sqrt(2)  # a stripe's width along the bar
         u0, u1 = p0 * _CELL, p1 * _CELL
         clip = Rectangle(

@@ -238,7 +238,8 @@ class OvwtScores(Dataset):
 
     def _score_columns(self, score: str | Sequence[str] | None) -> list[str]:
         """``score`` as a list of numeric score columns; ``None`` means every column of
-        `SCORES` present."""
+        `SCORES` present.
+        """
         if score is None:
             scores = [s for s in SCORES if s in self.columns]
             if not scores:

@@ -77,7 +77,8 @@ def cached_frame(
     refresh: bool = False,
 ) -> pl.DataFrame:
     """``fetch()``, stored as ``<cache>/<parts>`` and read from there on later calls unless
-    ``refresh``. Without a ``cache`` it is fetched every time."""
+    ``refresh``. Without a ``cache`` it is fetched every time.
+    """
     path = _cache.cache_dir(cache, *parts)
     if path is None:
         return fetch()

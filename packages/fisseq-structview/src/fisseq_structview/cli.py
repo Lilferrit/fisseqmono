@@ -30,7 +30,8 @@ S = argparse.SUPPRESS
 
 def build_parser() -> argparse.ArgumentParser:
     """The parser. No flag has a default: what isn't given comes from the parameters file,
-    else from `params.Params`."""
+    else from `params.Params`.
+    """
     parser = argparse.ArgumentParser(
         prog="fisseq-structview",
         description=(
@@ -159,6 +160,7 @@ def parse_params(argv: Sequence[str] | None = None):
 
 
 def main(argv: Sequence[str] | None = None) -> None:
+    """Parse ``argv`` (default ``sys.argv``) and launch the viewer."""
     logging.basicConfig(
         level=logging.INFO, format="%(levelname)s %(name)s: %(message)s"
     )

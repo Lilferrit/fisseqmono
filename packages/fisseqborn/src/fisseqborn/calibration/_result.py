@@ -24,7 +24,8 @@ def assign_points(
     scores: np.ndarray, point_ranges: Mapping[int, Sequence[Sequence[float]]]
 ) -> np.ndarray:
     """Points for each score: the first point (in `POINT_ORDER`) with a range containing
-    it (bounds inclusive), else 0. NaN scores get 0."""
+    it (bounds inclusive), else 0. NaN scores get 0.
+    """
     scores = np.asarray(scores, dtype=float)
     out = np.zeros(scores.shape, dtype=np.int64)
     unset = ~np.isnan(scores)
@@ -213,7 +214,8 @@ class Calibration:
 
     def to_dict(self) -> dict[str, Any]:
         """The calibration as a JSON-compatible dict, with ``point_ranges`` keyed by strings
-        and a ``format_version`` entry; `from_dict` inverts it."""
+        and a ``format_version`` entry; `from_dict` inverts it.
+        """
         d = dataclasses.asdict(self)
         d["point_ranges"] = {
             str(k): [list(r) for r in v] for k, v in self.point_ranges.items()
@@ -302,7 +304,7 @@ class Calibration:
 
 
 def _plain(value: Any) -> Any:
-    """numpy scalars and arrays -> Python types, recursively."""
+    """Numpy scalars and arrays -> Python types, recursively."""
     if isinstance(value, dict):
         return {k: _plain(v) for k, v in value.items()}
     if isinstance(value, (list, tuple)):

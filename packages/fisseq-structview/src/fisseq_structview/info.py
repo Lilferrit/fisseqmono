@@ -1,5 +1,6 @@
 """What the info popup says about the loaded data: the run, its batches, the structures and
-the annotations."""
+the annotations.
+"""
 
 import pathlib
 from collections.abc import Sequence

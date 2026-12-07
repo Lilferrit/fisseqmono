@@ -184,7 +184,8 @@ def _join_features(
     meta_lf: pl.LazyFrame, cells_lf: pl.LazyFrame, join_keys: Sequence[str]
 ) -> pl.LazyFrame:
     """``meta_lf`` with ``cells_lf``'s other columns joined on by ``join_keys`` (inner): the
-    columns both frames have come from ``meta_lf``."""
+    columns both frames have come from ``meta_lf``.
+    """
     join_keys = list(join_keys)
     meta_columns = set(meta_lf.collect_schema().names())
     cell_columns = [

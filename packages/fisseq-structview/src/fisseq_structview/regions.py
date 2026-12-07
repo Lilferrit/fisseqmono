@@ -27,12 +27,14 @@ class Track:
 
     @property
     def n_lanes(self) -> int:
+        """Number of lanes in use (at least one)."""
         return max(self.lane.values(), default=0) + 1
 
 
 def lanes(regions: Mapping[str, tuple[int, int]]) -> dict[str, int]:
     """Region -> lane: each region goes on the first lane whose last region ends before it
-    starts, in order of start (greedy interval packing)."""
+    starts, in order of start (greedy interval packing).
+    """
     ends: list[int] = []
     out = {}
     for name, (first, last) in sorted(regions.items(), key=lambda kv: kv[1]):

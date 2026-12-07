@@ -89,7 +89,8 @@ def features_by_batch(
     lf: pl.LazyFrame, features: Sequence[str], *, batch_col: str
 ) -> dict[str, list[str]]:
     """For each batch (in order of appearance), the ``features`` with at least one
-    non-null, non-NaN value in it."""
+    non-null, non-NaN value in it.
+    """
     counts = (
         lf.group_by(batch_col, maintain_order=True)
         .agg(pl.col(f).cast(pl.Float64).fill_nan(None).count() for f in features)
@@ -242,7 +243,8 @@ def cluster_labels(
 ) -> np.ndarray:
     """Leiden communities of the k-nearest-neighbor graph under ``metric``, or k-means
     labels (Euclidean only). ``x`` may be ``None`` when ``metric`` is a `MetricMatrix`
-    lined up with ``data``."""
+    lined up with ``data``.
+    """
     from .metrics import Euclidean, nearest_neighbor_graph
 
     if method == "kmeans":

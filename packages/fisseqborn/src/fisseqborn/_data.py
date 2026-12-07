@@ -16,7 +16,8 @@ from . import fisseq
 
 def as_frame(data: Any) -> pl.DataFrame:
     """The polars DataFrame behind ``data``: a `Dataset` is collected, a DataFrame passes
-    through, and anything else raises `TypeError`."""
+    through, and anything else raises `TypeError`.
+    """
     from .dataset import Dataset
 
     if isinstance(data, Dataset):

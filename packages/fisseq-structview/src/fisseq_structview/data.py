@@ -96,7 +96,8 @@ def default_score(scores: Sequence[str]) -> str:
 
 def score_columns(scores: fb.OvwtScores) -> list[str]:
     """The numeric score columns of a run's results: `fisseqborn.ovwt.SCORES` in their order,
-    then any other numeric non-``meta_`` column (``test_auroc`` and friends of older runs)."""
+    then any other numeric non-``meta_`` column (``test_auroc`` and friends of older runs).
+    """
     schema = scores.schema
     numeric = [
         c
@@ -109,7 +110,8 @@ def score_columns(scores: fb.OvwtScores) -> list[str]:
 
 def _label_columns(variant_col: str) -> list[pl.Expr]:
     """`VARIANT`, `VARIANT_TYPE`, `POSITION` and `WT` of a table with ``variant_col``,
-    `VARIANT_TYPE` and `POSITION`."""
+    `VARIANT_TYPE` and `POSITION`.
+    """
     label = pl.col(variant_col)
     return [
         label.alias(VARIANT),
@@ -494,7 +496,8 @@ def load_clinvar(
     run: "RunScores | FeatureProfiles", spec: "ClinvarSpec"
 ) -> ClinvarCalls | None:
     """ClinVar calls for ``run``'s variants (its scores' or its features') via
-    `fisseqborn.Dataset.clinvar`; ``None`` (with a warning) if they can't be read."""
+    `fisseqborn.Dataset.clinvar`; ``None`` (with a warning) if they can't be read.
+    """
     import fisseqborn.fisseq as fisseq
 
     labels = run.variants

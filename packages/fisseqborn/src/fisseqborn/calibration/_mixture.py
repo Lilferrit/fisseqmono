@@ -80,7 +80,8 @@ class Mixture:
 
 def _joint(lp: np.ndarray, sample: np.ndarray, weights: np.ndarray) -> np.ndarray:
     """``log w_{sample(i), k} + log SN_k(x_i)``, shape ``(n, K)``, from the component log
-    densities ``lp`` (shape ``(K, n)``)."""
+    densities ``lp`` (shape ``(K, n)``).
+    """
     with np.errstate(divide="ignore"):
         return lp.T + np.log(weights)[sample]
 
@@ -382,7 +383,8 @@ def fit_restarts(
 ) -> tuple[Mixture | None, float]:
     """Best of ``n_restarts`` EM runs, each initialized at random by k-means or method of
     moments, ranked by mean held-out log-likelihood (training log-likelihood when there
-    is no held-out set). Returns ``(None, -inf)`` if every run fails."""
+    is no held-out set). Returns ``(None, -inf)`` if every run fails.
+    """
     best, best_ll = None, -np.inf
     for _ in range(n_restarts):
         method = INIT_METHODS[int(rng.integers(len(INIT_METHODS)))]
