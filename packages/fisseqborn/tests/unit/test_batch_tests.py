@@ -179,9 +179,6 @@ def test_heatmap_rejects_wrong_result(profiles):
         fb.BatchAnovaHeatmap(profiles, batch="meta_experiment", label="meta_aa_changes")
 
 
-# ----- one-way (omnibus) tests -------------------------------------------------------------
-
-
 def _groups(df: pl.DataFrame, col: str, by: str = "meta_experiment") -> list:
     return [
         g.get_column(col).to_numpy()

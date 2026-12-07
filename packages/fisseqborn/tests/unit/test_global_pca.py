@@ -140,9 +140,6 @@ def _pc_cols(df: pl.DataFrame) -> list[str]:
     return [c for c in df.columns if c.startswith("meta_pc_")]
 
 
-# --- full_rank_pca ----------------------------------------------------------------------------
-
-
 def _median() -> pl.DataFrame:
     return median_across_batches(
         [df.lazy() for df in _two_batches()], LABEL_COLUMN
@@ -198,8 +195,6 @@ def test_full_rank_pca_components_columns() -> None:
         CUMULATIVE_VARIANCE_EXPLAINED_COL,
     ]
     assert components_df[COMPONENT_IDX_COL].to_list() == [1, 2, 3, 4]
-    # cumulative variance explained is monotonically non-decreasing and
-    # ends at (approximately) the full retained variance.
     cumulative = components_df[CUMULATIVE_VARIANCE_EXPLAINED_COL].to_list()
     assert cumulative == sorted(cumulative)
     assert cumulative[-1] == pytest.approx(1.0, abs=1e-6)
@@ -250,9 +245,6 @@ def test_full_rank_pca_same_seed_reproduces_scores() -> None:
         scores_b.select(_pc_cols(scores_b)).to_numpy(),
         atol=1e-8,
     )
-
-
-# --- write_global on an embeddings-pipeline run -----------------------------------------------
 
 
 def _files(out: pathlib.Path) -> set[str]:
@@ -430,15 +422,12 @@ def test_pca_reduced_has_control_flag_and_impact_score(
         CONTROL_COLUMN_NAME,
         IMPACT_SCORE_COL,
     ]
-    # A1A is the only synonymous label -- the sole control row.
     control_rows = reduced_df.filter(pl.col(CONTROL_COLUMN_NAME))
     assert control_rows[LABEL_COLUMN].to_list() == ["A1A"]
-    # meta_impact_score in [0, 1] for every row (up to floating noise), per
-    # compute_impact_score's own contract (cosine distance / 2).
+    # compute_impact_score is cosine distance / 2, so scores lie in [0, 1].
     for val in reduced_df[IMPACT_SCORE_COL].to_list():
         assert -1e-6 <= val <= 1.0 + 1e-6
-    # The control row's own impact score should be ~0 (it's the reference
-    # point itself).
+    # The control is its own reference point.
     control_score = control_rows[IMPACT_SCORE_COL].to_list()[0]
     assert control_score == pytest.approx(0.0, abs=1e-6)
 
