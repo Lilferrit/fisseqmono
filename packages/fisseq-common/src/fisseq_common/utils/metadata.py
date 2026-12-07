@@ -17,7 +17,15 @@ from ..schema import META_BARCODE_COL, META_BATCH_COL, META_SELECTOR
 
 
 def get_column(lf: pl.LazyFrame, col: str) -> list[Any]:
-    """Collect ``lf`` and return column ``col`` as a Python list."""
+    """Collect ``lf`` and return column ``col`` as a Python list.
+
+    Parameters
+    ----------
+    lf
+        Frame to collect.
+    col
+        Column to extract.
+    """
     return lf.select(pl.col(col)).collect().get_column(col).to_list()
 
 

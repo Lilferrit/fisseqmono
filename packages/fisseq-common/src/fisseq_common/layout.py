@@ -49,7 +49,13 @@ class PipelineLayout(abc.ABC):
     stage_dirs: dict[str, str]
 
     def stage_dir(self, stage: Stage) -> str:
-        """The directory under ``pipeline_dir`` whose subdirectories are the batches of ``stage``."""
+        """The directory under ``pipeline_dir`` whose subdirectories are the batches of ``stage``.
+
+        Parameters
+        ----------
+        stage
+            Logical stage name; a key of ``stage_dirs``.
+        """
         try:
             return self.stage_dirs[stage]
         except KeyError:
@@ -58,53 +64,103 @@ class PipelineLayout(abc.ABC):
             ) from None
 
     def batch_dir(self, stage: Stage, batch: str) -> str:
-        """``<stage dir>/<batch>``."""
+        """``<stage dir>/<batch>``.
+
+        Parameters
+        ----------
+        stage
+            Logical stage name; a key of ``stage_dirs``.
+        batch
+            Experiment (batch) name.
+        """
         return f"{self.stage_dir(stage)}/{batch}"
 
     def list_batches(
         self, pipeline_dir: "str | os.PathLike[str]", stage: Stage
     ) -> list[str]:
-        """The batch directories of ``stage`` in a local run, sorted by name; empty if none."""
+        """The batch directories of ``stage`` in a local run, sorted by name; empty if none.
+
+        Parameters
+        ----------
+        pipeline_dir
+            Root of a local run.
+        stage
+            Logical stage name; a key of ``stage_dirs``.
+        """
         root = pathlib.Path(pipeline_dir) / self.stage_dir(stage)
         if not root.is_dir():
             return []
         return sorted(d.name for d in root.iterdir() if d.is_dir())
 
-    # --- QC_FILTER ------------------------------------------------------------------------
-
     def filtered_cells(self, batch: str) -> str:
-        """QC_FILTER's QC-passed cells."""
+        """QC_FILTER's QC-passed cells.
+
+        Parameters
+        ----------
+        batch
+            Experiment (batch) name.
+        """
         return f"{self.batch_dir('qc_filter', batch)}/filtered_cells.parquet"
 
     def barcode_counts(self, batch: str) -> str:
-        """QC_FILTER's per-barcode cell counts."""
+        """QC_FILTER's per-barcode cell counts.
+
+        Parameters
+        ----------
+        batch
+            Experiment (batch) name.
+        """
         return f"{self.batch_dir('qc_filter', batch)}/barcode_counts.parquet"
 
     def variants_per_barcode(self, batch: str) -> str:
-        """QC_FILTER's per-barcode variant counts."""
+        """QC_FILTER's per-barcode variant counts.
+
+        Parameters
+        ----------
+        batch
+            Experiment (batch) name.
+        """
         return f"{self.batch_dir('qc_filter', batch)}/variants_per_barcode.parquet"
 
-    # --- the filter (normalization) stage ---------------------------------------------------
-
     def filtered_keys(self, batch: str) -> str:
-        """The filter stage's QC-passed cell keys, with ``meta_is_control``."""
+        """The filter stage's QC-passed cell keys, with ``meta_is_control``.
+
+        Parameters
+        ----------
+        batch
+            Experiment (batch) name.
+        """
         return f"{self.batch_dir('filter', batch)}/filtered_keys.parquet"
 
     def normalizer(self, batch: str) -> str:
-        """The filter stage's control-fitted normalizer."""
+        """The filter stage's control-fitted normalizer.
+
+        Parameters
+        ----------
+        batch
+            Experiment (batch) name.
+        """
         return f"{self.batch_dir('filter', batch)}/normalizer.parquet"
 
-    # --- OVWT_BATCHWISE ---------------------------------------------------------------------
-
     def ovwt_results(self, batch: str) -> str:
-        """Per-variant OvWT AUROCs."""
+        """Per-variant OvWT AUROCs.
+
+        Parameters
+        ----------
+        batch
+            Experiment (batch) name.
+        """
         return f"{self.batch_dir('ovwt', batch)}/results.parquet"
 
     def ovwt_models(self, batch: str) -> str:
-        """The pickled per-fold OvWT models."""
-        return f"{self.batch_dir('ovwt', batch)}/models.pkl"
+        """The pickled per-fold OvWT models.
 
-    # --- aggregation and feature selection --------------------------------------------------
+        Parameters
+        ----------
+        batch
+            Experiment (batch) name.
+        """
+        return f"{self.batch_dir('ovwt', batch)}/models.pkl"
 
     def _feature_select(self) -> bool:
         """Whether this layout's track runs the bootstrap feature selection."""
@@ -112,29 +168,69 @@ class PipelineLayout(abc.ABC):
 
     def aggregate(self, batch: str, method: str) -> str:
         """One method's per-variant aggregates over every cell (z-scored against the
-        synonymous variants)."""
+        synonymous variants).
+
+        Parameters
+        ----------
+        batch
+            Experiment (batch) name.
+        method
+            Aggregation method name (a member of ``AGGREGATOR_NAMES``).
+        """
         return f"{self.batch_dir('feature_select', batch)}/aggregates/{method}.parquet"
 
     def passthrough_aggregate(self, batch: str, method: str) -> Optional[str]:
-        """One passthrough method's aggregates (never blocklisted; raw values)."""
+        """One passthrough method's aggregates (never blocklisted; raw values).
+
+        Parameters
+        ----------
+        batch
+            Experiment (batch) name.
+        method
+            Aggregation method name (a member of ``AGGREGATOR_NAMES``).
+        """
         if not self._feature_select():
             return None
         return f"{self.batch_dir('feature_select', batch)}/passthrough_aggregates/{method}.parquet"
 
     def blocklist(self, batch: str) -> Optional[str]:
-        """The combined blocklist of every method: ``feature``, ``median_r`` (no threshold)."""
+        """The combined blocklist of every method: ``feature``, ``median_r`` (no threshold).
+
+        Parameters
+        ----------
+        batch
+            Experiment (batch) name.
+        """
         if not self._feature_select():
             return None
         return f"{self.batch_dir('feature_select', batch)}/blocklist.parquet"
 
     def method_blocklist(self, batch: str, method: str) -> Optional[str]:
-        """One method's blocklist."""
+        """One method's blocklist.
+
+        Parameters
+        ----------
+        batch
+            Experiment (batch) name.
+        method
+            Aggregation method name (a member of ``AGGREGATOR_NAMES``).
+        """
         if not self._feature_select():
             return None
         return f"{self.batch_dir('feature_select', batch)}/blocklists/{method}.parquet"
 
     def split(self, batch: str, rep: int, half: int) -> Optional[str]:
-        """One bootstrap replicate's half (cell keys)."""
+        """One bootstrap replicate's half (cell keys).
+
+        Parameters
+        ----------
+        batch
+            Experiment (batch) name.
+        rep
+            Bootstrap replicate index.
+        half
+            Index of the replicate's half.
+        """
         if not self._feature_select():
             return None
         return f"{self.batch_dir('feature_select', batch)}/splits/bootstrap_{rep}/half{half}.parquet"
@@ -142,7 +238,19 @@ class PipelineLayout(abc.ABC):
     def half_aggregate(
         self, batch: str, rep: int, half: int, method: str
     ) -> Optional[str]:
-        """One method's aggregates over one bootstrap half."""
+        """One method's aggregates over one bootstrap half.
+
+        Parameters
+        ----------
+        batch
+            Experiment (batch) name.
+        rep
+            Bootstrap replicate index.
+        half
+            Index of the replicate's half.
+        method
+            Aggregation method name (a member of ``AGGREGATOR_NAMES``).
+        """
         if not self._feature_select():
             return None
         return (
@@ -151,19 +259,33 @@ class PipelineLayout(abc.ABC):
         )
 
     def correlations(self, batch: str, rep: int, method: str) -> Optional[str]:
-        """One method's per-feature correlation between one replicate's two halves."""
+        """One method's per-feature correlation between one replicate's two halves.
+
+        Parameters
+        ----------
+        batch
+            Experiment (batch) name.
+        rep
+            Bootstrap replicate index.
+        method
+            Aggregation method name (a member of ``AGGREGATOR_NAMES``).
+        """
         if not self._feature_select():
             return None
         return f"{self.batch_dir('feature_select', batch)}/correlations/{method}/bootstrap_{rep}.parquet"
 
     def selected(self, batch: str) -> Optional[str]:
         """FINALIZE_FEATURE_SELECT's per-variant table: every aggregate column, z-scored to the synonymous variants, with the impact score, per-variant metadata and
-        the passthrough aggregates."""
+        the passthrough aggregates.
+
+        Parameters
+        ----------
+        batch
+            Experiment (batch) name.
+        """
         if not self._feature_select():
             return None
         return f"{self.batch_dir('feature_select', batch)}/output.parquet"
-
-    # --- COMBAT_FEATURES / COMBAT_OVWT (per run) --------------------------------------------
 
     def combat_features(self) -> str:
         """Every experiment's per-variant aggregates (every feature), stacked and
@@ -199,7 +321,13 @@ class DataPipelineLayout(PipelineLayout):
         return hash(type(self))
 
     def input(self, batch: str) -> str:
-        """INPUT's combined cell table."""
+        """INPUT's combined cell table.
+
+        Parameters
+        ----------
+        batch
+            Experiment (batch) name.
+        """
         return f"input/{batch}.parquet"
 
 
@@ -246,16 +374,34 @@ class EmbeddingsPipelineLayout(PipelineLayout):
 
     def cell_table(self, batch: str) -> str:
         """BUILD_CELL_TABLE's cell table: every well's cells, read from starcall's cell
-        table CSVs. The cells' crops stay in starcall's cell datasets."""
+        table CSVs. The cells' crops stay in starcall's cell datasets.
+
+        Parameters
+        ----------
+        batch
+            Experiment (batch) name.
+        """
         return f"cell_table/{batch}/cell_table.parquet"
 
     def metadata(self, batch: str) -> str:
-        """BUILD_CELL_METADATA's per-cell ``meta_*`` table (QC_FILTER's input)."""
+        """BUILD_CELL_METADATA's per-cell ``meta_*`` table (QC_FILTER's input).
+
+        Parameters
+        ----------
+        batch
+            Experiment (batch) name.
+        """
         return f"cell_metadata/{batch}/metadata.parquet"
 
     def features(self, batch: str) -> str:
         """The track's cell-level features: EMBED_CELLS' embeddings or BUILD_CP_FEATURES'
-        CellProfiler features."""
+        CellProfiler features.
+
+        Parameters
+        ----------
+        batch
+            Experiment (batch) name.
+        """
         name = self.stage_dirs["features"]
         return f"{name}/{batch}/{name}.parquet"
 
@@ -278,6 +424,13 @@ def detect_from_names(
     names: Iterable[str], track: Track = "embeddings"
 ) -> PipelineLayout:
     """The layout of a run whose top-level directory names are ``names``.
+
+    Parameters
+    ----------
+    names
+        Top-level directory names of the run.
+    track
+        Embeddings-pipeline track used when the run is an embeddings run.
 
     Raises
     ------
@@ -304,6 +457,13 @@ def detect(
     """The layout of the local run in ``pipeline_dir`` (see :func:`detect_from_names`).
 
     ``track`` selects the embeddings pipeline's track; it is ignored for a data-pipeline run.
+
+    Parameters
+    ----------
+    pipeline_dir
+        Root of a local run.
+    track
+        Embeddings-pipeline track used when the run is an embeddings run; ignored for a data-pipeline run.
     """
     root = pathlib.Path(pipeline_dir)
     if not root.is_dir():

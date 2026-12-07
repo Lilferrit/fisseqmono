@@ -52,6 +52,19 @@ def combat(
     batch's least-squares location and scale without the empirical-Bayes shrinkage, which is
     also what happens with a single feature (the priors need at least two).
 
+    Parameters
+    ----------
+    x
+        Samples by features matrix; converted to float64. Must be finite.
+    batch
+        Batch label per sample (row of ``x``); at least two batches of at least two rows each.
+    covariate
+        Categorical label per sample to preserve, or ``None``.
+    mean_only
+        Remove only the location effect, not the scale.
+    eb
+        Apply empirical-Bayes shrinkage; forced off for a single feature.
+
     Raises
     ------
     ValueError
@@ -121,6 +134,13 @@ def stack_batches(
     """Stack per-experiment tables, tagging each row with its experiment in ``batch_column``.
 
     Only the columns every table has are kept; a warning names each table's dropped ones.
+
+    Parameters
+    ----------
+    frames
+        Per-experiment tables keyed by experiment name.
+    batch_column
+        Name of the column that receives the experiment name.
     """
     if not frames:
         raise ValueError("No tables to stack")
@@ -148,7 +168,17 @@ def stack_batches(
 def drop_single_batch_variants(
     df: pl.DataFrame, *, label_column: str, batch_column: str = "meta_experiment"
 ) -> pl.DataFrame:
-    """Drop the variants measured in only one experiment, with a warning naming them."""
+    """Drop the variants measured in only one experiment, with a warning naming them.
+
+    Parameters
+    ----------
+    df
+        Stacked table.
+    label_column
+        Variant label column.
+    batch_column
+        Experiment column.
+    """
     n_batches = df.group_by(label_column).agg(
         pl.col(batch_column).n_unique().alias("n")
     )
@@ -184,6 +214,19 @@ def combat_frame(
     (NaN and ±inf included) are dropped, then variants left in only one experiment, then the
     ``columns`` still holding a null (left out of the result). Other columns are carried
     along unchanged. Rows are sorted by variant, then experiment.
+
+    Parameters
+    ----------
+    df
+        Table stacked across experiments, one row per variant and experiment.
+    columns
+        Value columns to correct.
+    label_column
+        Variant label column, used as the covariate.
+    batch_column
+        Experiment column, used as the batch.
+    mean_only
+        Remove only the location effect, as in :func:`combat`.
 
     Raises
     ------

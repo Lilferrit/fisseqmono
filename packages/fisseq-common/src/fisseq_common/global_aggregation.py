@@ -39,15 +39,20 @@ OVWT_SCORES: tuple[str, ...] = ("auroc_median_fold",)
 
 def mark_controls(lf: pl.LazyFrame, label_column: str) -> pl.LazyFrame:
     """Add ``meta_is_control``: untagged synonymous variants (the embeddings pipeline's
-    control rule, :func:`fisseq_common.variant.control_expr`)."""
+    control rule, :func:`fisseq_common.variant.control_expr`).
+
+    Parameters
+    ----------
+    lf
+        Table with ``label_column``.
+    label_column
+        Variant label column.
+    """
     return lf.with_columns(
         control_expr(variant_type_expr(label_column), label_column)
         .fill_null(False)
         .alias(CONTROL_COLUMN_NAME)
     )
-
-
-# --- blocklists -----------------------------------------------------------------------------
 
 
 def blocked_features(blocklist_df: pl.DataFrame) -> set[str]:
@@ -110,16 +115,21 @@ def drop_blocked(
     batch_lfs: Sequence[pl.LazyFrame], blocklist_df: pl.DataFrame
 ) -> list[pl.LazyFrame]:
     """Drop the columns ``blocklist_df`` marks not OK (:func:`blocked_features`) from every
-    experiment's frame. Columns the blocklist doesn't mention are kept."""
+    experiment's frame. Columns the blocklist doesn't mention are kept.
+
+    Parameters
+    ----------
+    batch_lfs
+        One frame per experiment.
+    blocklist_df
+        Blocklist with ``feature`` and ``feature_ok`` columns.
+    """
     blocked = blocked_features(blocklist_df)
     logging.info("Applying the blocklist: %d non-reproducible feature(s)", len(blocked))
     return [
         lf.drop([c for c in lf.collect_schema().names() if c in blocked])
         for lf in batch_lfs
     ]
-
-
-# --- pooling --------------------------------------------------------------------------------
 
 
 def median_across_batches(
@@ -246,17 +256,20 @@ def ovwt_global_scores(
     )
 
 
-# --- PCA ------------------------------------------------------------------------------------
-
-
 def n_components_for_variance(
     variance_df: pl.DataFrame, cumulative_variance_explained: float
 ) -> int:
-    """
-    The fewest leading components whose ``meta_cumulative_variance_explained`` reaches
+    """The fewest leading components whose ``meta_cumulative_variance_explained`` reaches
     ``cumulative_variance_explained``, or every component if none does.
 
     ``variance_df`` holds one row per component, in component order.
+
+    Parameters
+    ----------
+    variance_df
+        One row per component, with ``meta_cumulative_variance_explained``.
+    cumulative_variance_explained
+        Target fraction, in (0, 1].
     """
     if not (0.0 < cumulative_variance_explained <= 1.0):
         raise ValueError(

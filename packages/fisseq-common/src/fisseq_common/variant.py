@@ -76,6 +76,11 @@ def variant_type_expr(column: str) -> pl.Expr:
 
     Differs from it only where the Python version raises: a null label gives null, and a
     two-codon deletion with a non-integer position gives ``"Other"``.
+
+    Parameters
+    ----------
+    column
+        Variant label column.
     """
     label = pl.col(column).str.split(":").list.first()
     codons = label.str.split("|")
@@ -119,12 +124,28 @@ def variant_type_expr(column: str) -> pl.Expr:
 
 
 def control_expr(variant_type: pl.Expr, column: str) -> pl.Expr:
-    """The control rule: a synonymous variant without a ``:<tag>`` suffix."""
+    """The control rule: a synonymous variant without a ``:<tag>`` suffix.
+
+    Parameters
+    ----------
+    variant_type
+        Expression giving each row's variant type.
+    column
+        Variant label column, checked for a ``:<tag>`` suffix.
+    """
     return (variant_type == "Synonymous") & ~pl.col(column).str.contains(
         ":", literal=True
     )
 
 
 def relabel_wildtype(label: pl.Expr, wt_label: str) -> pl.Expr:
-    """``label`` with values equal to ``wt_label`` (an exact match) replaced by :data:`WT`."""
+    """``label`` with values equal to ``wt_label`` (an exact match) replaced by :data:`WT`.
+
+    Parameters
+    ----------
+    label
+        Expression of variant labels.
+    wt_label
+        The experiment's own wildtype label.
+    """
     return label.replace(wt_label, WT)
