@@ -112,10 +112,8 @@ def test_data_input():
     assert DATA.input("b1") == "input/b1.parquet"
 
 
-def test_cell_images_dataset():
-    assert EMB.cell_table("b") == "cell_images/b/cell_table.parquet"
-    assert EMB.shard_dir("b") == "cell_images/b/shards"
-    assert EMB.well_shard_dir("b", "well3") == "cell_images/b/shards/well3"
+def test_cell_table():
+    assert EMB.cell_table("b") == "cell_table/b/cell_table.parquet"
 
 
 def test_track_features():
@@ -142,6 +140,10 @@ def test_detect_from_names():
     assert detect_from_names(["qc_filter", "normalization", "embeddings"]) == EMB
     assert detect_from_names(["cell_metadata"], track="cp_features") == CP
     assert detect_from_names(["cp_features"]) == EMB
+    assert detect_from_names(["cell_table"]) == EMB
+    assert (
+        detect_from_names(["cell_images"]) == EMB
+    )  # a run from before BUILD_CELL_TABLE
     with pytest.raises(ValueError, match="neither pipeline"):
         detect_from_names(["qc_filter", "normalization"])
     with pytest.raises(ValueError, match="both pipelines"):

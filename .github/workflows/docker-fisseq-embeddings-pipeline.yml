@@ -13,7 +13,6 @@ on:
       - packages/fisseq-embeddings-pipeline/Dockerfile
       - packages/fisseq-embeddings-pipeline/README.md
       - packages/fisseq-embeddings-pipeline/src/**
-      - packages/fisseq-embeddings-pipeline/snakemake/**
       - packages/fisseq-common/README.md
       - packages/fisseq-common/src/**
       - packages/*/pyproject.toml

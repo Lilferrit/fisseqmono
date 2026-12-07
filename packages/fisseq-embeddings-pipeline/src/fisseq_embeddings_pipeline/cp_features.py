@@ -1,18 +1,15 @@
 """BUILD_CP_FEATURES.
 
-Input conversion for the CellProfiler-feature track: reads BUILD_CELL_IMAGES'
+Input conversion for the CellProfiler-feature track: reads BUILD_CELL_TABLE's
 ``cell_table.parquet`` and keeps its CellProfiler feature columns (every
 column without a ``meta_`` prefix, under CellProfiler's own names), into one
 per-experiment ``cp_features.parquet`` -- the CellProfiler-feature analog of
 EMBED_CELLS' ``embeddings.parquet``, and the input to FILTER_CP_FEATURES.
-Its ``meta_*`` columns are the same seven BUILD_CELL_METADATA writes
+Its ``meta_*`` columns are the same six BUILD_CELL_METADATA writes
 (``utils.cell_table.cell_metadata_exprs``), ``meta_batch`` included.
 
-This module never touches starcall-workflow's tree: BUILD_CELL_IMAGES is
-the only place in the pipeline that reads CellProfiler's raw output,
-joining each tile's CellProfiler CSV to its cells by row position
-(CellProfiler's own ``ObjectNumber`` numbering follows ascending mask-label
-order, i.e. row position, not any shared index value).
+BUILD_CELL_TABLE is the only stage that reads starcall's cell table CSVs; it
+reads their feature columns only for an experiment with ``cp_features: true``.
 """
 
 import dataclasses
@@ -42,39 +39,39 @@ class CpFeaturesConfig(AppConfig):
 
     Attributes
     ----------
-    cell_images_dir : str
-        BUILD_CELL_IMAGES' per-experiment output directory -- holds
-        ``cell_table.parquet``, which carries this experiment's CellProfiler
-        feature columns alongside its ``meta_*`` columns.
+    cell_table : str
+        Path to BUILD_CELL_TABLE's ``cell_table.parquet``, which carries this
+        experiment's CellProfiler feature columns alongside its ``meta_*``
+        columns.
     batch_stem : str
         This experiment's identifier, written into every row as
         meta_batch -- one BUILD_CP_FEATURES run covers exactly one
         experiment, matching BUILD_CELL_METADATA's convention.
     """
 
-    cell_images_dir: str = MISSING
+    cell_table: str = MISSING
     batch_stem: str = MISSING
 
 
 def build_cp_features(cfg: CpFeaturesConfig) -> pl.DataFrame:
     """
     Select this experiment's CellProfiler feature columns out of
-    BUILD_CELL_IMAGES' ``cell_table.parquet``.
+    BUILD_CELL_TABLE's ``cell_table.parquet``.
 
     Parameters
     ----------
     cfg : CpFeaturesConfig
-        Supplies ``cell_images_dir`` and ``batch_stem``.
+        Supplies ``cell_table`` and ``batch_stem``.
 
     Returns
     -------
     pl.DataFrame
-        One row per cell: ``meta_batch``, ``meta_well``, ``meta_tile``,
+        One row per cell: ``meta_batch``, ``meta_well``,
         ``meta_cell_index``, ``meta_barcode``, ``meta_aa_changes``,
         ``meta_edit_distance``, plus every CellProfiler feature column,
         in the table's order.
     """
-    cell_table_path = pathlib.Path(cfg.cell_images_dir) / "cell_table.parquet"
+    cell_table_path = pathlib.Path(cfg.cell_table)
     table = pl.read_parquet(cell_table_path)
 
     if table.height == 0:
@@ -85,7 +82,7 @@ def build_cp_features(cfg: CpFeaturesConfig) -> pl.DataFrame:
         logging.warning(
             "No CellProfiler feature columns found in %s -- "
             "was this experiment's cp_features flag actually enabled when "
-            "BUILD_CELL_IMAGES ran?",
+            "BUILD_CELL_TABLE ran?",
             cell_table_path,
         )
 
@@ -104,7 +101,7 @@ def main(cfg: DictConfig) -> None:
     Steps
     -----
     1. Create ``output_dir``.
-    2. Read ``cell_images_dir/cell_table.parquet`` and select this
+    2. Read ``cell_table`` and select this
        experiment's CellProfiler feature columns via :func:`build_cp_features`.
     3. Write ``{prefix}cp_features.parquet`` to ``output_dir``.
 
@@ -121,7 +118,7 @@ def main(cfg: DictConfig) -> None:
 
         python -m fisseq_embeddings_pipeline.cp_features \\
             output_dir=./out \\
-            cell_images_dir=/pipeline/cell_images/experiment1 \\
+            cell_table=/pipeline/cell_table/experiment1/cell_table.parquet \\
             batch_stem=experiment1 \\
             random_seed=0
     """
@@ -135,7 +132,7 @@ def main(cfg: DictConfig) -> None:
     logging.info(
         "Building CellProfiler features for batch %s from %s",
         cp_cfg.batch_stem,
-        cp_cfg.cell_images_dir,
+        cp_cfg.cell_table,
     )
     features_df = build_cp_features(cp_cfg)
 

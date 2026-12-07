@@ -25,6 +25,7 @@ import torch
 import torch.nn as nn
 import webdataset as wds
 
+from fisseq_embeddings_pipeline.cell_dataset import write_cell_dataset
 from fisseq_embeddings_pipeline.embed import (
     EmbedCellsConfig,
     embed_batch,
@@ -32,7 +33,7 @@ from fisseq_embeddings_pipeline.embed import (
     load_embedding_dataloader,
     main,
 )
-from fisseq_embeddings_pipeline.utils.cell_table import CELL_METADATA_SCHEMA
+from fisseq_embeddings_pipeline.utils.cell_table import CELL_KEY_SCHEMA
 from fisseq_embeddings_pipeline.vendor.dinov2.models.vision_transformer import (
     DinoVisionTransformer,
     vit_small,
@@ -44,7 +45,7 @@ CROP = 32  # small enough to keep real vendored-model tests fast on CPU
 def _base_cfg(tmp_path: Path, **overrides) -> EmbedCellsConfig:
     cfg = EmbedCellsConfig(
         output_dir=str(tmp_path),
-        shard_pattern="unused",
+        celldataset="unused",
         batch_stem="batch1",
         checkpoint_path="unused",
         crop_size=CROP,
@@ -52,45 +53,42 @@ def _base_cfg(tmp_path: Path, **overrides) -> EmbedCellsConfig:
     return dataclasses.replace(cfg, **overrides)
 
 
-def _write_shard(
+def _write_dataset(
     tmp_path: Path,
     n_cells: int = 5,
     channels: int = 3,
     crop_size: int = CROP,
-    maxcount: int = 100,
-    suffix: str = ".tar",
+    maxcount: int | None = None,
+    mask_channels: tuple[str, ...] = ("cell", "nucleus"),
 ) -> Path:
-    shard_dir = tmp_path / "shards"
-    shard_dir.mkdir()
-    with wds.ShardWriter(
-        str(shard_dir / f"dataset-%06d{suffix}"), maxcount=maxcount
-    ) as sink:
-        for i in range(n_cells):
-            rng = np.random.default_rng(i)
-            crop = rng.integers(0, 1000, size=(channels, crop_size, crop_size)).astype(
-                np.uint16
-            )
-            mask = np.zeros((crop_size, crop_size), dtype=np.uint8)
-            mask[: crop_size // 2, :] = 1  # top half "belongs to" the cell
-            # What tile_shard.py writes: the cell's CELL_META_SCHEMA row.
-            meta = {
-                "meta_well": "well1",
-                "meta_tile": "tile0x0y",
-                "meta_cell_index": i,
-                "meta_barcode": f"bc{i}",
-                "meta_aa_changes": None if i == 2 else "WT",
-                "meta_edit_distance": 0,
-                "meta_variant_class": None if i == 2 else "WT",
+    """One well's cell dataset, as starcall writes it: cell i is the well's
+    table row i, and the top half of its crop is the cell."""
+    samples = []
+    for i in range(n_cells):
+        rng = np.random.default_rng(i)
+        mask = np.zeros((len(mask_channels), crop_size, crop_size), dtype=np.uint8)
+        mask[mask_channels.index("cell"), : crop_size // 2, :] = 1
+        samples.append(
+            {
+                "image": rng.integers(
+                    0, 1000, size=(channels, crop_size, crop_size)
+                ).astype(np.uint16),
+                "mask": mask,
+                "meta": {
+                    "well": "well1",
+                    "table": "well1_grid.cellprofiler_p.cells_full.csv",
+                    "table_row": i,
+                    "cell_index": i + 1,
+                    "crop_size": crop_size,
+                    "channels": [f"ch{c}" for c in range(channels)],
+                    "mask_channels": list(mask_channels),
+                    "upBarcode": f"bc{i}",
+                },
             }
-            sink.write(
-                {
-                    "__key__": f"cell{i}",
-                    "crop.npy": crop,
-                    "mask.npy": mask,
-                    "meta.json": meta,
-                }
-            )
-    return shard_dir
+        )
+    directory = tmp_path / "well1_cell_crops_p"
+    write_cell_dataset(directory, samples, maxcount=maxcount)
+    return directory
 
 
 # ---------------------------------------------------------------------------
@@ -98,14 +96,9 @@ def _write_shard(
 # ---------------------------------------------------------------------------
 
 
-def test_load_embedding_dataloader_expands_glob_and_streams_batches(tmp_path: Path):
-    shard_dir = _write_shard(tmp_path, n_cells=5)
-    cfg = _base_cfg(
-        tmp_path,
-        shard_pattern=str(shard_dir / "dataset-*.tar"),
-        batch_size=2,
-        num_workers=0,
-    )
+def test_load_embedding_dataloader_streams_batches(tmp_path: Path):
+    directory = _write_dataset(tmp_path, n_cells=5)
+    cfg = _base_cfg(tmp_path, celldataset=str(directory), batch_size=2, num_workers=0)
 
     batches = list(load_embedding_dataloader(cfg))
 
@@ -113,75 +106,42 @@ def test_load_embedding_dataloader_expands_glob_and_streams_batches(tmp_path: Pa
     keys, crops, masks, metas = batches[0]
     assert crops.shape == (2, 3, CROP, CROP)
     assert crops.dtype == torch.uint16
+    # The cell plane of mask.npy alone: one mask per cell.
     assert masks.shape == (2, CROP, CROP)
     assert masks.dtype == torch.uint8
-    assert metas[0]["meta_cell_index"] == 0
-    assert keys[0] == "cell0"
+    assert masks[:, : CROP // 2].all() and not masks[:, CROP // 2 :].any()
+    assert metas[0]["table_row"] == 0
+    assert keys[0] == "well1_1"
 
 
-def test_load_embedding_dataloader_accepts_brace_pattern(tmp_path: Path):
-    shard_dir = _write_shard(tmp_path, n_cells=3, maxcount=1)  # 3 one-cell shards
-    n_shards = len(list(shard_dir.glob("dataset-*.tar")))
-    pattern = str(shard_dir / f"dataset-{{000000..{n_shards - 1:06d}}}.tar")
-    cfg = _base_cfg(tmp_path, shard_pattern=pattern, batch_size=10, num_workers=0)
-
-    batches = list(load_embedding_dataloader(cfg))
-
-    assert sum(len(keys) for keys, *_ in batches) == 3
-
-
-def test_load_embedding_dataloader_raises_on_unmatched_glob(tmp_path: Path):
-    cfg = _base_cfg(tmp_path, shard_pattern=str(tmp_path / "nonexistent-*.tar"))
-
-    with pytest.raises(ValueError, match="matched no files"):
-        load_embedding_dataloader(cfg)
-
-
-def test_load_embedding_dataloader_reads_every_shard_in_shards_dir(tmp_path: Path):
-    """Every *.tar.gz in shards_dir, in name order, empty ones included --
-    an empty well's shard is a valid tar with no samples, and mustn't stop
-    the others."""
-    shard_dir = _write_shard(tmp_path, n_cells=3, maxcount=1, suffix=".tar.gz")
-    with wds.TarWriter(str(shard_dir / "dataset-empty.tar.gz")):
+def test_load_embedding_dataloader_reads_every_shard(tmp_path: Path):
+    """Every shard of the cell dataset, .tar and .tar.gz, in name order, empty
+    ones included -- an empty shard is a valid tar with no samples, and
+    mustn't stop the others."""
+    directory = _write_dataset(tmp_path, n_cells=3, maxcount=1)
+    with wds.TarWriter(str(directory / "well1_cell_crops_p-000000.tar.gz")):
         pass
-    cfg = _base_cfg(
-        tmp_path,
-        shard_pattern=None,
-        shards_dir=str(shard_dir),
-        batch_size=10,
-        num_workers=0,
-    )
+    cfg = _base_cfg(tmp_path, celldataset=str(directory), batch_size=10, num_workers=0)
 
     keys = [k for batch_keys, *_ in load_embedding_dataloader(cfg) for k in batch_keys]
 
-    assert keys == ["cell0", "cell1", "cell2"]
+    assert keys == ["well1_1", "well1_2", "well1_3"]
 
 
-@pytest.mark.parametrize("make_dir", [True, False])
-def test_load_embedding_dataloader_raises_without_shards(
-    tmp_path: Path, make_dir: bool
-):
-    shard_dir = tmp_path / "shards"
-    if make_dir:
-        shard_dir.mkdir()
-    cfg = _base_cfg(tmp_path, shard_pattern=None, shards_dir=str(shard_dir))
+def test_load_embedding_dataloader_raises_without_shards(tmp_path: Path):
+    (tmp_path / "empty").mkdir()
+    cfg = _base_cfg(tmp_path, celldataset=str(tmp_path / "empty"))
 
-    with pytest.raises(ValueError, match="holds no"):
+    with pytest.raises(ValueError, match="holds no shards"):
         load_embedding_dataloader(cfg)
 
 
-@pytest.mark.parametrize("both", [True, False])
-def test_load_embedding_dataloader_needs_exactly_one_shard_source(
-    tmp_path: Path, both: bool
-):
-    cfg = _base_cfg(
-        tmp_path,
-        shard_pattern="x-*.tar" if both else None,
-        shards_dir="shards" if both else None,
-    )
+def test_load_embedding_dataloader_raises_on_another_crop_size(tmp_path: Path):
+    directory = _write_dataset(tmp_path, n_cells=1, crop_size=16)
+    cfg = _base_cfg(tmp_path, celldataset=str(directory), num_workers=0)
 
-    with pytest.raises(ValueError, match="exactly one"):
-        load_embedding_dataloader(cfg)
+    with pytest.raises(ValueError, match="cell_dino_crop_size"):
+        list(load_embedding_dataloader(cfg))
 
 
 # ---------------------------------------------------------------------------
@@ -510,7 +470,7 @@ def test_embed_batch_apply_mask_is_all_or_nothing_across_channels():
 def test_embed_batch_selects_and_reorders_configured_channels():
     """cfg.channels picks out (and can reorder) a subset of the crop's
     full channel axis -- e.g. a crop with more channels than the model
-    should see (multiple imaging cycles, per tile_shard.py's cycle-major
+    should see (multiple imaging cycles, in the cell dataset's channel
     flattening)."""
     model = _MeanPixelStub(embed_dim=1)
     # 4 channels, each a distinct uniform value -- channel_pool="mean"
@@ -652,9 +612,7 @@ def test_main_runs_end_to_end_via_cli(tmp_path: Path):
     # 4 channels to match EmbedCellsConfig's own default channels=[0,1,2,3]
     # -- this test doesn't override channels/apply_mask, exercising
     # those defaults through the real CLI path.
-    shard_dir = _write_shard(
-        tmp_path, n_cells=4, channels=4, crop_size=CROP, suffix=".tar.gz"
-    )
+    directory = _write_dataset(tmp_path, n_cells=4, channels=4, maxcount=3)
     reference = vit_small(
         patch_size=16, in_chans=1, channel_adaptive=True, img_size=CROP
     )
@@ -668,9 +626,9 @@ def test_main_runs_end_to_end_via_cli(tmp_path: Path):
             "-m",
             "fisseq_embeddings_pipeline.embed",
             f"output_dir={output_dir}",
-            f"shards_dir={shard_dir}",
+            f"celldataset={directory}",
             "batch_stem=batch1",
-            "output=embeddings_well1.parquet",
+            "output=embeddings_1.parquet",
             f"checkpoint_path={checkpoint_path}",
             "arch=vit_small",
             f"crop_size={CROP}",
@@ -682,30 +640,75 @@ def test_main_runs_end_to_end_via_cli(tmp_path: Path):
         capture_output=True,
         text=True,
         # Hydra's own working-directory management writes outputs/<date>/
-        # <time>/ under the process cwd -- run from tmp_path, matching
-        # test_tile_shard.py's own CLI smoke test.
+        # <time>/ under the process cwd -- run from tmp_path.
         cwd=tmp_path,
     )
 
     assert result.returncode == 0, result.stderr
     # The pipeline names each well's output; nothing else is written.
     assert not (output_dir / "embeddings.parquet").exists()
-    out = pl.read_parquet(output_dir / "embeddings_well1.parquet")
+    out = pl.read_parquet(output_dir / "embeddings_1.parquet")
     assert out.height == 4
-    assert "emb_0000" in out.columns
+    # Each cell's key (batch, well, table row), then its embedding: the cell's
+    # other meta_* columns come from the cell table (CONCAT_EMBEDDINGS).
+    assert out.columns[:3] == list(CELL_KEY_SCHEMA)
+    assert out.columns[3] == "emb_0000"
     assert "emb_0383" in out.columns  # vit_small embed_dim=384
-    # meta.json's fields, plus meta_batch; the variant class stays out,
-    # as in metadata.parquet.
-    assert out.columns[:7] == list(CELL_METADATA_SCHEMA)
-    assert out.columns[7] == "emb_0000"
+    assert out.schema["meta_cell_index"] == pl.Int64
     assert out["meta_batch"].unique().to_list() == ["batch1"]
-    assert out["meta_barcode"].to_list() == ["bc0", "bc1", "bc2", "bc3"]
-    # A missing genotype value stays null -- see architecture decision 19.
-    assert out["meta_aa_changes"].to_list() == ["WT", "WT", None, "WT"]
+    assert out["meta_well"].unique().to_list() == ["well1"]
+    assert out["meta_cell_index"].to_list() == [0, 1, 2, 3]
+
+
+def test_main_skips_cells_without_a_table_row(tmp_path: Path):
+    """starcall writes table_row null for a crop it found no cell table row for:
+    nothing to join it on, so it's left out."""
+    directory = _write_dataset(tmp_path, n_cells=3)
+    shard = next(directory.glob("*.tar"))
+    samples = list(wds.WebDataset(str(shard), shardshuffle=False).decode())
+    samples[1]["json"]["table_row"] = None
+    shard.unlink()
+    write_cell_dataset(
+        directory,
+        [
+            {"image": s["image.npy"], "mask": s["mask.npy"], "meta": s["json"]}
+            for s in samples
+        ],
+    )
+    reference = vit_small(
+        patch_size=16, in_chans=1, channel_adaptive=True, img_size=CROP
+    )
+    checkpoint_path = tmp_path / "checkpoint.pth"
+    torch.save({"teacher": reference.state_dict()}, checkpoint_path)
+
+    result = subprocess.run(
+        [
+            sys.executable,
+            "-m",
+            "fisseq_embeddings_pipeline.embed",
+            f"output_dir={tmp_path / 'out'}",
+            f"celldataset={directory}",
+            "batch_stem=batch1",
+            f"checkpoint_path={checkpoint_path}",
+            "arch=vit_small",
+            f"crop_size={CROP}",
+            "channels=[0,1,2]",
+            "device=cpu",
+            "num_workers=0",
+        ],
+        capture_output=True,
+        text=True,
+        cwd=tmp_path,
+    )
+
+    assert result.returncode == 0, result.stderr
+    assert "Skipped 1 of 3 cell(s) with no table_row" in result.stdout + result.stderr
+    out = pl.read_parquet(tmp_path / "out" / "embeddings.parquet")
+    assert out["meta_cell_index"].to_list() == [0, 2]
 
 
 def test_output_defaults_to_embeddings_parquet():
-    cfg = EmbedCellsConfig(batch_stem="b", checkpoint_path="c", shards_dir="s")
+    cfg = EmbedCellsConfig(batch_stem="b", checkpoint_path="c", celldataset="s")
     assert cfg.output == "embeddings.parquet"
 
 

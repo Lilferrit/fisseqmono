@@ -648,7 +648,7 @@ def run_qc_filter(
     assign_cell_index : bool, optional
         Assign ``META_CELL_INDEX_COL`` from the input row order (:func:`combine_cell_files`):
         the data pipeline's raw cells have no other identity. The embeddings pipeline's
-        input already carries its own per-tile ``meta_cell_index``, so it leaves this off.
+        input already carries its own per-well ``meta_cell_index``, so it leaves this off.
         ``None`` (the default) uses ``cfg.assign_cell_index``.
 
     Notes

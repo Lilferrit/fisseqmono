@@ -1,9 +1,9 @@
 {
   "scenario": "embeddings",
-  "commit": "f1272f24924016be75a33feb16377095412d6dbb+dirty",
+  "commit": "ceacbd66ec8009c008e56f89925f5203c7064aeb+dirty",
   "files": [
-    "cell_images/batch1/cell_table.parquet",
     "cell_metadata/batch1/metadata.parquet",
+    "cell_table/batch1/cell_table.parquet",
     "cp_features/batch1/cp_features.parquet",
     "embeddings/batch1/embeddings.parquet",
     "feature_select_batchwise/batch1/aggregates/AUROC.parquet",

@@ -1,43 +1,34 @@
 # Quickstart
 
-## 1. Lay out one experiment's inputs
+## 1. List one experiment's inputs
 
-Each experiment needs an entry in `params.yaml`'s `experiments:` list, plus
-a `--pipeline_dir` directory holding that experiment's raw data:
+The pipeline reads what starcall-workflow wrote for each well: its cell table
+(`{well}_grid.cellprofiler_{pipeline}.cells_full.csv`) and its cell dataset
+(`{well}_cell_crops_{pipeline}_{crop_size}/`, the directory of WebDataset shards
+starcall's `make_cell_webdataset` rule writes). Each experiment is an entry in
+`params.yaml`'s `experiments:` list, naming both for every well:
 
 ```yaml
 # params.yaml
-window: 224   # must match your Cell-DINO checkpoint's crop size -- global
-              # default, used by every experiment below that doesn't set
-              # its own `window`
+cell_dino_crop_size: 224   # must equal the cell datasets' crop_size
 
 experiments:
   - batch_stem: experiment1
-    starcall_workflow_dir: /data/experiment1   # starcall's working directory for this
-                                                # experiment: its config.yaml and data
-                                                # trees (starcall's code comes from the
-                                                # image's pinned commit, not from here).
-                                                # IS this experiment's root, no separate
-                                                # folder needed
-    # phenotyping_dir/segmentation_dir/sequencing_dir omitted -- each is
-    # auto-resolved: starcall_workflow_dir's own config.yaml (or
-    # default-config.yaml) is consulted first if present, else it falls
-    # back to a subdirectory of starcall_workflow_dir
-    # (phenotyping/segmentation/sequencing); set one explicitly only if
-    # your lab's data for that tree isn't colocated under
-    # starcall_workflow_dir at all.
-    # wells omitted -- starcall's own: the project config's `wells`.
-    # Set it here to override (e.g. wells: [well1, well2]). The tile
-    # grid is always the project config's `sequencing_grid_size`.
-    # window omitted -- falls back to the global `window` default above.
+    cp_features: true        # optional: also run the CellProfiler-feature track
+    wells:
+      - celltable: /data/experiment1/output/well1_grid.cellprofiler_111925.cells_full.csv
+        celldataset: /data/experiment1/output/well1_cell_crops_111925_224
+      - celltable: /data/experiment1/output/well2_grid.cellprofiler_111925.cells_full.csv
+        celldataset: /data/experiment1/output/well2_cell_crops_111925_224
 ```
 
-These starcall-workflow-facing fields all belong to `BUILD_CELL_IMAGES`,
-the one stage that touches `starcall-workflow`'s tree -- see
-[`BUILD_CELL_IMAGES`' section of the Architecture doc](architecture.md#cell-images-build_cell_images-output-from-starcall-workflow)
-for every field it accepts, including `window` (the crop size each tile's
-shard is cut at -- see [Cell Shards](cli/tile_shard.md)) and the
-`*_col_name` fields naming the reads tables' genotype columns.
+A well's name is read from its cell dataset's samples. The optional
+`feature_pattern`, `barcode_col_name`/`aa_changes_col_name`/`edit_distance_col_name`
+and `wt_label` fields say how to read the cell tables; they all belong to
+[`BUILD_CELL_TABLE`](cli/build_cell_table.md). A removed field
+(`starcall_workflow_dir`, `window`, ...) is warned about and ignored, and a
+`wells:` list of bare well names fails with an example of the form above. See
+[Configuration](configuration.md).
 
 ## 2. Get a Cell-DINO checkpoint
 
@@ -50,7 +41,7 @@ for what checkpoint shapes are supported.
 
 ```bash
 nextflow run . -params-file params.yaml \
-    --pipeline_dir /path/to/experiment1 \
+    --pipeline_dir /path/to/run \
     --cell_dino_checkpoint /path/to/checkpoint.pth
 ```
 
@@ -63,17 +54,15 @@ That runs every task inside the image named by `container_image`, under
 Docker. Add `-profile apptainer` to use Apptainer instead (the usual choice
 on a cluster), and `-c site.config` for your cluster's executor settings --
 see [Nextflow Workflow](nextflow.md#running-on-a-cluster-bring-your-own-profiles).
-On a GPU-less Docker host, also pass `--starcall_gpu false --cell_dino_device cpu`
-(Docker's `--gpus` fails outright without a GPU).
+On a GPU-less Docker host, also pass `--cell_dino_device cpu` (Docker's
+`--gpus` fails outright without a GPU).
 
 Add `-resume` to a rerun to reuse every task whose inputs haven't changed.
-`BUILD_CELL_IMAGES`' own nested starcall run is mtime-based on its own, so
-already-computed starcall outputs are reused either way.
 
 ## 4. Read the outputs
 
 Every stage's output lands under `<pipeline_dir>/`, one subdirectory per
-stage (`cell_images/`, `cell_metadata/`, `qc_filter/`, `embeddings/`,
+stage (`cell_table/`, `cell_metadata/`, `qc_filter/`, `embeddings/`,
 `normalization/`, `ovwt_batchwise/`, `feature_select_batchwise/`), laid out as
 `fisseq_common.layout` says. From `qc_filter/` down the layout is fisseq-data-pipeline's:
 `feature_select_batchwise/<batch>/aggregates/<method>.parquet` holds each method's

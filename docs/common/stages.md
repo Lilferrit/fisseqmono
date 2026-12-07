@@ -57,8 +57,8 @@ Each pipeline has its own cell identity:
 - **Data pipeline** (`DATA_JOIN_KEYS`, the default): `(meta_cell_index, meta_variant_tag)`.
   QC_FILTER assigns `meta_cell_index` from the raw input row order.
 - **Embeddings pipeline** (`EMBEDDINGS_JOIN_KEYS`):
-  `(meta_batch, meta_well, meta_tile, meta_cell_index)`. `meta_cell_index` is the cell's index
-  within its tile.
+  `(meta_batch, meta_well, meta_cell_index)`. `meta_cell_index` is the cell's 0-based row in
+  its well's cell table (`cells_full.csv`).
 
 A QC pseudo-variant row (see [qcfilter](#qcfilter)) is a copy of a cell under its own
 `meta_variant_tag`. Because the `meta_*` columns come from the QC side, it gets its source
@@ -124,8 +124,8 @@ never include pseudo-variant rows.
 |---|---|---|
 | Input | INPUT's `input/<batch>.parquet` | BUILD_CELL_METADATA's `metadata.parquet` |
 | Column names | `barcode_col_name=upBarcode`, `aa_changes_col_name=aaChanges`, `edit_distance_col_name=editDistance` | the defaults (already `meta_*`) |
-| `sort_output_by` | `[meta_cell_index, meta_variant_tag]` | `[meta_batch, meta_well, meta_tile, meta_cell_index, meta_variant_tag]` |
-| `assign_cell_index` | `true` | `false` (the input has a per-tile index) |
+| `sort_output_by` | `[meta_cell_index, meta_variant_tag]` | `[meta_batch, meta_well, meta_cell_index, meta_variant_tag]` |
+| `assign_cell_index` | `true` | `false` (the input has a per-well index) |
 
 ### Example
 
@@ -153,7 +153,7 @@ The controls are the `control` field: a SQL predicate, by default wildtype
 (`meta_aa_changes = 'WT'`), in both pipelines. `"synonymous"` selects untagged synonymous
 variants instead; no pipeline uses it. An experiment whose wildtype cells carry another label
 (e.g. `"silent"`) sets `wt_label` in its `experiments:` entry: ingest (the data pipeline's
-INPUT, the embeddings pipeline's BUILD_CELL_IMAGES) relabels them `"WT"`.
+INPUT, the embeddings pipeline's BUILD_CELL_TABLE) relabels them `"WT"`.
 
 ### Config fields (`FilterParams`)
 
@@ -177,7 +177,7 @@ INPUT, the embeddings pipeline's BUILD_CELL_IMAGES) relabels them `"WT"`.
 | | Data pipeline | Embeddings pipeline |
 |---|---|---|
 | `cells_file` | `filtered_cells.parquet` (same file as `qc_passed_file`) | `embeddings.parquet` / `cp_features.parquet` |
-| `join_keys` | default | `[meta_batch, meta_well, meta_tile, meta_cell_index]` |
+| `join_keys` | default | `[meta_batch, meta_well, meta_cell_index]` |
 | `batch_name` | the batch stem (its QC output has no batch column) | unset |
 
 ### Example

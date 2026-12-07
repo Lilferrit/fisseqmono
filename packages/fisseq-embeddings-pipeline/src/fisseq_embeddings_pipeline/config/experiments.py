@@ -2,89 +2,85 @@
 
 The workflow's first task (``PLAN_EXPERIMENTS``, ``modules/local/
 plan_experiments``) runs this module's :func:`main` over the run's params,
-serialized to JSON, and gets back one plan per experiment: every stage's
-Hydra override string, already rendered. Keeping validation and routing
-here rather than in ``workflows/embeddings.nf``'s Groovy makes it ordinary,
-unit-testable Python, and running it as a task (rather than at workflow
-parse time) means it runs inside the pipeline image like everything else.
+serialized to JSON, and gets back one plan per experiment: its wells and
+BUILD_CELL_TABLE's Hydra override string, already rendered. Keeping
+validation and routing here rather than in ``workflows/embeddings.nf``'s
+Groovy makes it ordinary, unit-testable Python, and running it as a task
+(rather than at workflow parse time) means it runs inside the pipeline image
+like everything else.
 
-The routing contract:
-
-- ``BUILD_CELL_IMAGES`` is the only stage that touches starcall-workflow's
-  tree, so every starcall-facing key (:data:`CELL_IMAGES_FIELDS`) routes
-  to it and to nothing else. That includes the ``*_col_name`` overrides
-  naming the reads tables' genotype columns and ``wt_label``: ``BUILD_CELL_IMAGES``
-  renames them to ``meta_*`` (and relabels ``wt_label`` ``"WT"``) in both
-  ``cell_table.parquet`` and the shards.
-- ``BUILD_CELL_METADATA`` and ``BUILD_CP_FEATURES`` both get whatever
-  keys are left after excluding the starcall-facing set plus
-  ``batch_stem`` and ``cp_features`` -- none of their own fields today, so
-  a stray key fails there. ``cell_table``/``cell_images_dir`` are injected
-  by the workflow from ``BUILD_CELL_IMAGES``' own output, never set by the
-  user.
-- ``window``, ``cellprofiler_pipeline`` and ``cellprofiler_cycle`` each
-  have a pipeline-wide default in ``params.yaml``; an entry that doesn't
-  set its own value inherits it. An entry's own value always wins.
-  ``window`` is the crop size each tile's shard is cut at, so it routes to
-  ``BUILD_CELL_IMAGES`` -- it names the shard target. ``shard_max_size``
-  (a WebDataset shard's size on disk, e.g. ``1GB``) works the same way;
-  it reaches ``BUILD_CELL_IMAGES`` as ``shard_max_bytes``, in bytes
-  (:func:`parse_size`).
+An experiment is a ``batch_stem`` and its ``wells:``, each well a
+``celltable`` (starcall's ``cells_full.csv`` for it) and a ``celldataset``
+(the directory of its WebDataset shards, ``cell_dataset.py``). Every other
+field of an entry (:data:`CELL_TABLE_FIELDS`, plus ``cp_features``) routes to
+BUILD_CELL_TABLE, the only stage that reads the cell tables. A field this
+module doesn't know is an error; a field of the removed starcall run
+(:data:`REMOVED_EXPERIMENT_FIELDS`) is warned about and ignored.
 """
 
 import argparse
 import json
 import logging
 import re
+import shlex
 import sys
 from typing import Any, Dict, List, Mapping, Optional, Sequence
 
-#: Keys routed to ``BUILD_CELL_IMAGES`` only -- the starcall-workflow-facing
-#: fields, the crop ``window`` and ``shard_max_size`` its shard targets are
-#: named by, the reads tables' genotype column names and wildtype label, and the three
-#: ``cp_features``-related ones it folds into ``cell_table.parquet``.
-CELL_IMAGES_FIELDS = frozenset(
+#: An entry's optional fields routed to BUILD_CELL_TABLE: the cell tables'
+#: feature regex, genotype column names and wildtype label.
+CELL_TABLE_FIELDS = frozenset(
     {
-        "starcall_workflow_dir",
-        "phenotyping_dir",
-        "segmentation_dir",
-        "sequencing_dir",
-        "wells",
-        "segmentation_type",
-        "use_corrected",
-        "window",
-        "shard_max_size",
-        "sequencing_reads_params",
+        "feature_pattern",
         "barcode_col_name",
         "aa_changes_col_name",
         "edit_distance_col_name",
         "wt_label",
-        "cp_features",
-        "cellprofiler_pipeline",
-        "cellprofiler_cycle",
     }
 )
 
-#: Keys never passed through to ``BUILD_CELL_METADATA``/``BUILD_CP_FEATURES``
-#: as Hydra overrides: ``batch_stem`` is passed explicitly and
-#: ``cp_features`` is a track selector rather than a stage field.
-_NON_STAGE_FIELDS = frozenset({"batch_stem", "cp_features"})
+#: Every field an ``experiments:`` entry may set.
+EXPERIMENT_FIELDS = (
+    frozenset({"batch_stem", "wells", "cp_features"}) | CELL_TABLE_FIELDS
+)
 
-#: Why ``shard_size`` (cells per shard) is gone. Not a rename: the same
-#: number read as bytes would make tiny shards.
-_SHARD_SIZE_REMOVED = (
-    "shards are now sized on disk, not by cell count -- set shard_max_size "
-    "(e.g. 1GB) instead"
+#: The two fields of a ``wells:`` entry.
+WELL_FIELDS = ("celltable", "celldataset")
+
+_WELLS_EXAMPLE = (
+    "wells:\n"
+    "  - celltable: /data/output/well1_grid.cellprofiler_X.cells_full.csv\n"
+    "    celldataset: /data/output/well1_cell_crops_X_224/"
+)
+
+_STARCALL_RUN_REMOVED = (
+    "the pipeline no longer runs starcall-workflow; it reads each well's cell "
+    "table and cell dataset from the experiment's wells: list"
 )
 
 #: Per-experiment fields that no longer do anything, and why. Each is
 #: warned about and routed nowhere.
 REMOVED_EXPERIMENT_FIELDS = {
-    "grid_size": (
-        "the tile grid is the starcall project config.yaml's "
-        "sequencing_grid_size (set it there)"
+    **dict.fromkeys(
+        (
+            "starcall_workflow_dir",
+            "phenotyping_dir",
+            "segmentation_dir",
+            "sequencing_dir",
+            "segmentation_type",
+            "use_corrected",
+            "sequencing_reads_params",
+            "cellprofiler_pipeline",
+            "cellprofiler_cycle",
+            "grid_size",
+        ),
+        _STARCALL_RUN_REMOVED,
     ),
-    "shard_size": _SHARD_SIZE_REMOVED,
+    "window": (
+        "the crop size is the cell dataset's own (starcall's crop_size); "
+        "cell_dino_crop_size must match it"
+    ),
+    "shard_max_size": "starcall-workflow shards the cell dataset",
+    "shard_size": "starcall-workflow shards the cell dataset",
 }
 
 #: Global parameters that no longer do anything, and why. Each is warned
@@ -95,19 +91,28 @@ _MIN_CORRELATION_REMOVED = (
 )
 
 REMOVED_PARAMS = {
-    "shard_size": _SHARD_SIZE_REMOVED,
+    **dict.fromkeys(
+        (
+            "snakemake_cores",
+            "starcall_retries",
+            "build_cell_images_max_forks",
+            "starcall_profile",
+            "starcall_job_image",
+            "starcall_container_bin",
+            "starcall_job_binds",
+            "snakemake_cache_dir",
+            "starcall_gpu",
+            "cellprofiler_pipeline",
+            "cellprofiler_cycle",
+        ),
+        _STARCALL_RUN_REMOVED,
+    ),
+    "window": REMOVED_EXPERIMENT_FIELDS["window"],
+    "shard_max_size": REMOVED_EXPERIMENT_FIELDS["shard_max_size"],
+    "shard_size": REMOVED_EXPERIMENT_FIELDS["shard_size"],
     "feature_select_min_correlation": _MIN_CORRELATION_REMOVED,
     "reproducibility_min_correlation": _MIN_CORRELATION_REMOVED,
 }
-
-#: Global ``params.yaml`` defaults an ``experiments:`` entry inherits when it
-#: doesn't set the key itself. See the module docstring.
-_CELL_IMAGES_FALLBACKS = (
-    "window",
-    "shard_max_size",
-    "cellprofiler_pipeline",
-    "cellprofiler_cycle",
-)
 
 
 def validate_config(config: Mapping[str, Any]) -> List[Dict[str, Any]]:
@@ -133,8 +138,10 @@ def validate_config(config: Mapping[str, Any]) -> List[Dict[str, Any]]:
     ValueError
         If ``pipeline_dir`` or ``cell_dino_checkpoint`` is unset, if
         ``experiments`` is missing/empty/not a list, if any entry is not a
-        mapping, if any entry lacks a non-blank string ``batch_stem``, if
-        any entry's ``cp_features`` is not a boolean, if two entries
+        mapping, if any entry lacks a non-blank string ``batch_stem``, has
+        a field this module doesn't know or ``wells`` that
+        :func:`_validate_wells` rejects, if any entry's ``cp_features`` is
+        not a boolean, if two entries
         share a ``batch_stem``, if ``feature_select_types`` /
         ``feature_select_passthrough_types`` name an unknown aggregator or
         overlap each other, if ``feature_select_bootstrap_reps`` is
@@ -170,6 +177,23 @@ def validate_config(config: Mapping[str, Any]) -> List[Dict[str, Any]]:
                 f"got {type(entry['cp_features']).__name__}."
             )
         _warn_removed_experiment_fields(i, entry)
+        unknown = sorted(
+            set(entry) - EXPERIMENT_FIELDS - REMOVED_EXPERIMENT_FIELDS.keys()
+        )
+        if unknown:
+            raise ValueError(
+                f"experiments[{i}] has unknown field(s): {', '.join(unknown)}. "
+                f"Allowed: {', '.join(sorted(EXPERIMENT_FIELDS))}."
+            )
+        for key in sorted(CELL_TABLE_FIELDS & set(entry)):
+            value = entry[key]
+            if key != "feature_pattern" or value is not None:
+                if not isinstance(value, str) or not value:
+                    raise ValueError(
+                        f"experiments[{i}].{key} must be a non-empty string, "
+                        f"got {value!r}."
+                    )
+        _validate_wells(i, entry.get("wells"))
 
     stems = [entry["batch_stem"] for entry in experiments]
     duplicates = sorted({s for s in stems if stems.count(s) > 1})
@@ -185,13 +209,47 @@ def validate_config(config: Mapping[str, Any]) -> List[Dict[str, Any]]:
     _warn_renamed_params(config)
     _warn_removed_params(config)
     _validate_ovwt(config)
-    _validate_starcall_profile(config)
-    _validate_starcall_retries(config)
-    _validate_build_cell_images_max_forks(config)
     _validate_publish_mode(config)
-    _validate_shard_sizes(config, experiments)
 
     return [dict(entry) for entry in experiments]
+
+
+def _validate_wells(i: int, wells: Any) -> None:
+    """
+    Check one entry's ``wells``: a non-empty list of maps, each with exactly
+    :data:`WELL_FIELDS`, as non-blank strings, and no path given twice.
+    """
+    where = f"experiments[{i}].wells"
+    if not isinstance(wells, list) or not wells:
+        raise ValueError(
+            f"{where} must be a non-empty list of wells, each with a celltable and "
+            f"a celldataset, e.g.\n{_WELLS_EXAMPLE}"
+        )
+    seen: Dict[str, str] = {}
+    for j, well in enumerate(wells):
+        if not isinstance(well, Mapping):
+            raise ValueError(
+                f"{where}[{j}] must be a map of celltable and celldataset, got "
+                f"{well!r}. wells no longer names starcall wells; it lists each "
+                f"well's own files, e.g.\n{_WELLS_EXAMPLE}"
+            )
+        if set(well) != set(WELL_FIELDS):
+            raise ValueError(
+                f"{where}[{j}] must have exactly the fields "
+                f"{' and '.join(WELL_FIELDS)}, got {', '.join(map(str, well)) or 'none'}."
+            )
+        for key in WELL_FIELDS:
+            path = well[key]
+            if not isinstance(path, str) or not path.strip():
+                raise ValueError(
+                    f"{where}[{j}].{key} must be a non-empty path, got {path!r}."
+                )
+            if path in seen:
+                raise ValueError(
+                    f"{where}[{j}].{key} {path!r} is already this experiment's "
+                    f"{seen[path]}: each well has its own celltable and celldataset."
+                )
+            seen[path] = f"{where}[{j}].{key}"
 
 
 def _validate_aggregate_methods(config: Mapping[str, Any]) -> None:
@@ -371,48 +429,6 @@ def _validate_ovwt(config: Mapping[str, Any]) -> None:
         raise ValueError(f"ovwt_n_folds must be at least 2, got {n_folds}.")
 
 
-def _validate_starcall_profile(config: Mapping[str, Any]) -> None:
-    """``starcall_profile`` turns on per-rule cluster submission for the
-    nested starcall run, whose child jobs must re-enter the pipeline image
-    on their own node -- so they need a real image file to re-enter."""
-    if config.get("starcall_profile") and not config.get("starcall_job_image"):
-        raise ValueError(
-            "starcall_job_image is required when starcall_profile is set: every "
-            "starcall child job re-enters the pipeline image from it (a local "
-            ".sif path on storage the compute nodes can read)."
-        )
-
-
-def _validate_starcall_retries(config: Mapping[str, Any]) -> None:
-    """``starcall_retries`` becomes the nested snakemake's ``--retries``. A
-    command-line ``--starcall_retries 2`` can arrive as the string ``"2"``."""
-    retries = config.get("starcall_retries")
-    if retries is None:
-        return
-    if isinstance(retries, str) and retries.isdigit():
-        return
-    if isinstance(retries, bool) or not isinstance(retries, int) or retries < 0:
-        raise ValueError(
-            f"starcall_retries must be null or a non-negative integer, got {retries!r}."
-        )
-
-
-def _validate_build_cell_images_max_forks(config: Mapping[str, Any]) -> None:
-    """``build_cell_images_max_forks`` becomes BUILD_CELL_IMAGES' ``maxForks``,
-    where Nextflow reads 0 as no cap -- so 0 is rejected here; null is the
-    way to say "no cap". A command-line value can arrive as a string."""
-    forks = config.get("build_cell_images_max_forks")
-    if forks is None:
-        return
-    if isinstance(forks, str) and forks.isdigit() and int(forks) > 0:
-        return
-    if isinstance(forks, bool) or not isinstance(forks, int) or forks < 1:
-        raise ValueError(
-            "build_cell_images_max_forks must be null or a positive integer, "
-            f"got {forks!r}."
-        )
-
-
 def _validate_publish_mode(config: Mapping[str, Any]) -> None:
     """``publish_mode`` is every publishDir's ``mode``. Unset, Nextflow would
     publish symlinks into ``work/``, which break once ``work/`` is cleaned."""
@@ -421,184 +437,86 @@ def _validate_publish_mode(config: Mapping[str, Any]) -> None:
         raise ValueError(f"publish_mode must be 'link' or 'copy', got {mode!r}.")
 
 
-_SIZE_UNITS = {
-    "b": 1,
-    "kb": 1000,
-    "mb": 1000**2,
-    "gb": 1000**3,
-    "tb": 1000**4,
-    "kib": 1024,
-    "mib": 1024**2,
-    "gib": 1024**3,
-    "tib": 1024**4,
-}
-_SIZE = re.compile(r"^\s*(\d+(?:\.\d+)?)\s*([a-z]*)\s*$", re.IGNORECASE)
-
-
-def parse_size(value: Any, name: str = "size") -> Optional[int]:
-    """A size on disk in bytes: an integer (bytes), or a string with a unit
-    -- ``"500MB"``, ``"1GB"`` (powers of 1000) or ``"512MiB"``, ``"1GiB"``
-    (powers of 1024); no unit means bytes. ``None``, ``""`` and ``"null"``
-    (a command-line ``--shard_max_size null``) are ``None``.
-
-    Raises
-    ------
-    ValueError
-        If ``value`` is none of those, or isn't at least one byte.
-    """
-    if value is None:
-        return None
-    if isinstance(value, bool):
-        raise ValueError(f"{name} must be a size such as 1GB, got {value!r}.")
-    if isinstance(value, int):
-        size = value
-    elif isinstance(value, str):
-        if value.strip().lower() in ("", "null", "none"):
-            return None
-        match = _SIZE.match(value)
-        unit = (match.group(2).lower() or "b") if match else None
-        if unit not in _SIZE_UNITS:
-            raise ValueError(
-                f"{name} must be a size such as 500MB, 1GB or 512MiB, got {value!r}."
-            )
-        size = int(float(match.group(1)) * _SIZE_UNITS[unit])
-    else:
-        raise ValueError(f"{name} must be a size such as 1GB, got {value!r}.")
-    if size < 1:
-        raise ValueError(f"{name} must be at least one byte, got {value!r}.")
-    return size
-
-
-def _validate_shard_sizes(
-    config: Mapping[str, Any], experiments: Sequence[Mapping[str, Any]]
-) -> None:
-    """``shard_max_size``, global or an entry's own, is null (one shard per
-    well) or a size :func:`parse_size` reads."""
-    parse_size(config.get("shard_max_size"), "shard_max_size")
-    for i, entry in enumerate(experiments):
-        if "shard_max_size" in entry:
-            parse_size(entry["shard_max_size"], f"experiments[{i}].shard_max_size")
-
-
-def _with_fallbacks(
-    overrides: Dict[str, Any], config: Mapping[str, Any], keys: "tuple[str, ...]"
-) -> Dict[str, Any]:
-    """Fill each of ``keys`` from the global ``config`` default when
-    ``overrides`` doesn't already carry it and the default isn't ``None``."""
-    for key in keys:
-        if key not in overrides and config.get(key) is not None:
-            overrides[key] = config[key]
-    return overrides
-
-
-def cell_images_overrides(
-    entry: Mapping[str, Any], config: Mapping[str, Any]
-) -> Dict[str, Any]:
-    """
-    The ``BUILD_CELL_IMAGES``-bound Hydra overrides for one experiment.
-
-    :data:`CELL_IMAGES_FIELDS` only, with the ``window``/``shard_max_size``/
-    ``cellprofiler_pipeline``/``cellprofiler_cycle`` global fallbacks
-    applied. ``shard_max_size`` becomes ``shard_max_bytes``, in bytes
-    (an entry's own ``null`` stays null: one shard per well).
-    """
-    overrides = {k: v for k, v in entry.items() if k in CELL_IMAGES_FIELDS}
-    overrides = _with_fallbacks(overrides, config, _CELL_IMAGES_FALLBACKS)
-    if "shard_max_size" in overrides:
-        overrides["shard_max_bytes"] = parse_size(
-            overrides.pop("shard_max_size"), "shard_max_size"
-        )
-    return overrides
-
-
 def cell_table_overrides(entry: Mapping[str, Any]) -> Dict[str, Any]:
     """
-    The Hydra overrides for one experiment's two ``cell_table.parquet``
-    readers, ``BUILD_CELL_METADATA`` and ``BUILD_CP_FEATURES``.
-
-    Everything the starcall-facing set and :data:`_NON_STAGE_FIELDS` don't
-    claim. Neither stage has a per-experiment field of its own any more
-    (the ``*_col_name`` overrides moved to ``BUILD_CELL_IMAGES``), so in
-    practice this is empty, and a key nothing claims fails in those
-    stages' Hydra config. ``cell_table``/``cell_images_dir`` are injected by
-    the workflow, not here.
+    BUILD_CELL_TABLE's Hydra overrides for one experiment, beyond its wells
+    (which the workflow stages and passes itself): ``cp_features`` and
+    whichever :data:`CELL_TABLE_FIELDS` the entry sets.
     """
-    excluded = CELL_IMAGES_FIELDS | _NON_STAGE_FIELDS | REMOVED_EXPERIMENT_FIELDS.keys()
-    return {k: v for k, v in entry.items() if k not in excluded}
+    overrides: Dict[str, Any] = {"cp_features": bool(entry.get("cp_features", False))}
+    overrides.update({k: entry[k] for k in sorted(CELL_TABLE_FIELDS) if k in entry})
+    return overrides
+
+
+def _hydra_string(value: str) -> str:
+    """``value`` as a single-quoted Hydra string. Hydra unescapes a run of
+    backslashes only before a quote or at the end, so only those are
+    doubled: a regex's ``\\d`` reaches the stage as written."""
+    escaped = re.sub(
+        r"(\\*)('|$)",
+        lambda m: m.group(1) * 2 + ("\\'" if m.group(2) else ""),
+        value,
+    )
+    return f"'{escaped}'"
 
 
 def hydra_overrides(mapping: Mapping[str, Any]) -> str:
     """
-    Render a mapping as a space-separated Hydra CLI override string.
+    Render a mapping as a space-separated Hydra CLI override string, safe to
+    paste into a shell command line.
 
-    Lists become Hydra's bracket syntax, single-quoted so the shell
-    doesn't split or glob them; booleans are lowercased to match YAML/Hydra
-    spelling (Python's ``True`` is not a valid Hydra boolean), and ``None``
-    is ``null``. Scalars are passed through bare, matching the Groovy idiom
-    this replaces.
+    Strings are quoted for Hydra (:func:`_hydra_string`: a value such as
+    ``null`` or ``1`` stays a string, and a regex keeps its characters) and
+    then for the shell. Lists become Hydra's bracket syntax; booleans are
+    lowercased to match YAML/Hydra spelling (Python's ``True`` is not a valid
+    Hydra boolean), and ``None`` is ``null``.
 
     Examples
     --------
-    >>> hydra_overrides({"wells": ["w1", "w2"], "window": 224})
-    "'wells=[w1,w2]' window=224"
+    >>> hydra_overrides({"cp_features": True, "wt_label": "silent"})
+    "cp_features=true 'wt_label='\"'\"'silent'\"'\"''"
     """
     parts = []
     for key, value in mapping.items():
         if isinstance(value, (list, tuple)):
             joined = ",".join(str(v) for v in value)
-            parts.append(f"'{key}=[{joined}]'")
+            token = f"{key}=[{joined}]"
         elif isinstance(value, bool):
-            parts.append(f"{key}={str(value).lower()}")
+            token = f"{key}={str(value).lower()}"
         elif value is None:
-            parts.append(f"{key}=null")
+            token = f"{key}=null"
+        elif isinstance(value, str):
+            token = f"{key}={_hydra_string(value)}"
         else:
-            parts.append(f"{key}={value}")
+            token = f"{key}={value}"
+        parts.append(shlex.quote(token))
     return " ".join(parts)
-
-
-def _starcall_bind_paths(entry: Mapping[str, Any]) -> List[str]:
-    """Host paths BUILD_CELL_IMAGES' container must see for this experiment:
-    the starcall checkout and any data dir set explicitly. A data dir
-    resolved from the project's own config.yaml to somewhere outside the
-    checkout isn't known here -- bind it via the site config instead."""
-    keys = (
-        "starcall_workflow_dir",
-        "phenotyping_dir",
-        "segmentation_dir",
-        "sequencing_dir",
-    )
-    return [str(entry[k]) for k in keys if entry.get(k)]
 
 
 def plan_experiments(config: Mapping[str, Any]) -> List[Dict[str, Any]]:
     """
-    Validate ``config`` and render each experiment's per-stage overrides.
+    Validate ``config`` and render each experiment's plan.
 
     Returns
     -------
     list[dict]
         One dict per experiment, in ``experiments:`` order: ``batch_stem``,
-        ``cp_features`` (bool), ``starcall_workflow_dir``, ``bind_paths``
-        (see :func:`_starcall_bind_paths`), and ``cell_images_args``/
-        ``cell_table_args`` -- Hydra override strings for
-        BUILD_CELL_IMAGES' prepare phase, and for BUILD_CELL_METADATA and
-        BUILD_CP_FEATURES.
+        ``cp_features`` (bool), ``wells`` (the entry's list of
+        ``{celltable, celldataset}``) and ``cell_table_args``, the Hydra
+        override string for BUILD_CELL_TABLE
+        (:func:`cell_table_overrides`).
     """
-    plans = []
-    for entry in validate_config(config):
-        plans.append(
-            {
-                "batch_stem": entry["batch_stem"],
-                "cp_features": bool(entry.get("cp_features", False)),
-                "starcall_workflow_dir": str(entry.get("starcall_workflow_dir", "")),
-                "bind_paths": _starcall_bind_paths(entry),
-                "cell_images_args": hydra_overrides(
-                    cell_images_overrides(entry, config)
-                ),
-                "cell_table_args": hydra_overrides(cell_table_overrides(entry)),
-            }
-        )
-    return plans
+    return [
+        {
+            "batch_stem": entry["batch_stem"],
+            "cp_features": bool(entry.get("cp_features", False)),
+            "wells": [
+                {key: well[key] for key in WELL_FIELDS} for well in entry["wells"]
+            ],
+            "cell_table_args": hydra_overrides(cell_table_overrides(entry)),
+        }
+        for entry in validate_config(config)
+    ]
 
 
 def main(argv: Optional[Sequence[str]] = None) -> int:

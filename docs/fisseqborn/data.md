@@ -36,7 +36,7 @@ profiles = (
 
 `from_pipeline` finds each file through `fisseq_common.layout`, which both pipelines publish
 with. The layout is detected from the run's top-level directories (`input/`: the data
-pipeline; `cell_images/`, `cell_metadata/`, `embeddings/`, `cp_features/`: the embeddings pipeline), or
+pipeline; `cell_table/`, `cell_metadata/`, `embeddings/`, `cp_features/`: the embeddings pipeline), or
 passed as `layout="data"` / `layout="embeddings"`. A run with neither, e.g. one with only
 `feature_select_batchwise/` and `ovwt_batchwise/` copied out, is read as a data-pipeline run.
 `track="cp_features"` reads the embeddings pipeline's CellProfiler track

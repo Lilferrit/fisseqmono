@@ -7,7 +7,7 @@ import polars as pl
 from fisseq_common.utils.splits import filter_by_split_file, write_split
 
 # The embeddings pipeline's join keys; any composite cell key works the same way.
-JOIN_KEYS = ["meta_batch", "meta_well", "meta_tile", "meta_cell_index"]
+JOIN_KEYS = ["meta_batch", "meta_well", "meta_cell_index"]
 
 
 def _keys(n: int) -> pl.DataFrame:
@@ -15,7 +15,6 @@ def _keys(n: int) -> pl.DataFrame:
         {
             "meta_batch": ["b"] * n,
             "meta_well": ["w"] * n,
-            "meta_tile": ["tile0x0y"] * n,
             "meta_cell_index": list(range(n)),
         }
     )

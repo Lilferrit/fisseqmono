@@ -4,9 +4,9 @@ fisseq-embeddings-pipeline's ``conf/modules.config`` calls every stage downstrea
 (``python -m fisseq_common.stages.<stage>``) with its own configuration:
 
 - QC_FILTER reads BUILD_CELL_METADATA's ``metadata.parquet`` (already ``meta_*``-named, with a
-  per-tile ``meta_cell_index``) and sorts on the row keys;
-- a cell is ``EMBEDDINGS_JOIN_KEYS`` (batch, well, tile, per-tile cell index), so the same
-  ``meta_cell_index`` recurs across tiles;
+  per-well ``meta_cell_index``) and sorts on the row keys;
+- a cell is ``EMBEDDINGS_JOIN_KEYS`` (batch, well, per-well cell index), so the same
+  ``meta_cell_index`` recurs across wells;
 - the cell table is EMBED_CELLS' ``embeddings.parquet`` (``feature_selector=embeddings``) or, on
   the CellProfiler track, BUILD_CP_FEATURES' ``cp_features.parquet``
   (``feature_selector=features``); neither carries QC's pseudo-variant rows or tags;
@@ -62,10 +62,8 @@ JOIN_KEYS = list(EMBEDDINGS_JOIN_KEYS)
 ROW_KEYS = row_keys(EMBEDDINGS_JOIN_KEYS)
 
 # conf/modules.config's arguments (without the shell quoting).
-JOIN_KEYS_ARG = "join_keys=[meta_batch,meta_well,meta_tile,meta_cell_index]"
-QC_SORT_ARG = (
-    "sort_output_by=[meta_batch,meta_well,meta_tile,meta_cell_index,meta_variant_tag]"
-)
+JOIN_KEYS_ARG = "join_keys=[meta_batch,meta_well,meta_cell_index]"
+QC_SORT_ARG = "sort_output_by=[meta_batch,meta_well,meta_cell_index,meta_variant_tag]"
 
 # Per-label offset of emb_0000: the one dimension that is reproducible across bootstrap
 # halves. WT is the cell-level control; A1A and A2A, the synonymous variants, are what the
@@ -79,26 +77,25 @@ OFFSETS = {"WT": 0.0, "A1A": 0.5, "A2A": -0.5, "M1K": 4.0, "L2P": -4.0}
 
 
 def _metadata(n_per_label: int = 12, labels=tuple(OFFSETS)) -> pl.DataFrame:
-    """BUILD_CELL_METADATA's ``metadata.parquet``: the seven ``meta_*`` columns, cells spread
-    over two tiles, so every ``meta_cell_index`` appears twice -- only the composite key
+    """BUILD_CELL_METADATA's ``metadata.parquet``: the six ``meta_*`` columns, cells spread
+    over two wells, so every ``meta_cell_index`` appears twice -- only the composite key
     identifies a cell. Three barcodes per label."""
     rows = []
-    next_index = {"tile0x0y": 0, "tile0x1y": 0}
+    next_index = {"well1": 0, "well2": 0}
     for label in labels:
         for i in range(n_per_label):
-            tile = "tile0x0y" if i % 2 == 0 else "tile0x1y"
+            well = "well1" if i % 2 == 0 else "well2"
             rows.append(
                 {
                     "meta_batch": "batch1",
-                    "meta_well": "well1",
-                    "meta_tile": tile,
-                    "meta_cell_index": next_index[tile],
+                    "meta_well": well,
+                    "meta_cell_index": next_index[well],
                     "meta_barcode": f"{label}_bc{i % 3}",
                     LABEL: label,
                     "meta_edit_distance": 0,
                 }
             )
-            next_index[tile] += 1
+            next_index[well] += 1
     return pl.DataFrame(rows)
 
 
@@ -214,7 +211,7 @@ def _run_cli(tmp_path: Path, stage: str, *args: str) -> subprocess.CompletedProc
 # ---------------------------------------------------------------------------
 
 
-def test_qc_filter_cli_sorts_on_the_row_keys_and_keeps_the_per_tile_cell_index(
+def test_qc_filter_cli_sorts_on_the_row_keys_and_keeps_the_per_well_cell_index(
     tmp_path: Path,
 ):
     """QC doesn't reassign meta_cell_index (unlike in the data pipeline), and
@@ -256,7 +253,6 @@ def test_qc_filter_n_variants_restricts_before_the_qc_thresholds(tmp_path: Path)
         {
             "meta_batch": ["batch1"] * 4,
             "meta_well": ["well1"] * 4,
-            "meta_tile": ["tile0x0y"] * 4,
             "meta_cell_index": [0, 1, 2, 3],
             "meta_barcode": ["bc0", "bc1", "bc2", "bc3"],
             LABEL: ["M1K", "M2L", "M2L", "M2L"],
@@ -340,7 +336,7 @@ def test_only_qc_passed_cells_are_kept(tmp_path: Path):
     cells = _normalize(tmp_path, embeddings, qc_passed)
 
     keys = _filtered_keys(cells)
-    assert keys.height == metadata.height - 2  # cell 0 of both tiles
+    assert keys.height == metadata.height - 2  # cell 0 of both wells
     wt = embeddings.filter((pl.col(LABEL) == "WT") & ~failed)
     normalizer = Normalizer.load(cells.normalizer_file)
     assert normalizer.means["emb_0000"][0] == pytest.approx(wt["emb_0000"].mean())
@@ -365,7 +361,7 @@ def test_rebuilt_cells_are_normalized_and_keyed_by_the_composite_key(
     cells: CellsInput,
 ):
     """load_cells joins every cell to its own features: meta_cell_index alone recurs across
-    the two tiles, so a join on it would cross cells."""
+    the two wells, so a join on it would cross cells."""
     embeddings = pl.read_parquet(cells.cells_file)
     assert embeddings["meta_cell_index"].is_duplicated().any()
     wt = embeddings.filter(pl.col(LABEL) == "WT")["emb_0000"]
@@ -834,7 +830,6 @@ def _ovwt_inputs(tmp_path: Path, track: str) -> CellsInput:
         {
             "meta_batch": ["batch1"] * n,
             "meta_well": ["well1"] * n,
-            "meta_tile": ["tile0x0y"] * n,
             "meta_cell_index": list(range(n)),
             "meta_barcode": ["bc_wt"] * 15 + ["bc_v0"] * 15 + ["bc_v1"] * 15,
             LABEL: labels,

@@ -116,14 +116,13 @@ def test_main_writes_disjoint_halves_covering_every_row(tmp_path):
     assert both.equals(_keys().select(KEYS).sort(KEYS, nulls_last=False))
 
 
-def test_embeddings_join_keys_name_cells_by_their_tile_keys(tmp_path):
+def test_embeddings_join_keys_name_cells_by_their_well_keys(tmp_path):
     n = 6
     keys = pl.DataFrame(
         {
             "meta_batch": ["b"] * 2 * n,
-            "meta_well": ["w"] * 2 * n,
-            "meta_tile": ["t0", "t1"] * n,
-            # a per-tile index: unique only together with the tile
+            "meta_well": ["w0", "w1"] * n,
+            # a per-well index: unique only together with the well
             "meta_cell_index": [i // 2 for i in range(2 * n)],
             "meta_variant_tag": pl.Series([None] * 2 * n, dtype=pl.String),
             "meta_aa_changes": ["WT", "WT", "M1K", "M1K"] * (n // 2),

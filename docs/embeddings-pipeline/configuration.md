@@ -24,82 +24,56 @@ params and fails fast with a specific message before anything else is
 scheduled (see [Nextflow Workflow](nextflow.md#validation-plan_experiments)),
 rather than letting an error surface from inside a task.
 
-Each experiment supplies its own map of per-experiment fields as one entry
-of `params.yaml`'s `experiments:` list (see
-[Nextflow Workflow](nextflow.md#per-experiment-configs)), split across
-these stages:
+Each experiment is one entry of `params.yaml`'s `experiments:` list (see
+[Nextflow Workflow](nextflow.md#per-experiment-configs)): what starcall-workflow wrote for
+each of its wells, and how to read it.
 
-- **`BUILD_CELL_IMAGES`** (starcall-workflow-facing, always runs):
-  `starcall_workflow_dir`, `phenotyping_dir`, `segmentation_dir`,
-  `sequencing_dir`, `wells`, `segmentation_type`,
-  `use_corrected`, `window`, `shard_max_size`, `sequencing_reads_params`,
-  `barcode_col_name`/`aa_changes_col_name`/`edit_distance_col_name`, `wt_label` (the
-  aa-changes value of the experiment's wildtype cells, e.g. `"silent"`, relabelled `"WT"`;
-  default `"WT"`). This is the ONLY
-  stage that touches `starcall-workflow`'s tree or runs its snakemake -- see
-  [Architecture](architecture.md#cell-images-build_cell_images-output-from-starcall-workflow).
-  `starcall_workflow_dir` is the nested snakemake's `--directory`: it
-  supplies that experiment's `config.yaml` and data trees, **not**
-  starcall's code -- the Snakefile run is this repo's
-  `snakemake/Snakefile`, which includes the starcall-workflow commit the
-  image is built at (see [Architecture](architecture.md) decision 24). An
-  experiment directory doesn't need a starcall checkout in it.
-  `phenotyping_dir`/`segmentation_dir`/`sequencing_dir` are all optional,
-  each auto-resolved when omitted: `starcall_workflow_dir`'s own
-  `config.yaml` (or `default-config.yaml`) is read for that key if
-  present -- the same project config `starcall-workflow`'s own
-  `workflow/Snakefile` would load -- else it falls back to a subdirectory
-  of `starcall_workflow_dir` (`phenotyping`/`segmentation`/`sequencing`,
-  matching `starcall-workflow`'s own documented default). Set one
-  explicitly only when that tree isn't colocated under
-  `starcall_workflow_dir` at all (and see
-  [Bind mounts](nextflow.md#bind-mounts) if it lives elsewhere).
-  `wells` is optional too: omitted, it's starcall's own -- the `wells` it
-  reads from the project config (or detects from its input tree). The tile
-  grid is not a pipeline setting: it is always the project config's
-  `sequencing_grid_size`, the grid each tile's reads table is at (an
-  entry's `grid_size` is ignored with a warning). Every tile of the grid
-  is requested from starcall, in its own `tile{x:02}x{y:02}y` naming,
-  whether or not it exists yet, so a run can start from raw input.
-  `use_corrected: true` cuts each tile's shard from the background-corrected
-  images (starcall's `corrected_tiles.tif`) instead of the raw input
-  images; at the pinned starcall commit it fails at DAG build, in
-  starcall's own `calc_background` rule (`'Wildcards' object has no
-  attribute 'well_stitching'`), a known upstream issue. `window`
-  is the side length each cell is cropped at, centred on its bbox
-  midpoint, by the per-tile `make_cell_shard` rule (see
-  [Cell Shards](cli/tile_shard.md)); it's part of the shard's filename,
-  so changing it requests new shards. `shard_max_size` is how big each of
-  a well's gzipped `well_{n}_shard_{k}.tar.gz` shards grows on disk before
-  the next one starts (`1GB`, `500MB`, `512MiB`, or bytes; `null`: one per
-  well; see [Well Shards](cli/well_shards.md)), and is likewise part of
-  the shard directory's name. The three `*_col_name` overrides name the
-  reads tables' genotype columns (default `upBarcode`/`aaChanges`/
-  `editDistance`; starcall's aux tables name them per experiment), which
-  `BUILD_CELL_IMAGES` renames to `meta_barcode`/`meta_aa_changes`/
-  `meta_edit_distance` in both `cell_table.parquet` and every shard
-  sample's `meta.json` -- so QC, the embeddings and the CellProfiler track
-  all name a cell's genotype the same way. They're passed to
-  `make_cell_shard` as params, not in the shard's name, so changing one
-  doesn't recut shards that already exist (see
-  [Cell Shards](cli/tile_shard.md#the-rule)).
-- **`BUILD_CELL_METADATA`** and **`BUILD_CP_FEATURES`** (the latter only
-  for `cp_features: true` entries): no per-experiment fields of their own
-  besides `batch_stem` (the plan's `cell_table_args` is empty, so a stray
-  key fails there). Their input
-  (`cell_table`/`cell_images_dir`) is injected automatically from
-  `BUILD_CELL_IMAGES`' own output -- never set it yourself. There's no separate list to keep in sync with
-  `experiments:` -- an entry opts itself in by setting `cp_features: true`,
-  which also makes `BUILD_CELL_IMAGES` force + fold in that experiment's
-  CellProfiler CSV -- see
-  [Nextflow Workflow](nextflow.md#cellprofiler-feature-track).
+```yaml
+experiments:
+  - batch_stem: T3_R1
+    cp_features: true                      # optional, default false
+    feature_pattern: ...                   # optional regex
+    wt_label: silent                       # optional, default WT
+    wells:
+      - celltable: /data/T3_R1/output/well1_grid.cellprofiler_111925.cells_full.csv
+        celldataset: /data/T3_R1/output/well1_cell_crops_111925_224
+      - celltable: /data/T3_R1/output/well2_grid.cellprofiler_111925.cells_full.csv
+        celldataset: /data/T3_R1/output/well2_cell_crops_111925_224
+```
 
-Four fields that are logically per-experiment but in practice are almost
-always the same across every experiment in a run -- `window`,
-`shard_max_size`, `cellprofiler_pipeline`, `cellprofiler_cycle` -- each have
-their own pipeline-wide default below, used for any experiment entry that
-doesn't set its own value for that key; an entry's own value always wins
-over the global default. All four route to `BUILD_CELL_IMAGES` only.
+- **`batch_stem`** (required): the experiment's name, unique across the list. It is every
+  cell's `meta_batch` and names the experiment's output directories.
+- **`wells`** (required, non-empty): one map per well, with exactly two paths.
+  `celltable` is the well's starcall cell table,
+  `{well}_grid.cellprofiler_{pipeline}.cells_full.csv`; `celldataset` is the well's cell
+  dataset, the directory of WebDataset shards starcall writes,
+  `{well}_cell_crops_{pipeline}_{crop_size}/`. No path may appear twice in an experiment.
+  The well's name is read from the cell dataset's first sample (its json `well`), and each
+  sample's `table_row` is its cell's row in the cell table: that row is the cell's
+  `meta_cell_index`. A `wells:` list of bare well names (`wells: [well1]`) fails in
+  `PLAN_EXPERIMENTS` with an example of this form.
+- **`cp_features`** (default `false`): also run this experiment through the
+  CellProfiler-feature track; `BUILD_CELL_TABLE` then reads the cell tables' CellProfiler
+  feature columns into `cell_table.parquet` (see
+  [Nextflow Workflow](nextflow.md#cellprofiler-feature-track)).
+- **`feature_pattern`** (default: every CellProfiler feature column): a regex
+  (`re.search`) picking the cell table columns the CellProfiler track reads, as in
+  fisseq-data-pipeline.
+- **`barcode_col_name`/`aa_changes_col_name`/`edit_distance_col_name`** (default
+  `upBarcode`/`aaChanges`/`editDistance`): the cell tables' genotype columns, which
+  `BUILD_CELL_TABLE` renames to `meta_barcode`/`meta_aa_changes`/`meta_edit_distance`, so
+  QC, the embeddings and the CellProfiler track all name a cell's genotype the same way.
+- **`wt_label`** (default `"WT"`): the aa-changes value of the experiment's wildtype cells
+  (e.g. `"silent"`), relabelled `"WT"`.
+
+Every field but `batch_stem` and `wells` routes to `BUILD_CELL_TABLE`, the only stage that
+reads the cell tables; `EMBED_CELLS` reads the cell datasets directly, and
+`BUILD_CELL_METADATA`/`BUILD_CP_FEATURES` read `cell_table.parquet`. Any other field on an
+entry is an error.
+
+The crop size is the cell datasets' own (starcall's `crop_size`, in each dataset's name and
+every sample's json). `cell_dino_crop_size` must equal it: `EMBED_CELLS` fails on a sample
+cut at another size.
 
 ### Fields
 
@@ -108,21 +82,8 @@ over the global default. All four route to `BUILD_CELL_IMAGES` only.
 | `pipeline_dir` | *(required)* | all |
 | `container_image` | `"fisseq-embeddings-pipeline:latest"` | all stages |
 | `cell_dino_checkpoint` | *(required)* | `EMBED_CELLS` |
-| `experiments` | `[]` (required non-empty) | `BUILD_CELL_IMAGES` and `BUILD_CELL_METADATA` (always), and `BUILD_CP_FEATURES` for any entry setting `cp_features: true` (list of per-experiment maps, each requiring `batch_stem`; see above) |
-| `window` | `224` | `BUILD_CELL_IMAGES` (the crop size each tile's shard is cut at; global default for any `experiments` entry that omits `window` -- an entry's own `window` wins. Must match `cell_dino_crop_size`) |
-| `shard_max_size` | `1GB` | `BUILD_CELL_IMAGES` (a WebDataset shard's size on disk, compressed: each well is its own WebDataset, `cell_images/<batch>/shards/<well>/well_{n}_shard_{k}.tar.gz`, and a shard closes after the cell that takes it past this size. `500MB`/`1GB` are powers of 1000, `512MiB`/`1GiB` powers of 1024, a bare integer is bytes; `null` = one shard per well. 1GB is WebDataset's own `ShardWriter` default; ImageNet WebDatasets use ~100MB-1GB. Global default for any `experiments` entry that omits `shard_max_size` -- an entry's own wins, `null` included. Changing it repacks every well, recutting each tile; see [Well Shards](cli/well_shards.md). Replaces `shard_size`, a cell count, which is now ignored with a warning) |
-| `cellprofiler_pipeline` | `null` (required, here or per `cp_features: true` entry, once any experiment sets `cp_features: true`) | `BUILD_CELL_IMAGES` (global default for any `cp_features: true` entry that omits `cellprofiler_pipeline`) |
-| `cellprofiler_cycle` | `""` | `BUILD_CELL_IMAGES` (global default for any `cp_features: true` entry that omits `cellprofiler_cycle`) |
-| `snakemake_cores` | `4` | `BUILD_CELL_IMAGES` (`--cores` for its nested starcall `snakemake`). **Local mode only** -- not passed with `starcall_profile`, whose profile owns the job budget |
-| `starcall_retries` | `null` | `BUILD_CELL_IMAGES` (`--retries` for its nested starcall `snakemake`, local or cluster mode): rerun a failed starcall job up to this many more times. Every rule's `mem_mb` doubles on each attempt, so a job killed for memory asks for 2x, then 4x. `null` passes nothing (a profile's own `retries:` applies) |
-| `build_cell_images_max_forks` | `null` | `BUILD_CELL_IMAGES` (its Nextflow `maxForks`): the most tasks -- one per experiment -- that run at once. `null` = no cap |
-| `starcall_profile` | `null` | `BUILD_CELL_IMAGES`: a snakemake 7 profile directory for the nested starcall run; set it to submit each starcall rule as its own cluster job. See [Nextflow Workflow](nextflow.md#running-on-a-cluster-bring-your-own-profiles) |
-| `starcall_job_image` | `null` (required with `starcall_profile`) | `BUILD_CELL_IMAGES`, cluster mode: the `.sif` of `container_image` every starcall child job re-enters, on storage every compute node can read |
-| `starcall_container_bin` | `"apptainer"` | `BUILD_CELL_IMAGES`, cluster mode: the runtime a child job re-enters the image with (`singularity` on some nodes) |
-| `starcall_job_binds` | `[]` | `BUILD_CELL_IMAGES`, cluster mode: extra host paths every starcall child job binds, on top of the ones it derives (e.g. your shared-storage root) |
-| `snakemake_cache_dir` | `null` (-> `<pipeline_dir>/.snakemake_cache`) | `BUILD_CELL_IMAGES` (where its nested `snakemake` points `$XDG_CACHE_HOME`/`$HOME` -- see [read-only `$HOME`](#the-nested-snakemake-and-a-read-only-home) below) |
-| `starcall_gpu` | `true` | `BUILD_CELL_IMAGES` (`--nv`/`--gpus all` on its container, and `--nv` on every child job in cluster mode, for starcall's stardist/cellpose segmentation; set `false` on a GPU-less **Docker** host, where `--gpus` fails outright) |
-| `embeddings_only` | `false` | the workflow: `true` stops after `EMBED_CELLS` -- no QC-dependent cellDINO stages, no feature selection, no CellProfiler track |
+| `experiments` | `[]` (required non-empty) | `BUILD_CELL_TABLE` (its cell tables and fields) and `EMBED_CELLS` (its cell datasets); list of per-experiment maps, each requiring `batch_stem` and `wells` (see above) |
+| `embeddings_only` | `false` | the workflow: `true` stops after `CONCAT_EMBEDDINGS` -- no QC-dependent cellDINO stages, no feature selection, no CellProfiler track |
 | `publish_mode` | `"link"` | every process's `publishDir` `mode`: `link` hard-links each output from `work/` into `pipeline_dir` (one copy on disk; the published file survives `work/` being deleted), `copy` copies it. `link` needs `work/` and `pipeline_dir` on the same filesystem -- Nextflow aborts the run otherwise. Anything else is rejected |
 | `random_seed` | `0` | every stochastic stage |
 | `barcode_count_threshold` | `10` | `QC_FILTER` |
@@ -135,7 +96,7 @@ over the global default. All four route to `BUILD_CELL_IMAGES` only.
 | `qc_downsample_classes` | `["Synonymous", "Single Missense"]` | `QC_FILTER` |
 | `cell_dino_arch` | `"vit_large"` | `EMBED_CELLS` |
 | `cell_dino_patch_size` | `16` | `EMBED_CELLS` |
-| `cell_dino_crop_size` | `224` | `EMBED_CELLS` (must match the per-experiment `window` the shards were cut at) |
+| `cell_dino_crop_size` | `224` | `EMBED_CELLS` (must equal the cell datasets' crop size; a sample of another size fails the task) |
 | `cell_dino_channels` | `[0, 1, 2, 3]` | `EMBED_CELLS` |
 | `cell_dino_apply_mask` | `true` | `EMBED_CELLS` |
 | `cell_dino_channel_pool` | `"mean"` | `EMBED_CELLS` |
@@ -184,11 +145,15 @@ package) aggregates across experiments, with `--min-batches` and
 `--cumulative-variance-explained`. An old `params.yaml` that still sets them runs, with a
 warning that they are ignored.
 
-`shard_size` (cells per shard), global or on an `experiments` entry, was replaced by
-`shard_max_size` (a size on disk). It isn't a rename: the same number read as bytes would make
-tiny shards, so an old `params.yaml` that still sets it runs, with a warning that it is
-ignored (`REMOVED_PARAMS`/`REMOVED_EXPERIMENT_FIELDS` in `config/experiments.py`), and the
-default `shard_max_size` applies.
+The pipeline doesn't run starcall, so a `params.yaml` that still sets one of the
+starcall run's fields runs, with a warning that it is ignored
+(`REMOVED_PARAMS`/`REMOVED_EXPERIMENT_FIELDS` in `config/experiments.py`): on an
+`experiments` entry, `starcall_workflow_dir`, `phenotyping_dir`/`segmentation_dir`/
+`sequencing_dir`, `segmentation_type`, `use_corrected`, `sequencing_reads_params`,
+`cellprofiler_pipeline`/`cellprofiler_cycle`, `grid_size`, `window`, `shard_max_size` and
+`shard_size`; globally, `window`, `shard_max_size`, `shard_size`, `cellprofiler_pipeline`/
+`cellprofiler_cycle`, `snakemake_cores`, `snakemake_cache_dir`, `build_cell_images_max_forks`
+and the `starcall_*` params. The crop size and the shards are the cell datasets' own.
 
 `filter_label_column` is shared pipeline-wide so overriding it changes the
 variant label column everywhere at once, rather than each stage needing
@@ -229,40 +194,8 @@ measured per-aggregator sizing rule.
 
 `ovwt_*` is shared between both tracks' OVWT stages (scoring methodology, not tied to
 feature type) -- see [Nextflow Workflow](nextflow.md#cellprofiler-feature-track).
-See [Shared stages](../common/stages.md) and each [Stage Reference](cli/tile_shard.md) page
+See [Shared stages](../common/stages.md) and each Stage Reference page (e.g. [Cell Embeddings](cli/embed.md))
 for the full field list a stage's Hydra config accepts beyond what `params.yaml` exposes.
-
-## The nested snakemake and a read-only `$HOME`
-
-`BUILD_CELL_IMAGES`' nested `snakemake` builds a `SourceCache` inside
-`Workflow.__init__` -- i.e. before it parses a single rule -- and that
-constructor unconditionally does `os.makedirs($XDG_CACHE_HOME/snakemake)`,
-falling back to `$HOME/.cache` when `XDG_CACHE_HOME` is unset. There is no
-CLI flag to relocate it.
-
-On a cluster that's a problem: under Apptainer's `autoMounts`, the
-container's `$HOME` is the submitting user's *real* home, which is
-frequently a read-only NFS mount on compute nodes. The task then dies with
-
-```text
-OSError: [Errno 30] Read-only file system: '/net/noble'
-```
-
-before doing any work -- and with `errorStrategy 'ignore'`, `nextflow run`
-still exits 0, with only a missing `cell_table.parquet` to show for it.
-
-`snakemake_cache_dir` fixes this: the module exports it as both
-`$XDG_CACHE_HOME` and (with a `home/` suffix) `$HOME` for that task.
-`$HOME` is redirected too, not just `$XDG_CACHE_HOME`, because
-`--use-conda` shells out to a bare `conda`, which reads `~/.condarc` and
-appends to `~/.conda/environments.txt`.
-
-The default, `<pipeline_dir>/.snakemake_cache`, is writable and persists
-across tasks and runs, so the source cache is built once rather than per
-task. Point it at shared scratch if you'd rather it not live under
-`pipeline_dir`. Whatever it resolves to is bind-mounted into
-`BUILD_CELL_IMAGES`' container automatically, and into every starcall
-child job in cluster mode.
 
 ## Docker image versioning & publishing
 
@@ -280,7 +213,7 @@ builds the image from the workspace root.
   `2.0.0`). Every tag push builds.
 - **Pull requests:** no image is built.
 - **Path filter:** a push to `main` builds only when a file the `Dockerfile` copies changes
-  (this package's `src/`, `snakemake/`, `README.md`, fisseq-common's `src/`, the
+  (this package's `src/` and `README.md`, fisseq-common's `src/`, the
   `pyproject.toml` files, `uv.lock`, ...). Nextflow files, tests and docs never reach the image.
 
 One CUDA-capable base image serves every stage, including the CPU-only
@@ -289,17 +222,7 @@ version as a single artifact than a GPU image plus a slimmer CPU image, at
 the cost of a larger pull for CPU-only processes. Worth splitting into two
 images later if that pull cost matters in practice; not required for v1.
 
-That same image also bakes in `starcall-workflow`'s own dependency stack
-(tensorflow/stardist/cellpose/snakemake 7.32.4) as a second, isolated conda
-env (`ops`), used only by `BUILD_CELL_IMAGES`' nested `snakemake` (and, in
-cluster mode, every starcall child job it submits) --
-rather than publishing that as yet another separate image. This grows the
-image meaningfully (two full ML stacks in one artifact, so every pull,
-even for CPU-only stages, is bigger than it would be with the two split
-apart) and means every build now also runs the `ops` env's install chain
-(conda/pip installs from a `starcall-workflow` clone at the pinned
-`STARCALL_WORKFLOW_COMMIT`) -- worth knowing if a
-build ever gets noticeably slower or larger, but not something to work
-around: this is the direct cost of one image over two, chosen so
-`starcall-workflow`'s own environment gets the same CI build coverage as
-everything else (it previously had none at all).
+The image holds one Python 3.13 venv (this package, fisseq-common, torch and the rest of
+the dependencies, installed with `uv sync --frozen`) and nothing else: no conda env and no
+starcall-workflow checkout, since the pipeline only reads what starcall wrote. Its layers
+are split to ~1 GB compressed each (the `Dockerfile` header says why).

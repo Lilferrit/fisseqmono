@@ -33,18 +33,14 @@ nav:
   - Nextflow Workflow: embeddings-pipeline/nextflow.md
   - Configuration: embeddings-pipeline/configuration.md
   - Stage Reference:
-    - 'Cell Images, Phase 1: Prepare (BUILD_CELL_IMAGES)': embeddings-pipeline/cli/build_cell_images_prepare.md
-    - 'Cell Images, Phase 2: Cell Shards (make_cell_shard, inside BUILD_CELL_IMAGES)': embeddings-pipeline/cli/tile_shard.md
-    - 'Cell Images, Phase 2: Well Shards (make_well_shards, inside BUILD_CELL_IMAGES)': embeddings-pipeline/cli/well_shards.md
-    - 'Cell Images, Phase 3: Build Table (BUILD_CELL_IMAGES)': embeddings-pipeline/cli/build_cell_images_table.md
+    - Cell Table (BUILD_CELL_TABLE): embeddings-pipeline/cli/build_cell_table.md
     - Cell Metadata (BUILD_CELL_METADATA): embeddings-pipeline/cli/cell_metadata.md
-    - Cell Embeddings (EMBED_CELLS, CONCAT_EMBEDDINGS): embeddings-pipeline/cli/embed.md
+    - Cell Embeddings (EMBED_CELLS): embeddings-pipeline/cli/embed.md
+    - Concat Embeddings (CONCAT_EMBEDDINGS): embeddings-pipeline/cli/concat_embeddings.md
     - CellProfiler Feature Dataset (BUILD_CP_FEATURES): embeddings-pipeline/cli/cp_features.md
   - API Reference:
-    - build_cell_images_prepare: embeddings-pipeline/api/build_cell_images_prepare.md
-    - tile_shard: embeddings-pipeline/api/tile_shard.md
-    - well_shards: embeddings-pipeline/api/well_shards.md
-    - build_cell_images_table: embeddings-pipeline/api/build_cell_images_table.md
+    - cell_dataset: embeddings-pipeline/api/cell_dataset.md
+    - build_cell_table: embeddings-pipeline/api/build_cell_table.md
     - cell_metadata: embeddings-pipeline/api/cell_metadata.md
     - embed: embeddings-pipeline/api/embed.md
     - concat_embeddings: embeddings-pipeline/api/concat_embeddings.md
@@ -88,6 +84,7 @@ nav:
   - 14 ComBat variant covariate restored: diff-reports/14-combat-variant-covariate-restored.md
   - 15 OvWT median-fold only: diff-reports/15-ovwt-median-fold-only.md
   - 16 Blocklists report median_r only: diff-reports/16-blocklist-median-only.md
+  - 17 Cell dataset inputs: diff-reports/17-cell-dataset-inputs.md
 theme:
   name: material
   palette:

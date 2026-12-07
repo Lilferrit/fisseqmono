@@ -42,9 +42,6 @@ sudo mv nextflow /usr/local/bin/
 ```
 
 Nextflow is not a Python dependency and `uv sync` doesn't install it.
-Neither is snakemake any more: the only snakemake this pipeline uses is
-the nested starcall-workflow run inside `BUILD_CELL_IMAGES`, which is
-pinned to 7.32.4 in the image's own `ops` env.
 
 ## Containers
 
@@ -52,14 +49,13 @@ Every task runs inside the pipeline image by default -- Docker unless you
 pass `-profile apptainer`, which runs the same `docker://` image through
 [Apptainer](https://apptainer.org/). `-profile local` opts out entirely and
 runs every task against the `uv`-managed venv from above (what the test
-suite and CI do; there is no `ops` env there, so `BUILD_CELL_IMAGES`' nested
-starcall run needs a `snakemake` of your own on `PATH`).
+suite and CI do).
 
-Every process, including `BUILD_CELL_IMAGES`, uses the same single image,
-built from `packages/fisseq-embeddings-pipeline/Dockerfile` with the workspace root as
-context (it needs `fisseq-common` and `uv.lock`), which also clones `starcall-workflow`
-at a pinned commit (`STARCALL_WORKFLOW_COMMIT`; see
-[Architecture](architecture.md) decision 24):
+Every process uses the same single image, built from
+`packages/fisseq-embeddings-pipeline/Dockerfile` with the workspace root as
+context (it needs `fisseq-common` and `uv.lock`). It holds only the
+pipeline's Python venv (torch, Cell-DINO, polars, ...); the pipeline doesn't
+run starcall-workflow, so the image carries none of it:
 
 ```bash
 docker build -f packages/fisseq-embeddings-pipeline/Dockerfile -t fisseq-embeddings-pipeline:latest .
@@ -70,18 +66,6 @@ override) at wherever you publish it -- see
 [Configuration](configuration.md#docker-image-versioning-publishing) for
 the registry/tagging convention this repo's CI uses. See
 [Nextflow Workflow](nextflow.md#profiles-and-containers) for the profiles.
-
-`BUILD_CELL_IMAGES` invokes `starcall-workflow`'s own Snakemake pipeline
-as a nested run, whose dependency stack (tensorflow/stardist/cellpose) is
-kept isolated from this repo's own torch/Cell-DINO/polars stack via a
-second, dedicated conda env (`ops`) baked into this same image, rather
-than a separate container -- see the `Dockerfile`'s own comments for how.
-The Snakefile it runs is `snakemake/Snakefile`, which includes the pinned
-starcall commit's own and adds this pipeline's per-tile `make_cell_shard` rule
-(see [Cell Shards](cli/tile_shard.md)).
-Real starcall execution inside that env is covered by the opt-in
-`pytest tests/integration --container` tests, on a tiny real-data
-fixture (see `testing_data/README.md`).
 
 ## Development environment
 

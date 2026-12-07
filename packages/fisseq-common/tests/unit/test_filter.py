@@ -154,12 +154,11 @@ def test_pseudo_variant_rows_are_not_duplicated_with_data_join_keys():
 
 
 def _embedding_cells() -> pl.LazyFrame:
-    """The embeddings pipeline's cell table: one row per cell, keyed by its tile, no labels."""
+    """The embeddings pipeline's cell table: one row per cell, keyed by its well, no labels."""
     return pl.DataFrame(
         {
             "meta_batch": ["b"] * 4,
-            "meta_well": ["w"] * 4,
-            "meta_tile": ["t0", "t0", "t1", "t1"],
+            "meta_well": ["w0", "w0", "w1", "w1"],
             "meta_cell_index": [0, 1, 0, 1],
             "emb_0000": [1.0, 3.0, 10.0, 20.0],
         }
@@ -168,12 +167,11 @@ def _embedding_cells() -> pl.LazyFrame:
 
 def _embedding_qc_passed() -> pl.LazyFrame:
     """QC_FILTER's output for :func:`_embedding_cells`, with a pseudo-variant copy of cell
-    (t1, 0) under its own label and tag."""
+    (w1, 0) under its own label and tag."""
     return pl.DataFrame(
         {
             "meta_batch": ["b"] * 5,
-            "meta_well": ["w"] * 5,
-            "meta_tile": ["t0", "t0", "t1", "t1", "t1"],
+            "meta_well": ["w0", "w0", "w1", "w1", "w1"],
             "meta_cell_index": [0, 1, 0, 1, 0],
             "meta_variant_tag": [None, None, None, None, "downsample-1"],
             LABEL: ["WT", "WT", "A1A", "M1K", "A1A:downsample-1"],

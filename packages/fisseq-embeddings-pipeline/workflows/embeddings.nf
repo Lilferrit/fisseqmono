@@ -1,15 +1,19 @@
 // EmbeddingsPipeline -- the whole DAG. See docs/embeddings-pipeline/architecture.md for the
 // picture.
 //
-//   PLAN_EXPERIMENTS -> BUILD_CELL_IMAGES -> BUILD_CELL_METADATA -> QC_FILTER
+//   PLAN_EXPERIMENTS -> BUILD_CELL_TABLE -> BUILD_CELL_METADATA -> QC_FILTER
+//
+// Each experiment's wells: list names, per well, starcall-workflow's cell table
+// CSV (celltable) and cell dataset (celldataset, a WebDataset of the cells'
+// crops). BUILD_CELL_TABLE reads the CSVs; EMBED_CELLS reads the cell datasets,
+// straight from the plan, in parallel with it.
 //
 // QC_FILTER is where the two tracks fan out. It hangs off
 // BUILD_CELL_METADATA (a flat projection of cell_table.parquet), so an
-// EMBED_CELLS failure can't take the CellProfiler track down with it. The
-// cellDINO track's per-tile shards are cut inside BUILD_CELL_IMAGES' own
-// nested snakemake (make_cell_shard), not by a stage here.
+// EMBED_CELLS failure can't take the CellProfiler track down with it.
 //
-//   cellDINO:  EMBED_CELLS (one task per well) -> CONCAT_EMBEDDINGS -> NORMALIZE ->
+//   cellDINO:  EMBED_CELLS (one task per well) -> CONCAT_EMBEDDINGS (joins the cells'
+//              meta_* columns from BUILD_CELL_METADATA) -> NORMALIZE ->
 //              {OVWT_BATCHWISE, stage-1 aggregates -> feature selection}
 //   CP track:  BUILD_CP_FEATURES -> NORMALIZE_CP_FEATURES ->
 //              {AGGREGATE_FEATURE_TYPE_CP_FEATURES, OVWT_BATCHWISE_CP_FEATURES}
@@ -30,7 +34,7 @@
 // Shared modules (one copy for both pipelines) live in fisseq-common's nextflow/ directory;
 // this pipeline's per-process settings for them are in conf/modules.config.
 include { PLAN_EXPERIMENTS } from '../modules/local/plan_experiments/main.nf'
-include { BUILD_CELL_IMAGES } from '../modules/local/build_cell_images/main.nf'
+include { BUILD_CELL_TABLE } from '../modules/local/build_cell_table/main.nf'
 include { BUILD_CELL_METADATA } from '../modules/local/build_cell_metadata/main.nf'
 include { EMBED_CELLS } from '../modules/local/embed_cells/main.nf'
 include { CONCAT_EMBEDDINGS } from '../modules/local/concat_embeddings/main.nf'
@@ -67,27 +71,6 @@ def gate(String name) {
     params.containsKey(name) ? asBool(params[name]) : true
 }
 
-// The profile is read only by BUILD_CELL_IMAGES' nested snakemake, deep inside an
-// errorStrategy 'ignore' task, so a malformed config.yaml would otherwise surface as both
-// experiments silently ignored. Checked here, on the head node, where the path is readable
-// without a container bind.
-def checkStarcallProfile(String dir) {
-    def config = file("${dir}/config.yaml")
-    if (!config.exists()) {
-        error("starcall_profile ${dir} has no config.yaml")
-    }
-    def parsed = null
-    try {
-        parsed = new org.yaml.snakeyaml.Yaml().load(config.text)
-    }
-    catch (Exception e) {
-        error("starcall_profile ${config} is not valid YAML: ${e.message}")
-    }
-    if (!(parsed instanceof Map)) {
-        error("starcall_profile ${config} must be a YAML mapping of snakemake flags")
-    }
-}
-
 workflow EmbeddingsPipeline {
     main:
     // Stage-1 aggregates (run_aggregate) and the bootstrap feature selection on top of them
@@ -99,9 +82,6 @@ workflow EmbeddingsPipeline {
               "FINALIZE_FEATURE_SELECT joins the stage-1 aggregates. Set run_aggregate: true, " +
               "or run_feature_selection: false for the aggregates alone.")
     }
-    if (params.starcall_profile) {
-        checkStarcallProfile(params.starcall_profile.toString())
-    }
     // Validation and per-stage routing happen in Python
     // (fisseq_embeddings_pipeline.config.experiments), over the run's params
     // serialized to JSON.
@@ -110,40 +90,45 @@ workflow EmbeddingsPipeline {
     plans = PLAN_EXPERIMENTS(params_json).plans
         .flatMap { f -> new groovy.json.JsonSlurperClassic().parseText(f.text) }
 
-    cell_images = BUILD_CELL_IMAGES(plans)  // (batch_stem, cell_table, every well's shard files)
-    cell_tables = cell_images.map { stem, cell_table, _shard_files -> tuple(stem, cell_table) }
+    cell_tables = BUILD_CELL_TABLE(
+        plans.map { p ->
+            tuple(
+                p.batch_stem,
+                p.cell_table_args,
+                p.wells.collect { w -> file(w.celltable, checkIfExists: true) },
+                p.wells.collect { w -> file(w.celldataset, checkIfExists: true) },
+            )
+        }
+    )  // (batch_stem, cell_table)
 
-    metadata = BUILD_CELL_METADATA(
-        plans.map { p -> tuple(p.batch_stem, p.cell_table_args) }.join(cell_tables)
-    )
+    metadata = BUILD_CELL_METADATA(cell_tables)
     qc = QC_FILTER(metadata)
     // Only the join key; the other two QC outputs are report files.
     qc_passed = qc.map { stem, filtered, _barcode_counts, _variants -> tuple(stem, filtered) }
 
     // ── cellDINO track ───────────────────────────────────────────────────
-    // One EMBED_CELLS task per well (its shards sit in shards/<well>/), so a task killed
-    // partway loses one well and -resume reruns only that one. Each carries its
-    // experiment's well count, so groupKey can release an experiment's wells to
-    // CONCAT_EMBEDDINGS as soon as the last one lands, without waiting for every
-    // experiment. A failed well leaves its group short, and groupTuple drops short groups:
-    // that experiment gets no embeddings.parquet rather than a partial one.
-    well_shards = cell_images.flatMap { stem, _cell_table, shard_files ->
-        def by_well = shard_files.groupBy { f -> f.parent.name }
-        by_well.collect { well, files ->
-            tuple(stem, by_well.size(), well, files.sort { f -> f.name })
+    // One EMBED_CELLS task per well (its cell dataset), so a task killed partway loses
+    // one well and -resume reruns only that one. Each carries its experiment's well count,
+    // so groupKey can release an experiment's wells to CONCAT_EMBEDDINGS as soon as the
+    // last one lands, without waiting for every experiment. A failed well leaves its group
+    // short, and groupTuple drops short groups: that experiment gets no embeddings.parquet
+    // rather than a partial one.
+    well_datasets = plans.flatMap { p ->
+        p.wells.indexed().collect { i, w ->
+            tuple(p.batch_stem, p.wells.size(), i + 1, file(w.celldataset))
         }
     }
-    well_embeddings = EMBED_CELLS(well_shards)  // (batch_stem, n_wells, well, table)
+    well_embeddings = EMBED_CELLS(well_datasets)  // (batch_stem, n_wells, table)
     embeddings = CONCAT_EMBEDDINGS(
         well_embeddings
-            .map { stem, n_wells, _well, table -> tuple(groupKey(stem, n_wells), table) }
+            .map { stem, n_wells, table -> tuple(groupKey(stem, n_wells), table) }
             .groupTuple()
             .map { key, tables -> tuple(key.toString(), tables) }
+            .join(metadata)
     )
 
     // embeddings_only stops the cellDINO track here and skips the CP track:
-    // for when all you want is the embeddings (and what the containerized
-    // real-starcall integration test uses).
+    // for when all you want is the embeddings.
     if (!asBool(params.embeddings_only)) {
         // The shared FILTER module: the cells are EMBED_CELLS' embeddings, the QC-passed
         // table QC_FILTER's; the normalizer is fit on the wildtype cells.
@@ -291,7 +276,7 @@ workflow EmbeddingsPipeline {
         // bootstrap feature selection.
         cp_features = BUILD_CP_FEATURES(
             plans.filter { p -> p.cp_features }
-                .map { p -> tuple(p.batch_stem, p.cell_table_args) }
+                .map { p -> tuple(p.batch_stem) }
                 .join(cell_tables)
         )
         cp_normalized = NORMALIZE_CP_FEATURES(cp_features.join(qc_passed))

@@ -75,6 +75,7 @@ OWN_MODULES = pathlib.Path(__file__).parents[2] / "modules" / "local"
 @pytest.mark.parametrize(
     "module, path",
     [
+        ("build_cell_table", EMB.cell_table(B)),
         ("build_cell_metadata", EMB.metadata(B)),
         ("build_cp_features", CP.features(B)),
         ("concat_embeddings", EMB.features(B)),
@@ -91,25 +92,3 @@ def test_embed_cells_publishes_nothing():
     the experiment's stacked table, and the parts would only double it."""
     text = (OWN_MODULES / "embed_cells" / "main.nf").read_text()
     assert "publishDir" not in text
-
-
-def test_build_cell_images_publishes_the_dataset_where_the_layout_says():
-    """cell_table.parquet and every shard under shards/<well>/."""
-    stem = "${plan.batch_stem}"
-    text = (OWN_MODULES / "build_cell_images" / "main.nf").read_text()
-    publish = re.search(
-        r'publishDir \{ "\$\{params\.pipeline_dir\}/(.*?)" \}.*?'
-        r"pattern: '\{(.*?)\}'",
-        text,
-    )
-    assert publish is not None
-    publish_dir, pattern = publish.groups()
-    for path in (EMB.cell_table(stem), EMB.shard_dir(stem)):
-        assert posixpath.dirname(path) == publish_dir
-    assert pattern.split(",") == [
-        posixpath.basename(EMB.cell_table(stem)),
-        posixpath.basename(EMB.shard_dir(stem)) + "/**",
-    ]
-    well_dir = EMB.well_shard_dir(stem, "well1")
-    assert posixpath.dirname(well_dir) == EMB.shard_dir(stem)
-    assert 'path("shards/*/*.tar.gz"' in text
