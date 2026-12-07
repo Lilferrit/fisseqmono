@@ -11,10 +11,6 @@ import fisseq_data_pipeline.aggregate as m
 from fisseq_common.schema import IMPACT_SCORE_COL
 from fisseq_data_pipeline.aggregate import AggregateConfig
 
-# ---------------------------------------------------------------------------
-# Fixtures
-# ---------------------------------------------------------------------------
-
 
 @pytest.fixture
 def toy_norm_df() -> pl.DataFrame:
@@ -44,12 +40,6 @@ def simple_df() -> pl.DataFrame:
 
 def _get_row(df: pl.DataFrame, label: str) -> dict:
     return df.filter(pl.col("meta_aa_changes") == label).to_dicts().pop()
-
-
-# ---------------------------------------------------------------------------
-# KSAggregator / AUROCAggregator / QQCorrelationAggregator — native vs.
-# scipy/sklearn ground truth
-# ---------------------------------------------------------------------------
 
 
 @pytest.fixture
@@ -107,11 +97,6 @@ def _signed_ks_stat(group: list[float], ref: list[float]) -> float:
     return pos_max if abs(pos_max) >= abs(neg_min) else neg_min
 
 
-# ---------------------------------------------------------------------------
-# Null-value fixtures
-# ---------------------------------------------------------------------------
-
-
 @pytest.fixture
 def null_df() -> pl.DataFrame:
     """Variant group A has one null per feature; group B is all-null for f1."""
@@ -136,11 +121,6 @@ def null_ref_df() -> pl.DataFrame:
             "f2": pl.Series([None, None, None], dtype=pl.Float64),
         }
     )
-
-
-# ---------------------------------------------------------------------------
-# Native aggregators — edge cases
-# ---------------------------------------------------------------------------
 
 
 @pytest.fixture
@@ -173,11 +153,6 @@ def nan_inf_group_df() -> pl.DataFrame:
             }
         )
     )
-
-
-# ---------------------------------------------------------------------------
-# feature chunking
-# ---------------------------------------------------------------------------
 
 
 @pytest.fixture
@@ -222,11 +197,6 @@ def test_chunking_with_all_features_block_listed(chunking_df: pl.DataFrame) -> N
     ).collect()
     assert result.columns == ["meta_aa_changes"]
     assert sorted(result["meta_aa_changes"].to_list()) == ["A1B", "C2D"]
-
-
-# ---------------------------------------------------------------------------
-# main()
-# ---------------------------------------------------------------------------
 
 
 def make_agg_cfg(
@@ -344,11 +314,6 @@ def test_main_saves_normalizer_when_configured(tmp_path):
     assert (tmp_path / "out" / "normalizer.parquet").exists()
 
 
-# ---------------------------------------------------------------------------
-# Null handling — reference-based aggregators
-# ---------------------------------------------------------------------------
-
-
 def _ref_based_null_df() -> pl.DataFrame:
     """Variant group A with one null; reference with one null. f2 all-null in variant."""
     return pl.DataFrame(
@@ -359,11 +324,6 @@ def _ref_based_null_df() -> pl.DataFrame:
             "f2": pl.Series([5.0, 6.0, 7.0, None, None, None], dtype=pl.Float64),
         }
     )
-
-
-# ---------------------------------------------------------------------------
-# Block list
-# ---------------------------------------------------------------------------
 
 
 def test_aggregate_blocked_feature_excluded(simple_df: pl.DataFrame) -> None:
@@ -475,11 +435,6 @@ def test_main_barcode_metadata_serializes_to_parquet(tmp_path) -> None:
     assert result["meta_barcode_counts"].null_count() == 0
 
 
-# ---------------------------------------------------------------------------
-# get_aggregate_meta_data
-# ---------------------------------------------------------------------------
-
-
 @pytest.fixture
 def meta_lf_no_barcode() -> pl.LazyFrame:
     """Three cells for label A, two for label B; no barcode column."""
@@ -503,11 +458,6 @@ def meta_lf_with_barcode() -> pl.LazyFrame:
             "f1": [1.0, 2.0, 3.0, 4.0, 5.0],
         }
     ).lazy()
-
-
-# ---------------------------------------------------------------------------
-# compute_impact_score — main() integration
-# ---------------------------------------------------------------------------
 
 
 def write_agg_input_parquet_asymmetric(tmp_path) -> None:
@@ -562,11 +512,6 @@ def test_main_impact_score_in_unit_interval(tmp_path) -> None:
     result = pl.read_parquet(tmp_path / "out" / "input.parquet")
     scores = result[IMPACT_SCORE_COL]
     assert (scores >= 0).all() and (scores <= 1).all()
-
-
-# ---------------------------------------------------------------------------
-# downsample_control
-# ---------------------------------------------------------------------------
 
 
 def _control_df(n_control: int, n_variant: int = 2) -> pl.DataFrame:

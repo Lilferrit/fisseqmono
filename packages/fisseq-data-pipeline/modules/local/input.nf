@@ -2,22 +2,13 @@ nextflow.enable.dsl = 2
 
 include { threadEnv } from '../../../fisseq-common/nextflow/modules/local/functions'
 
-// INPUT: wraps python -m fisseq_data_pipeline.input. Runs once per
-// `experiments:` entry of params.yaml, producing one input/-ready cell-level
-// Parquet file by loading and merging that experiment's input_paths.
-// Variant-class/count-based restriction happens in QC_FILTER
-// (params.qc_n_variants), so it applies uniformly to every experiment.
+// INPUT: wraps python -m fisseq_data_pipeline.input. Runs once per `experiments:` entry of
+// params.yaml, merging that experiment's input_paths into one cell-level Parquet file.
 //
-// Takes the resolved per-experiment scalars (workflows/fisseq.nf's
-// resolvedExperiments) as individual val()
-// inputs rather than the raw hand-authored YAML file, so Nextflow hashes
-// only these scalars for -resume caching -- a non-semantic edit to the
-// original YAML, or a change to a key this pipeline doesn't consume, no
-// longer busts this task's cache. The script rebuilds a minimal YAML from
-// these scalars (input_paths, feature_allowlist_file, feature_blocklist_file,
-// feature_pattern, barcode_col, aa_changes_col, edit_distance_col, wt_label) since python -m fisseq_data_pipeline.input's
-// config_path still expects a file (input_paths is a list, so it can't
-// cleanly become a single Hydra CLI override).
+// Takes the resolved per-experiment scalars as individual val() inputs rather than the raw
+// YAML file, so -resume hashes only the keys this process consumes. The script rebuilds a
+// minimal YAML from them because the entry point's config_path expects a file (input_paths
+// is a list, so it can't be a single Hydra override).
 process INPUT {
     errorStrategy 'ignore'
     label 'process_low'

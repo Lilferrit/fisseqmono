@@ -1,7 +1,7 @@
 """Load and merge raw input files from a YAML spec.
 
-Hydra entry point (``python -m fisseq_data_pipeline.input``) / Nextflow process ``INPUT`` (runs once per
-``experiments:`` entry of ``params.yaml``). Reads a hand-authored YAML config
+Hydra entry point (``python -m fisseq_data_pipeline.input``) and Nextflow process ``INPUT``
+(runs once per ``experiments:`` entry of ``params.yaml``). Reads a hand-authored YAML config
 (``config_path``, parsed separately from the Hydra CLI config) describing one or
 more input cell-score files (CSV or Parquet), and merges them into a single
 ``input/``-ready cell-level Parquet file.
@@ -22,11 +22,9 @@ Pipeline
 2. Select/rename columns (feature columns vs. auto-prefixed ``meta_*``
    columns) and write the result to a single output Parquet file.
 
-Variant-class/count-based restriction (previously done here via
-``top_n_missense``) now happens downstream, in
-:func:`fisseq_common.stages.qcfilter.select_variants` (``n_variants``/
-``variant_downsample_classes``/``variant_downsample_mode``), so it applies
-uniformly to every batch.
+Variant-class/count-based restriction is not done here; it happens in
+:func:`fisseq_common.stages.qcfilter.select_variants`, so it applies uniformly to every
+batch.
 
 Config file
 -----------
@@ -165,6 +163,11 @@ def load_and_tag(
         Regex picking the feature columns, read (CSV) or cast (parquet) as Float64.
         Every other column is never read.
 
+    Returns
+    -------
+    pl.LazyFrame
+        Identity and feature columns plus ``origin_row_idx`` and ``origin_file``.
+
     Raises
     ------
     ValueError
@@ -206,8 +209,18 @@ def load_and_concat(paths: list[str], **columns: str) -> pl.LazyFrame:
     """
     Load and tag every input file, then concatenate them into one lazy frame.
 
-    ``columns`` (the identity column names and ``feature_pattern``) are forwarded to each
-    :func:`load_and_tag` call -- see its docstring.
+    Parameters
+    ----------
+    paths : list[str]
+        Input CSV or parquet files.
+    **columns : str
+        The identity column names and ``feature_pattern``, forwarded to each
+        :func:`load_and_tag` call.
+
+    Returns
+    -------
+    pl.LazyFrame
+        All files stacked; a column a file lacks is null for its rows.
     """
     logger.info("Loading and tagging %d input file(s)", len(paths))
     for p in paths:
@@ -233,7 +246,7 @@ def load_and_concat(paths: list[str], **columns: str) -> pl.LazyFrame:
 
 
 def load_feature_patterns(path: str) -> list[str]:
-    """Read one glob-style feature-column-name pattern per line from a text file."""
+    """Return the non-blank lines of a text file, one glob pattern per line."""
     with open(path) as f:
         return [line.strip() for line in f if line.strip()]
 
@@ -293,21 +306,32 @@ def select_output_columns(
     wt_label: str = WT,
 ) -> pl.LazyFrame:
     """
-    Split columns into feature columns (everything :func:`load_and_tag` read besides the
-    identity and origin columns) vs. everything else. Barcode,
-    edit distance, and aaChanges are renamed to ``upBarcode``, ``editDistance`` and
+    Select feature columns, canonical identity columns and ``meta_``-prefixed origin columns.
+
+    Feature columns are everything :func:`load_and_tag` read besides the identity and origin
+    columns. The identity columns are renamed to ``upBarcode``, ``editDistance`` and
     ``aaChanges`` and cast to String, Int64 and String (see
-    :func:`_canonical_identity_columns`); every other non-feature column (including
-    origin_file/origin_row_idx) is auto-prefixed with 'meta_'.
+    :func:`_canonical_identity_columns`); ``origin_file``/``origin_row_idx`` are prefixed
+    with ``meta_``.
 
-    ``barcode_col``, ``aa_changes_col`` and ``edit_distance_col`` are the raw names of the
-    three identity columns, for inputs that renamed them. ``wt_label`` is the input's
-    wildtype aa-changes value, relabelled ``WT``.
+    Parameters
+    ----------
+    lf : pl.LazyFrame
+        Output of :func:`load_and_concat`.
+    feature_allowlist : list[str] or None
+        fnmatch glob patterns; if given, only feature columns matching at least one are kept.
+    feature_blocklist : list[str] or None
+        fnmatch glob patterns; matching feature columns are dropped after the allowlist is
+        applied.
+    barcode_col, aa_changes_col, edit_distance_col : str
+        Raw names of the three identity columns, for inputs that renamed them.
+    wt_label : str
+        The input's wildtype aa-changes value, relabelled ``WT``.
 
-    If `feature_allowlist` is given, only feature columns matching at least
-    one of its fnmatch glob patterns are kept. If `feature_blocklist` is also
-    given, feature columns matching any of its patterns are then dropped from
-    what remains (allowlist is applied first).
+    Returns
+    -------
+    pl.LazyFrame
+        Feature columns, then the identity columns, then the ``meta_`` columns.
     """
     identity_columns = {barcode_col, aa_changes_col, edit_distance_col}
     schema_names = lf.collect_schema().names()
@@ -341,14 +365,16 @@ def select_output_columns(
 @hydra.main(version_base=None, config_path=None, config_name="input_main")
 def main(cfg: DictConfig) -> None:
     """
-    Hydra entry point: load and merge raw input files from a YAML spec.
+    Load and merge the raw input files named in a YAML spec into one Parquet file.
 
-    Steps
-    -----
-    1. Read ``config_path`` (a separate, hand-authored YAML file — see the
-       module docstring's "Config file" section).
-    2. Load and concatenate all ``input_paths`` via :func:`load_and_concat`.
-    3. Select/rename output columns and write a single Parquet file.
+    Reads ``config_path`` (see the module docstring's "Config file"), concatenates all
+    ``input_paths`` with :func:`load_and_concat`, selects and renames output columns with
+    :func:`select_output_columns`, and writes the result.
+
+    Parameters
+    ----------
+    cfg : DictConfig
+        Hydra config for :class:`InputStageConfig`.
 
     Output file
     -----------
