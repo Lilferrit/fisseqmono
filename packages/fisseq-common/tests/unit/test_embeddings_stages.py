@@ -71,11 +71,6 @@ QC_SORT_ARG = "sort_output_by=[meta_batch,meta_well,meta_cell_index,meta_variant
 OFFSETS = {"WT": 0.0, "A1A": 0.5, "A2A": -0.5, "M1K": 4.0, "L2P": -4.0}
 
 
-# ---------------------------------------------------------------------------
-# Fixtures: the embeddings pipeline's inputs
-# ---------------------------------------------------------------------------
-
-
 def _metadata(n_per_label: int = 12, labels=tuple(OFFSETS)) -> pl.DataFrame:
     """BUILD_CELL_METADATA's ``metadata.parquet``: the six ``meta_*`` columns, cells spread
     over two wells, so every ``meta_cell_index`` appears twice -- only the composite key
@@ -206,11 +201,6 @@ def _run_cli(tmp_path: Path, stage: str, *args: str) -> subprocess.CompletedProc
     )
 
 
-# ---------------------------------------------------------------------------
-# QC_FILTER on metadata.parquet
-# ---------------------------------------------------------------------------
-
-
 def test_qc_filter_cli_sorts_on_the_row_keys_and_keeps_the_per_well_cell_index(
     tmp_path: Path,
 ):
@@ -298,11 +288,6 @@ def test_qc_pseudo_variant_rows_share_the_cell_keys_but_not_the_row_keys(
     assert tagged.height == 8
     assert filtered.select(JOIN_KEYS).is_duplicated().sum() == 2 * tagged.height
     assert not filtered.select(ROW_KEYS).is_duplicated().any()
-
-
-# ---------------------------------------------------------------------------
-# NORMALIZE: embeddings.parquet / cp_features.parquet + QC's keys
-# ---------------------------------------------------------------------------
 
 
 def _filtered_keys(cells: CellsInput) -> pl.DataFrame:
@@ -457,11 +442,6 @@ def test_filter_cli_with_the_embeddings_join_keys(tmp_path: Path, track, feature
     assert normalizer.means[feature][0] == pytest.approx(wt.mean())
 
 
-# ---------------------------------------------------------------------------
-# AGGREGATE: AGGREGATE_FEATURE_TYPE / _PASSTHROUGH / _HALF / _CP_FEATURES
-# ---------------------------------------------------------------------------
-
-
 def test_aggregate_feature_type_cli(tmp_path: Path, cells: CellsInput):
     """AGGREGATE_FEATURE_TYPE_BATCHWISE: one file per method, emb_NNNN_<method> columns, the
     wildtype cells excluded, every other variant (synonymous ones included) a row, z-scored
@@ -571,11 +551,6 @@ def test_half_split_names_rows_not_cells(tmp_path: Path):
     assert agg[LABEL].to_list() == ["A1A", "A2A", "L2P", "M1K"]
 
 
-# ---------------------------------------------------------------------------
-# GENERATE_SPLIT
-# ---------------------------------------------------------------------------
-
-
 def test_generate_split_cli_names_rows_by_the_row_keys(
     tmp_path: Path, cells: CellsInput
 ):
@@ -609,11 +584,6 @@ def test_generate_split_cli_names_rows_by_the_row_keys(
         )
         # 12 cells per label, split 50/50.
         assert counts["len"].to_list() == [6] * len(OFFSETS)
-
-
-# ---------------------------------------------------------------------------
-# CORRELATE_FEATURES / BLOCKLIST / COMBINE_BLOCKLISTS, as the Nextflow modules call them
-# ---------------------------------------------------------------------------
 
 
 def test_correlate_features_cli(tmp_path: Path):
@@ -718,11 +688,6 @@ def test_combine_blocklists_cli_keeps_each_methods_correlation(tmp_path: Path):
     assert out["median_r"].to_list() == pytest.approx([0.1, 0.9, 0.9, 0.1])
 
 
-# ---------------------------------------------------------------------------
-# The whole feature-selection chain, through FINALIZE_FEATURE_SELECT
-# ---------------------------------------------------------------------------
-
-
 def _feature_select(tmp_path: Path, cells: CellsInput, methods, passthrough, reps=3):
     """Every task of the cellDINO track's feature selection, in process, published under
     ``tmp_path / "fs"`` in fisseq_common.layout's ``feature_select_batchwise/<batch>/`` shape;
@@ -812,11 +777,6 @@ def test_feature_selection_chain_end_to_end(tmp_path: Path, cells: CellsInput):
     kept = {c for c in output.columns if not c.startswith("meta_")}
     # FINALIZE keeps every feature: fisseqborn decides which to drop.
     assert kept == features | {f"emb_{d:04d}_KSnegLogP" for d in range(4)}
-
-
-# ---------------------------------------------------------------------------
-# OVWT_BATCHWISE / OVWT_BATCHWISE_CP_FEATURES
-# ---------------------------------------------------------------------------
 
 
 def _ovwt_inputs(tmp_path: Path, track: str) -> CellsInput:

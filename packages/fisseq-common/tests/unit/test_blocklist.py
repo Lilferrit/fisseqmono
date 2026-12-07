@@ -58,11 +58,6 @@ def test_output_is_sorted_by_feature() -> None:
     assert result["feature"].to_list() == ["a", "m", "z"]
 
 
-# ---------------------------------------------------------------------------
-# The entry point (python -m fisseq_common.stages.blocklist)
-# ---------------------------------------------------------------------------
-
-
 def _run_main(tmp_path, correlation_files: str, **overrides) -> None:
     cfg = m.BlocklistParams(
         output_dir=str(tmp_path / "out"),

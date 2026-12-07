@@ -53,11 +53,6 @@ def _make_multiclass_df(
     )
 
 
-# ---------------------------------------------------------------------------
-# get_feature_cols
-# ---------------------------------------------------------------------------
-
-
 def test_get_feature_cols_returns_cellprofiler_columns():
     df = pl.DataFrame({"Intensity_Mean": [1.0], "Texture_Var": [2.0], "label": ["WT"]})
     assert get_feature_cols(df) == ["Intensity_Mean", "Texture_Var"]
@@ -81,11 +76,6 @@ def test_get_feature_cols_empty_dataframe():
 def test_get_feature_cols_no_matching_columns():
     df = pl.DataFrame({"label": ["WT"], "metadata": ["foo"]})
     assert get_feature_cols(df) == []
-
-
-# ---------------------------------------------------------------------------
-# get_dmatrix (binary)
-# ---------------------------------------------------------------------------
 
 
 def test_get_dmatrix_label_values():
@@ -130,11 +120,6 @@ def test_get_dmatrix_neg_inf_replaced_with_nan():
     df = _make_df(n=10).with_columns(pl.lit(float("-inf")).alias("NegInf_Feature"))
     dm = get_dmatrix(df, "label", "WT")
     assert dm.num_row() == 10
-
-
-# ---------------------------------------------------------------------------
-# split_indices_stratified
-# ---------------------------------------------------------------------------
 
 
 def test_split_indices_stratified_sizes():
@@ -220,11 +205,6 @@ def test_split_indices_stratified_two_member_stratum_survives():
     assert set(train_idx) | set(holdout_idx) == set(range(len(labels)))
 
 
-# ---------------------------------------------------------------------------
-# XGBoostParams / XGBoostConfig dataclasses
-# ---------------------------------------------------------------------------
-
-
 def test_xgboost_params_defaults():
     p = XGBoostParams()
     assert p.nthread == -1
@@ -238,11 +218,6 @@ def test_xgboost_config_defaults():
     assert c.early_stopping_rounds == 5
     assert c.weigh_samples is True
     assert isinstance(c.params, XGBoostParams)
-
-
-# ---------------------------------------------------------------------------
-# train_binary_xgboost
-# ---------------------------------------------------------------------------
 
 
 def _train_cfg(**overrides) -> DictConfig:

@@ -4,11 +4,6 @@ import polars as pl
 
 from fisseq_common.schema import EMBEDDING_SELECTOR
 
-# ---------------------------------------------------------------------------
-# EMBEDDING_SELECTOR (the one addition versus
-# the vendored fisseq-data-pipeline constants.py)
-# ---------------------------------------------------------------------------
-
 
 def test_embedding_selector_matches_zero_padded_emb_columns():
     df = pl.DataFrame(

@@ -79,8 +79,8 @@ def test_compute_impact_score_null_columns_excluded_from_calc() -> None:
 def test_compute_impact_score_null_in_one_row_does_not_affect_other_rows() -> None:
     # f2 is fully populated on both control rows and on one non-control row,
     # and only null on a *different* non-control row. A column-wide drop
-    # (the old, buggy behavior) would exclude f2 from every row's score;
-    # the fix must only exclude it for the row where it's actually null.
+    # would exclude f2 from every row's score;
+    # it must be excluded only for the row where it's actually null.
     lf = pl.LazyFrame(
         {
             CONTROL_COLUMN_NAME: [True, True, False, False],
@@ -131,11 +131,6 @@ def test_compute_impact_score_uses_control_median() -> None:
     non_ctrl = result.filter(pl.col(CONTROL_COLUMN_NAME).not_())
     # control median = (1, 0); test = (0, 1) → orthogonal → 0.5
     assert non_ctrl[IMPACT_SCORE_COL][0] == pytest.approx(0.5, abs=1e-9)
-
-
-# ---------------------------------------------------------------------------
-# compute_cosine_distance
-# ---------------------------------------------------------------------------
 
 
 def test_compute_cosine_distance_identical_vectors_is_zero() -> None:

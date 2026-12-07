@@ -14,10 +14,6 @@ import pytest
 
 from fisseq_common.normalizer import Normalizer
 
-# ---------------------------------------------------------------------------
-# Helpers
-# ---------------------------------------------------------------------------
-
 
 def make_lf(
     f1: list,
@@ -32,11 +28,6 @@ def make_lf(
     if control is not None:
         data["meta_is_control"] = pl.Series("meta_is_control", control)
     return pl.DataFrame(data).lazy()
-
-
-# ---------------------------------------------------------------------------
-# Normalizer.from_lazyframe
-# ---------------------------------------------------------------------------
 
 
 def test_from_lazyframe_computes_mean():
@@ -103,11 +94,6 @@ def test_from_lazyframe_meta_columns_not_in_statistics():
     assert "meta_is_control" not in n.stds.columns
 
 
-# ---------------------------------------------------------------------------
-# Normalizer.apply
-# ---------------------------------------------------------------------------
-
-
 def test_apply_returns_lazy_frame():
     lf = make_lf(f1=[1.0, 2.0, 3.0], f2=[10.0, 20.0, 30.0])
     n = Normalizer.from_lazyframe(lf, fit_only_on_control=False)
@@ -147,11 +133,6 @@ def test_apply_zero_variance_feature_produces_null():
     out = n.apply(lf).collect()
     # f2 has None std -> division produces NaN -> converted to null
     assert all(v is None for v in out["f2"].to_list())
-
-
-# ---------------------------------------------------------------------------
-# Normalizer.save / Normalizer.load
-# ---------------------------------------------------------------------------
 
 
 def test_save_creates_file(tmp_path):

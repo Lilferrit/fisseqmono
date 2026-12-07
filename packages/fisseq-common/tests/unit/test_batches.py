@@ -8,10 +8,6 @@ import pytest
 from fisseq_common.schema import META_BATCH_COL
 from fisseq_common.utils.batches import load_batches
 
-# ---------------------------------------------------------------------------
-# load_batches
-# ---------------------------------------------------------------------------
-
 
 @pytest.fixture
 def single_parquet(tmp_path: Path) -> Path:

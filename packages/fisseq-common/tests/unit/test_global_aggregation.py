@@ -29,9 +29,6 @@ from fisseq_common.schema import (
 LABEL_COLUMN = "meta_aa_changes"
 
 
-# --- blocklist_vote ---------------------------------------------------------------------------
-
-
 def _bl(ok: "dict[str, bool]") -> pl.DataFrame:
     return pl.DataFrame(
         {
@@ -82,9 +79,6 @@ def test_blocklist_vote_columns() -> None:
 def test_blocklist_vote_raises_on_empty_input() -> None:
     with pytest.raises(ValueError, match="non-empty"):
         blocklist_vote([])
-
-
-# --- blocked_features / drop_blocked ----------------------------------------------------------
 
 
 def _blocklist(ok: dict[str, bool]) -> pl.DataFrame:
@@ -146,9 +140,6 @@ def test_blocked_dimensions_do_not_reach_the_pooled_table() -> None:
     assert median["emb_0000"].to_list() == [2.0]
 
 
-# --- median_across_batches --------------------------------------------------------------------
-
-
 def test_median_across_batches_raises_on_empty_list() -> None:
     with pytest.raises(ValueError, match="non-empty"):
         median_across_batches([], LABEL_COLUMN)
@@ -191,9 +182,6 @@ def test_median_across_batches_one_row_per_distinct_variant() -> None:
     batch2 = _lf(["M1K", "M4K", "M5K"], emb_0000=[2.0, 3.0, 0.0])
     result = median_across_batches([batch1, batch2], LABEL_COLUMN)
     assert sorted(result[LABEL_COLUMN].to_list()) == ["M1K", "M2K", "M3K", "M4K", "M5K"]
-
-
-# --- ovwt_global_scores -----------------------------------------------------------------------
 
 
 def _results_df(
@@ -328,9 +316,6 @@ def test_ovwt_global_scores_two_experiments_count_both() -> None:
     assert m1k["meta_num_experiments"] == 2
 
 
-# --- n_components_for_variance ----------------------------------------------------------------
-
-
 def _variance_df(cumulative: list[float]) -> pl.DataFrame:
     n = len(cumulative)
     ratios = [cumulative[0]] + [cumulative[i] - cumulative[i - 1] for i in range(1, n)]
@@ -367,9 +352,6 @@ def test_n_components_for_variance_raises_on_invalid_threshold(
 ) -> None:
     with pytest.raises(ValueError, match="cumulative_variance_explained"):
         n_components_for_variance(_variance_df([0.5, 1.0]), threshold)
-
-
-# --- reduced_pca ------------------------------------------------------------------------------
 
 
 def _scores_df() -> pl.DataFrame:
