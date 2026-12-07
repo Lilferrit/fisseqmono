@@ -2,9 +2,8 @@
 
 Hydra entry point (`python -m fisseq_embeddings_pipeline.embed`), backing
 the pipeline's only GPU-bound stage. Streams every cell of one well's
-WebDataset shards (written by the nested snakemake's ``make_well_shards``
-rule -- see ``well_shards.py`` -- and published by BUILD_CELL_IMAGES under
-``cell_images/<batch>/shards/<well>/``) through a pretrained Cell-DINO
+cell dataset (the WebDataset starcall-workflow writes per well -- see
+``cell_dataset.py``) through a pretrained Cell-DINO
 checkpoint (Meta's dinov2) and writes one row per cell to ``output``. The
 pipeline runs it once per well, so a task killed partway loses one well,
 not the experiment; CONCAT_EMBEDDINGS (``concat_embeddings.py``) stacks
@@ -12,11 +11,12 @@ the wells into the experiment's embeddings.parquet. Not gated by
 QC_FILTER: this GPU pass runs once per experiment regardless of how many
 times QC thresholds get retuned afterward.
 
-Each sample's ``meta.json`` carries the cell's key, QC fields and variant
-class (``tile_shard.py``); ``embeddings.parquet`` gets the same seven
-``meta_*`` columns QC_FILTER saw (``utils.cell_table.cell_metadata_exprs``),
-with ``meta_batch`` from ``batch_stem`` -- a run-level name the cached
-shards don't carry.
+Each row is keyed by the cell's ``meta_batch`` (``batch_stem``),
+``meta_well`` (the sample json's ``well``) and ``meta_cell_index`` (its
+``table_row``, the cell's row in the well's cell table) and holds nothing
+else but the ``emb_*`` dimensions: CONCAT_EMBEDDINGS joins the cell's other
+``meta_*`` columns on from BUILD_CELL_METADATA, so they come from the cell
+table alone.
 
 `load_cell_dino()` builds the backbone via dinov2's architecture factory
 functions directly (`vision_transformer.vit_large(...)`, dict-dispatched by
@@ -48,16 +48,10 @@ whether the shared per-cell segmentation mask gets applied before
 embedding. Both are consulted inside `embed_batch()`, before the
 bag-of-channels-vs-joint branch above.
 
-`load_embedding_dataloader()` expands a non-brace `shard_pattern` (no
-`"dataset-{000000..000042}.tar"`-style brace expression) via `glob.glob()`
-itself before handing shard paths to `wds.WebDataset` -- the installed
-`webdataset` only expands brace patterns internally
-(`webdataset.shardlists.expand_urls`); a bare `*` glob would otherwise pass
-through as a literal, unmatched filename.
 """
 
 import dataclasses
-import glob
+import functools
 import logging
 import pathlib
 import re
@@ -75,10 +69,13 @@ from tqdm import tqdm
 
 from fisseq_common.utils.log import setup_logging
 
+from .cell_dataset import sample_tuple, shard_urls
 from .config import AppConfig
 from .utils.cell_table import (
-    CELL_METADATA_SCHEMA,
-    cell_metadata_exprs,
+    CELL_KEY_SCHEMA,
+    META_BATCH_COL,
+    META_CELL_INDEX_COL,
+    META_WELL_COL,
 )
 from .vendor.dinov2.models.vision_transformer import (
     vit_base,
@@ -114,19 +111,13 @@ class EmbedCellsConfig(AppConfig):
 
     Attributes
     ----------
-    shards_dir : str or None
-        A directory of shards -- in the pipeline, one well's: every
-        ``*.tar.gz`` in it is read, in name order. Exactly one of
-        ``shards_dir`` and ``shard_pattern`` must be set; the pipeline uses
-        this one.
-    shard_pattern : str or None
-        Path/brace pattern for a set of shards instead, e.g.
-        ``"dataset-{000000..000042}.tar"``. A bare glob (``"dataset-*.tar"``)
-        also works -- ``load_embedding_dataloader`` expands it itself (see
-        the module docstring; real ``webdataset`` doesn't do this for you).
+    celldataset : str
+        One well's cell dataset: a directory of WebDataset shards, every
+        ``*.tar``/``*.tar.gz`` of which is read, in name order
+        (:func:`~fisseq_embeddings_pipeline.cell_dataset.shard_urls`).
     batch_stem : str
         This experiment's identifier, written into every row as
-        ``meta_batch`` (the shards' ``meta.json`` doesn't carry it).
+        ``meta_batch`` (the samples don't carry it).
     output : str
         Output parquet filename (relative to ``output_dir``). Defaults to
         ``"embeddings.parquet"``; the pipeline names each well's
@@ -156,20 +147,17 @@ class EmbedCellsConfig(AppConfig):
     channels : list[int]
         Which of the crop's channel indices to feed into the model, in
         this order -- lets a crop carry more channels (e.g. multiple
-        imaging cycles, flattened cycle-major per tile_shard.py) than the
+        imaging cycles; the sample json's ``channels`` names them) than the
         model should actually see, or reorders/subsets them. Defaults to
         ``[0, 1, 2, 3]`` (the first imaging cycle's four phenotyping
         channels, per starcall-workflow's own 4-channel
         default -- see docs/configuration.md).
     apply_mask : bool
-        Whether ``mask.npy``-based background zeroing is applied before
-        embedding -- to every selected channel, or to none of them. A
-        single flag rather than one per channel because there is only ever
-        one mask to apply: every cell in this pipeline's data model has
-        exactly one shared segmentation mask (each shard carries a
-        single ``mask.npy`` per cell, not one per channel, cut from
-        starcall's single-plane segmentation mask -- see
-        ``tile_shard.crop_cell``). Defaults to ``True``.
+        Whether background pixels are zeroed before embedding, on every
+        selected channel, with the sample's ``cell`` mask (one per cell,
+        shared by every channel: the ``cell`` plane of its ``mask.npy`` --
+        see :func:`~fisseq_embeddings_pipeline.cell_dataset.sample_tuple`).
+        Defaults to ``True``.
     channel_pool : str
         How per-channel CLS embeddings are pooled into one per-cell
         embedding: ``"mean"`` or ``"max"``. Only consulted when the loaded
@@ -184,8 +172,7 @@ class EmbedCellsConfig(AppConfig):
         ``webdataset``/``DataLoader`` worker processes. Defaults to ``4``.
     """
 
-    shards_dir: Optional[str] = None
-    shard_pattern: Optional[str] = None
+    celldataset: str = MISSING
     batch_stem: str = MISSING
     output: str = "embeddings.parquet"
     checkpoint_path: str = MISSING
@@ -200,53 +187,22 @@ class EmbedCellsConfig(AppConfig):
     num_workers: int = 4
 
 
-def shard_urls(cfg: EmbedCellsConfig) -> "str | List[str]":
-    """This run's shards: every ``*.tar.gz`` in ``shards_dir``, or
-    ``shard_pattern`` (a brace pattern passed through, a glob expanded).
-
-    Raises
-    ------
-    ValueError
-        Unless exactly one of ``shards_dir``/``shard_pattern`` is set; if
-        ``shards_dir`` holds no shards; or if a non-brace ``shard_pattern``
-        matches no files.
-    """
-    if (cfg.shards_dir is None) == (cfg.shard_pattern is None):
-        raise ValueError("Set exactly one of shards_dir and shard_pattern.")
-    if cfg.shards_dir is not None:
-        urls = sorted(str(p) for p in pathlib.Path(cfg.shards_dir).glob("*.tar.gz"))
-        if not urls:
-            raise ValueError(f"shards_dir={cfg.shards_dir!r} holds no *.tar.gz shards")
-        return urls
-    if "{" in cfg.shard_pattern:
-        return cfg.shard_pattern
-    urls = sorted(glob.glob(cfg.shard_pattern))
-    if not urls:
-        raise ValueError(
-            f"shard_pattern={cfg.shard_pattern!r} matched no files "
-            "(not a brace pattern, and glob.glob found nothing)"
-        )
-    return urls
-
-
 def load_embedding_dataloader(cfg: EmbedCellsConfig) -> "torch.utils.data.DataLoader":
     """Stream ``(key, crop, mask, meta)`` batches from this run's shards.
 
-    ``webdataset.WebDataset(...).decode().to_tuple(...)`` is the standard
-    reader side of the shards ``write_tile_shard()`` (tile_shard.py)
-    writes and ``write_well_shards()`` (well_shards.py) packs, gzipped,
-    per well; batching via ``.batched()``/``DataLoader(batch_size=None)``
+    ``webdataset.WebDataset(...).decode()`` is the standard reader side of
+    starcall's cell dataset; each sample becomes ``(key, image, cell mask,
+    json)`` (:func:`~fisseq_embeddings_pipeline.cell_dataset.sample_tuple`,
+    which also checks its crop size against ``crop_size``); batching via ``.batched()``/``DataLoader(batch_size=None)``
     keeps shard-order batches (webdataset's usual pattern) rather than a
     random-access ``Dataset``, which a tar-shard format doesn't support
-    efficiently. ``mask.npy`` is always fetched -- whether it's applied is
+    efficiently. The mask is always fetched -- whether it's applied is
     decided in :func:`embed_batch` via ``cfg.apply_mask``, not here.
-
-    Which shards are read is :func:`shard_urls`'s call.
 
     Parameters
     ----------
     cfg : EmbedCellsConfig
-        Supplies ``shards_dir``/``shard_pattern``, ``batch_size``,
+        Supplies ``celldataset``, ``crop_size``, ``batch_size``,
         ``num_workers``.
 
     Returns
@@ -254,15 +210,15 @@ def load_embedding_dataloader(cfg: EmbedCellsConfig) -> "torch.utils.data.DataLo
     torch.utils.data.DataLoader
         Yields ``(keys, crops, masks, metas)`` per batch: ``keys`` is a
         ``list[str]``, ``crops``/``masks`` are stacked ``torch.Tensor``
-        (``(B, C, H, W)`` ``uint16`` / ``(B, H, W)`` ``uint8``), ``metas``
-        is a ``list[dict]``.
+        (``(B, C, H, W)`` ``uint16`` or float / ``(B, H, W)`` ``uint8``),
+        ``metas`` is a ``list[dict]`` (each sample's json).
 
     """
-    urls = shard_urls(cfg)
+    urls = shard_urls(cfg.celldataset)
     dataset = (
         wds.WebDataset(urls, shardshuffle=False)
         .decode()
-        .to_tuple("__key__", "crop.npy", "mask.npy", "meta.json")
+        .map(functools.partial(sample_tuple, crop_size=cfg.crop_size))
         .batched(cfg.batch_size)
     )
     return torch.utils.data.DataLoader(
@@ -470,7 +426,7 @@ def embed_batch(
 
     First selects/reorders ``cfg.channels`` out of the crop's full channel
     axis (a crop may carry more channels than the model should see -- e.g.
-    multiple imaging cycles, per tile_shard.py's cycle-major flattening), then
+    multiple imaging cycles), then
     optionally applies the shared cell mask to all of them
     (``cfg.apply_mask``), then branches on the loaded model's
     *actual* ``patch_embed.in_chans`` (not a config flag) --
@@ -576,13 +532,14 @@ def main(cfg: DictConfig) -> None:
     2. Build the dataloader (:func:`load_embedding_dataloader`) and model
        (:func:`load_cell_dino`).
     3. For each batch, embed via :func:`embed_batch` and accumulate one row
-       per cell: the shard's location fields plus zero-padded
+       per cell: its key (:data:`~fisseq_embeddings_pipeline.utils.cell_table.CELL_KEY_SCHEMA`:
+       ``meta_batch``, the json's ``well`` and ``table_row``) plus zero-padded
        ``emb_0000``..``emb_{D-1}`` columns (``EMBEDDING_SELECTOR``,
-       ``fisseq_common.schema``, matches these). A tqdm progress bar on
-       stderr counts cells embedded.
-    4. Keep each cell's ``meta.json`` fields as its ``meta_*`` columns
-       (``cell_metadata_exprs``, adding ``meta_batch``) and write
-       ``output``.
+       ``fisseq_common.schema``, matches these). A sample with no
+       ``table_row`` (starcall found no cell table row for it) has no key to
+       join on and is skipped, with a warning. A tqdm progress bar on stderr
+       counts cells embedded.
+    4. Write ``output``.
 
     Configuration
     -------------
@@ -590,7 +547,7 @@ def main(cfg: DictConfig) -> None:
 
         python -m fisseq_embeddings_pipeline.embed \\
             output_dir=./out \\
-            shards_dir=./shards \\
+            celldataset=/data/well1_cell_crops_X_224 \\
             batch_stem=experiment1 \\
             checkpoint_path=/data/channel_adaptive_dino_vitl16_pretrain_cells-ef7c17ff.pth \\
             device=cpu \\
@@ -607,7 +564,7 @@ def main(cfg: DictConfig) -> None:
 
     logging.info(
         "Embedding cells from %s (arch=%s, checkpoint=%s, device=%s)",
-        embed_cfg.shards_dir or embed_cfg.shard_pattern,
+        embed_cfg.celldataset,
         embed_cfg.arch,
         embed_cfg.checkpoint_path,
         embed_cfg.device,
@@ -617,7 +574,7 @@ def main(cfg: DictConfig) -> None:
     model = load_cell_dino(embed_cfg)
 
     rows = []
-    n_cells = 0
+    n_cells = n_unkeyed = 0
     # No total: the cell count isn't known until the shards are read. Under Nextflow stderr
     # is .command.err, not a terminal, so refresh once a minute instead of flooding it.
     with tqdm(
@@ -630,18 +587,39 @@ def main(cfg: DictConfig) -> None:
             n_dims = embeddings.shape[1]
             emb_cols = [f"emb_{i:04d}" for i in range(n_dims)]
             for meta, emb_row in zip(metas, embeddings):
-                rows.append({**meta, **dict(zip(emb_cols, emb_row.tolist()))})
+                if meta["table_row"] is None:
+                    n_unkeyed += 1
+                    continue
+                rows.append(
+                    {
+                        META_WELL_COL: meta["well"],
+                        META_CELL_INDEX_COL: meta["table_row"],
+                        **dict(zip(emb_cols, emb_row.tolist())),
+                    }
+                )
             n_cells += len(keys)
             progress.update(len(keys))
 
+    if n_unkeyed:
+        logging.warning(
+            "Skipped %d of %d cell(s) with no table_row: they have no row in the "
+            "well's cell table to join on.",
+            n_unkeyed,
+            n_cells,
+        )
     if rows:
-        frame = pl.DataFrame(rows)
-        out = frame.select(
-            *cell_metadata_exprs(embed_cfg.batch_stem), cs.starts_with("emb_")
+        out = pl.DataFrame(rows).select(
+            pl.lit(embed_cfg.batch_stem).alias(META_BATCH_COL),
+            *(
+                pl.col(name).cast(dtype)
+                for name, dtype in CELL_KEY_SCHEMA.items()
+                if name != META_BATCH_COL
+            ),
+            cs.starts_with("emb_"),
         )
     else:
-        out = pl.DataFrame(schema=CELL_METADATA_SCHEMA)
-    logging.info("Writing %s (%d cells)", embed_cfg.output, n_cells)
+        out = pl.DataFrame(schema=CELL_KEY_SCHEMA)
+    logging.info("Writing %s (%d cells)", embed_cfg.output, out.height)
     out.write_parquet(output_dir / embed_cfg.output)
     logging.info("Done")
 

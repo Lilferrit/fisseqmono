@@ -14,9 +14,10 @@
 
 `fisseq-embeddings-pipeline` is the embedding-space sibling of
 `fisseq-data-pipeline`: it scores genetic variants against a pretrained **Cell-DINO** vision
-transformer's learned embeddings instead of hand-engineered CellProfiler features. Upstream
-of the embeddings it is its own (starcall-workflow run, cell crops, Cell-DINO); **downstream
-of `EMBED_CELLS` it runs the data pipeline's stages**: the same `fisseq_common.stages` entry
+transformer's learned embeddings instead of hand-engineered CellProfiler features. Its input is
+what starcall-workflow writes per well: the cell table (`cells_full.csv`) and the cell
+dataset (a WebDataset of cell crops). Upstream of the embeddings it is its own (cell table,
+Cell-DINO); **downstream of `EMBED_CELLS` it runs the data pipeline's stages**: the same `fisseq_common.stages` entry
 points and `packages/fisseq-common/nextflow` modules, the same process names
 (`QC_FILTER` → `NORMALIZE` → `OVWT_BATCHWISE` + the `*_BATCHWISE` bootstrap feature
 selection ending in `FINALIZE_FEATURE_SELECT_BATCHWISE`), the same `params.yaml` names and
@@ -30,37 +31,23 @@ and [`docs/common/stages.md`](../../docs/common/stages.md).
 ```text
 src/fisseq_embeddings_pipeline/
   config/__init__.py              re-exports fisseq_common.stages.config's AppConfig & co.
-  config/experiments.py           PLAN_EXPERIMENTS: params validation, per-experiment routing,
-                                  RENAMED_PARAMS / removed-param warnings
-  build_cell_images_prepare.py    BUILD_CELL_IMAGES phase 1 (data dirs, snakemake config, jobscript)
-  tile_shard.py                   make_cell_shard's crop (phase 2, inside the nested snakemake);
-                                  each sample's meta.json is the cell's CELL_META_SCHEMA row
-  well_shards.py                  make_well_shards rule body: a well's temp() tile shards packed
-                                  into well_{n}_shard_{k}.tar.gz, ~shard_max_size (1GB) on disk each
-  build_cell_images_table.py      BUILD_CELL_IMAGES phase 3 (cell_table.parquet,
-                                  shards/<well>/ hard-linked out of starcall's tree -- one
-                                  WebDataset per well -- so the published cell_images/<batch>/ is
-                                  the whole dataset);
-                                  tile_cell_meta builds both the table's meta_* columns and meta.json
+  config/experiments.py           PLAN_EXPERIMENTS: params validation (wells: celltable +
+                                  celldataset), per-experiment routing, removed-param warnings
+  cell_dataset.py                 the cell dataset format (starcall's make_cell_webdataset):
+                                  sample keys, json fields read, readers, and the test writer
+  build_cell_table.py             BUILD_CELL_TABLE: each well's cells_full.csv into
+                                  cell_table.parquet (well name from the dataset's json)
   cell_metadata.py                BUILD_CELL_METADATA (QC_FILTER's input)
-  embed.py                        EMBED_CELLS (Cell-DINO), one task per well
+  embed.py                        EMBED_CELLS (Cell-DINO), one task per well's cell dataset
   concat_embeddings.py            CONCAT_EMBEDDINGS: an experiment's per-well embeddings stacked
-                                  into embeddings.parquet (only once every well has embedded)
+                                  and inner-joined to metadata.parquet (once every well is done)
   cp_features.py                  BUILD_CP_FEATURES (CellProfiler track's cell table)
-  utils/cell_table.py             CELL_META_SCHEMA (table + meta.json) and the meta_* projection
-                                  (CELL_METADATA_SCHEMA) BUILD_CELL_METADATA/BUILD_CP_FEATURES/
-                                  EMBED_CELLS write
+  utils/cell_table.py             CELL_META_SCHEMA (cell_table.parquet's meta_* columns), its
+                                  projection CELL_METADATA_SCHEMA, and CELL_KEY_SCHEMA
   vendor/dinov2/                  vendored dinov2 subset
-modules/local/                    PLAN_EXPERIMENTS, BUILD_CELL_IMAGES, BUILD_CELL_METADATA,
+modules/local/                    PLAN_EXPERIMENTS, BUILD_CELL_TABLE, BUILD_CELL_METADATA,
                                   EMBED_CELLS, CONCAT_EMBEDDINGS, BUILD_CP_FEATURES
 conf/modules.config               ext.args / ext.seed / publishDir of the shared modules
-snakemake/Snakefile               BUILD_CELL_IMAGES' nested run (starcall + make_cell_shard,
-                                  which stitches each tile in memory with starcall's own
-                                  functions, + make_well_shards; two passes: fisseq_shards alone,
-                                  then fisseq_tiles_manifest, so use_corrected regenerating its
-                                  temp() corrected_tiles.tif doesn't rerun CellProfiler; tiles
-                                  and shard dirs from fisseq_targets.py;
-                                  every rule's mem_mb doubled per attempt via fisseq_resources.py)
 ```
 
 **Related code:**
@@ -68,37 +55,11 @@ snakemake/Snakefile               BUILD_CELL_IMAGES' nested run (starcall + make
   CellProfiler-feature version of this same analysis, running the same shared stages.
 - `fisseq-common` (`packages/fisseq-common/`) — `fisseq_common.stages` (algorithm, Hydra
   config and entry point of every shared stage) and their Nextflow modules.
-- `starcall-workflow` — the Snakemake pipeline whose `origin/devel` line of history
-  (pinned to 0edcc1b on devel, the commit `LMNA_T3_R1_cp111925` ran) produces this pipeline's raw input. This
-  package's `Dockerfile` clones it at **one pinned commit**
-  (`ARG STARCALL_WORKFLOW_COMMIT`): the code `BUILD_CELL_IMAGES`' nested
-  snakemake actually runs, through `snakemake/Snakefile`, and what the
-  image's `ops` env is built from. See `docs/embeddings-pipeline/architecture.md`'s Data
-  contracts section and decision 24.
-
-The workspace's `.devcontainer/devcontainer.json` bind-mounts starcall-workflow read-only
-into the sandbox at `/workspaces/starcall-workflow`. It's mounted read-only on purpose —
-don't write into it; if starcall needs a fix upstream, note that in your commit message.
-
-**`starcall-workflow` gotcha:** this pipeline tracks `starcall-workflow`'s
-`origin/devel` line of history, not `master` (the pin is 0edcc1b on devel; blank
-well-edge tiles crash `find_dots` there, fixed only on `sense_analysis`'s 62414b0 — see the
-architecture doc's "A note on branches"). The authoritative version is the
-Dockerfile's `STARCALL_WORKFLOW_COMMIT` — read starcall's code at that
-commit (`git -C /workspaces/starcall-workflow show
-<commit>:workflow/rules/phenotyping.smk`). The bind-mounted sibling's own
-checkout may be on a different branch (check `git -C
-/workspaces/starcall-workflow branch --show-current` before trusting its
-working tree; on `master`, the phenotyping layout this pipeline depends on
-— `workflow/rules/phenotyping.smk`'s whole-tile outputs under
-`phenotyping_dir` — won't be there at all). starcall is never patched:
-anything this pipeline adds to starcall's DAG goes in
-`snakemake/Snakefile` instead. Upstream's own
-`make_cell_images` is broken against its cell table, which is why the
-per-tile `make_cell_shard` rule there does the cropping itself
-(`tile_shard.py`; `docs/embeddings-pipeline/architecture.md` decision 17). Bumping the pin:
-change `STARCALL_WORKFLOW_COMMIT`'s default to the new commit,
-rebuild the image, and run `tests/integration --container`.
+- `starcall-workflow` — the Snakemake pipeline whose per-well outputs are this pipeline's
+  input. Its cell dataset comes from `make_cell_webdataset`
+  ([PR #5](https://github.com/FowlerLab/starcall-workflow/pull/5), not merged yet);
+  `cell_dataset.py` is the one place that format is spelled out, so a change to it lands
+  there (and in the fixtures that call `write_cell_dataset`).
 
 ## Repo conventions
 
@@ -113,10 +74,8 @@ rebuild the image, and run `tests/integration --container`.
   stage reads from — never add a stage-local `random_state`/seed field.
 - **polars, not pandas**, for all tabular data. starcall's CSVs are read
   with `fisseq_common.starcall.scan_starcall_csv`: only the columns used, at
-  stated dtypes, never inferred (`build_cell_images_table.py`; `tile_shard.py`
-  reuses its `read_segmentation_table` rather than reading the same CSV
-  another way). pandas remains only in tests, to write starcall-shaped
-  fixtures the way starcall does (`DataFrame.to_csv()`).
+  stated dtypes, never inferred (`build_cell_table.py`). pandas remains only in
+  tests, to write starcall-shaped fixtures the way starcall does (`DataFrame.to_csv()`).
 - **`meta_*` column convention**: metadata columns are prefixed `meta_*`;
   `FEATURE_SELECTOR` (`cs.exclude("^meta_.*$")`) and `EMBEDDING_SELECTOR`
   (`cs.matches(r"^emb_\d+$")`) key off this — see
@@ -138,16 +97,13 @@ rebuild the image, and run `tests/integration --container`.
   stacked one), and a `script:` of
   `${threadEnv(task.cpus)}` (fisseq-common's `functions.nf`) plus one `python -m` invocation
   with `output_dir=.` and a trailing `random_seed=...` — see `EMBED_CELLS` for the
-  worked example, and `BUILD_CELL_IMAGES` for the one genuine exception (a nested starcall
-  `snakemake`, run against `snakemake/Snakefile`, whose `make_cell_shard` rule calls
-  `python -m fisseq_embeddings_pipeline.tile_shard` once per tile). `PLAN_EXPERIMENTS` runs
+  worked example. Input files from params are staged as `path` inputs (BUILD_CELL_TABLE's
+  `stageAs: 'celltables/?/*'` keeps the list order), never passed as strings, so Nextflow
+  mounts them into the container. `PLAN_EXPERIMENTS` runs
   first and owns validation/routing (`config/experiments.py`) — add new per-experiment
   routing there, in Python, not in Groovy. See
   [`docs/embeddings-pipeline/nextflow.md`](../../docs/embeddings-pipeline/nextflow.md#modules).
-- **No scheduler-specific code.** Cluster settings are the user's: a
-  `-c site.config` for Nextflow and a snakemake 7 `starcall_profile` for
-  the nested starcall run. Only the generic image re-entry jobscript
-  (`render_starcall_jobscript`) lives here.
+- **No scheduler-specific code.** Cluster settings are the user's `-c site.config`.
 - **Config**: defaults belong in `params.yaml` (package root), never in
   `nextflow.config` or a profile — see
   [`docs/embeddings-pipeline/configuration.md`](../../docs/embeddings-pipeline/configuration.md).
@@ -157,10 +113,11 @@ rebuild the image, and run `tests/integration --container`.
 
 ## Gotchas
 
-- **Cell identity is `(meta_batch, meta_well, meta_tile, meta_cell_index)`**:
-  `meta_cell_index` is per tile. Every shared process reading the normalized cells needs
-  `join_keys` set to that in `conf/modules.config`; the shared default is the data
-  pipeline's `(meta_cell_index, meta_variant_tag)`. Rows are sorted and split on
+- **Cell identity is `(meta_batch, meta_well, meta_cell_index)`**: `meta_cell_index` is
+  the cell's 0-based row in its well's cell table CSV, which is each cell dataset sample's
+  json `table_row`. Every shared process reading the normalized cells needs `join_keys`
+  set to that in `conf/modules.config`; the shared default is the data pipeline's
+  `(meta_cell_index, meta_variant_tag)`. Rows are sorted and split on
   `row_keys(join_keys)`, which adds `meta_variant_tag` so QC pseudo-variant rows stay
   distinct from their source cells.
 - **`feature_selector`**: `embeddings` (`emb_NNNN` only) on the cellDINO track, `features`
@@ -169,20 +126,12 @@ rebuild the image, and run `tests/integration --container`.
 - **Controls are the wildtype cells** (NORMALIZE), and every per-method aggregate is
   z-scored against the synonymous variants: an experiment needs at least two synonymous
   variants, or those columns come out null.
-- **A cell's `meta_*` values come from one function**:
-  `build_cell_images_table.tile_cell_meta` builds both `cell_table.parquet`'s leading
-  columns and every shard sample's `meta.json`, so `EMBED_CELLS` never reads
-  `metadata.parquet`. `meta_batch` is deliberately not in `meta.json` (the shards are cached
-  in starcall's tree; `batch_stem` is a run-level name): the stages add it. The genotype
-  column names (`*_col_name`) are `BUILD_CELL_IMAGES` settings and `make_cell_shard`
-  params, so changing one doesn't recut existing shards (snakemake reruns on mtime).
-- **`make_cell_shard` mirrors two starcall rule bodies**: it calls starcall's
-  `stitch_well_section`/`stitch_segmentation_section` with the arguments `stitch_tile_pt`/
-  `stitch_tile_segmentation` pass, copied from those rules' bodies at the pinned commit. On a
-  `STARCALL_WORKFLOW_COMMIT` bump, check those functions' signatures and those rule bodies
-  (and their `mem_mb`, summed in `_fisseq_tile_mem_mb`), and rerun `tests/integration
-  --container`, whose `test_shard_matches_starcall_stitched_tile` checks a shard equals one
-  cut from starcall's own `raw_pt.tif`/`cells_mask.tif`.
+- **A cell's `meta_*` values come from the cell table CSV only**: EMBED_CELLS writes just
+  the key columns and `emb_*`; CONCAT_EMBEDDINGS inner-joins `metadata.parquet` on the
+  keys. The genotype columns in the dataset's json are never read. The well's name is the
+  first sample's json `well` (the CSV doesn't carry it).
+- **`cell_dino_crop_size` must equal the cell dataset's `crop_size`**: EMBED_CELLS fails
+  otherwise. It doesn't recrop.
 - **The CP track has no feature selection**: no splits, blocklists or `output.parquet`
   under `feature_select_batchwise_cp_features/`, only `aggregates/`.
 - **Output changes are deliberate**: the root `tests/test_reference_outputs.py` compares
@@ -225,21 +174,17 @@ see **CI** below for what runs where.
 ```bash
 uv run --package fisseq-embeddings-pipeline pytest packages/fisseq-embeddings-pipeline/tests/unit
 uv run --package fisseq-embeddings-pipeline pytest packages/fisseq-embeddings-pipeline/tests/integration   # real `nextflow run -profile local`; needs nextflow + java
-uv run --package fisseq-embeddings-pipeline pytest packages/fisseq-embeddings-pipeline/tests/integration --container   # real starcall; needs docker + testing_data/lmna_t3_mini
 uv run pre-commit run --all-files
 ```
 
 `tests/unit/` has one test module per cellDINO-specific stage, plus
-`test_experiments.py` (params validation/routing) and `test_publish_layout.py`; the shared
-stages' unit tests are fisseq-common's. `tests/integration/test_integration.py` is a
-synthetic fixture, a
+`test_experiments.py` (params validation/routing), `test_cell_dataset.py` and
+`test_publish_layout.py`; the shared stages' unit tests are fisseq-common's.
+`tests/integration/test_integration.py` is a synthetic fixture, a
 `subprocess`-driven end-to-end `nextflow run -profile local`, and
-output-file/column assertions. BUILD_CELL_IMAGES' nested `snakemake` is a
-stub on PATH that records its argv; the fixture pre-writes the
-starcall-shaped outputs it would have produced — per-tile cell/reads
-tables plus each well's shards, cut by `tile_shard.write_tile_shard` and
-packed by `well_shards.write_well_shards` (the same code `make_cell_shard`
-and `make_well_shards` run).
+output-file/column assertions. Its `_write_synthetic_experiment` writes what starcall
+leaves for each well: a pandas `to_csv()` cells_full.csv and a cell dataset written by
+`cell_dataset.write_cell_dataset`.
 
 `EMBED_CELLS`' GPU/checkpoint dependency is handled in the integration
 fixture by building a tiny, from-scratch, randomly-initialized
@@ -247,24 +192,6 @@ fixture by building a tiny, from-scratch, randomly-initialized
 `EMBED_CELLS` against it with `device=cpu`, rather than stubbing
 `load_cell_dino` out entirely. No GPU or real checkpoint is needed to run
 `tests/integration` anywhere, including CI.
-
-`--container` is mutually exclusive with the synthetic suite (see
-`tests/integration/conftest.py`) and runs only the `container`-marked
-tests: real starcall-workflow — the pinned commit cloned into a real
-build of the root Dockerfile — plus
-the real `make_cell_shard` rule (under Docker), on the tiny
-`testing_data/lmna_t3_mini/` fixture
-(`uv run python scripts/prepare_real_starcall_test_data.py --minimal`),
-stopping after `EMBED_CELLS`. Each experiment's `starcall_workflow_dir` is
-just the fixture's `config.yaml` plus its `input/` tree; no starcall
-checkout is cloned. `test_real_starcall_local` runs the nested
-starcall in local mode; `test_real_starcall_profile_mode` runs it through
-a throwaway `starcall_profile` with a fake cluster and fake container
-runtime — the real `apptainer` re-entry on a compute node is only
-verifiable on a real cluster. Self-skips without the fixture or `docker`;
-`FISSEQ_TEST_IMAGE=<tag>` skips the image build; not run in CI. Docker
-Desktop's file-sharing allowlist can silently block bind-mounting this
-repo's temp directories (see the test module's container-section comment).
 
 ## CI
 

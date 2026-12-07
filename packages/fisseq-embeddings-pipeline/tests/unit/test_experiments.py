@@ -10,16 +10,29 @@ from __future__ import annotations
 import pytest
 
 from fisseq_embeddings_pipeline.config.experiments import (
-    CELL_IMAGES_FIELDS,
+    REMOVED_EXPERIMENT_FIELDS,
+    REMOVED_PARAMS,
     RENAMED_PARAMS,
-    cell_images_overrides,
     cell_table_overrides,
     hydra_overrides,
     main,
-    parse_size,
     plan_experiments,
     validate_config,
 )
+
+
+def _wells(stem: str, n: int = 1) -> list[dict]:
+    return [
+        {
+            "celltable": f"/data/{stem}/well{i}_grid.cellprofiler_p.cells_full.csv",
+            "celldataset": f"/data/{stem}/well{i}_cell_crops_p_224",
+        }
+        for i in range(1, n + 1)
+    ]
+
+
+def _entry(stem: str = "expt1", **fields) -> dict:
+    return {"batch_stem": stem, "wells": _wells(stem), **fields}
 
 
 def _config(**overrides):
@@ -35,7 +48,7 @@ def _config(**overrides):
     config = {
         "pipeline_dir": "/data/run1",
         "cell_dino_checkpoint": "/weights/ckpt.pth",
-        "experiments": [{"batch_stem": "expt1", "starcall_workflow_dir": "/data/e1"}],
+        "experiments": [_entry()],
         "feature_select_types": ["mean", "median", "MAD", "std", "KS", "QQ", "AUROC"],
         "feature_select_types_cp_features": ["median"],
         "feature_select_passthrough_types": [],
@@ -160,17 +173,28 @@ def test_unset_removed_global_params_dont_warn(caplog):
     assert "fisseqborn-global" not in caplog.text
 
 
-def test_removed_grid_size_warns_and_routes_nowhere(caplog):
-    """The tile grid is starcall's sequencing_grid_size: an entry's grid_size
-    is ignored with a warning, not passed to any stage."""
-    config = _config()
-    config["experiments"][0]["grid_size"] = 5
+@pytest.mark.parametrize("key", sorted(REMOVED_EXPERIMENT_FIELDS))
+def test_removed_experiment_fields_warn_and_route_nowhere(key, caplog):
+    """The starcall run's fields: an older params.yaml still runs, with a
+    warning per field, which no stage sees."""
+    config = _config(experiments=[_entry(**{key: "/x"})])
     with caplog.at_level("WARNING"):
         (plan,) = plan_experiments(config)
-    assert "experiments[0].grid_size is ignored" in caplog.text
-    assert "sequencing_grid_size" in caplog.text
-    assert "grid_size" not in plan["cell_images_args"]
-    assert "grid_size" not in plan["cell_table_args"]
+    assert f"experiments[0].{key} is ignored" in caplog.text
+    assert key not in plan["cell_table_args"]
+
+
+@pytest.mark.parametrize("key", sorted(REMOVED_PARAMS))
+def test_removed_params_warn(key, caplog):
+    with caplog.at_level("WARNING"):
+        validate_config(_config(**{key: "x"}))
+    assert f"{key} is ignored" in caplog.text
+
+
+def test_unset_removed_params_dont_warn(caplog):
+    with caplog.at_level("WARNING"):
+        validate_config(_config(**dict.fromkeys(REMOVED_PARAMS)))
+    assert "is ignored" not in caplog.text
 
 
 def test_bootstrap_reps_from_cli_string_is_accepted():
@@ -291,169 +315,142 @@ def test_missing_or_blank_batch_stem_raises(batch_stem):
 
 def test_non_boolean_cp_features_raises():
     with pytest.raises(ValueError, match="cp_features must be a boolean"):
-        validate_config(
-            _config(experiments=[{"batch_stem": "expt1", "cp_features": "yes"}])
-        )
+        validate_config(_config(experiments=[_entry(cp_features="yes")]))
 
 
 def test_duplicate_batch_stems_raise():
     with pytest.raises(ValueError, match="duplicate batch_stem value\\(s\\): expt1"):
-        validate_config(
-            _config(experiments=[{"batch_stem": "expt1"}, {"batch_stem": "expt1"}])
-        )
+        validate_config(_config(experiments=[_entry(), _entry()]))
+
+
+def test_unknown_entry_field_raises():
+    with pytest.raises(
+        ValueError, match=r"experiments\[0\] has unknown field\(s\): welz"
+    ):
+        validate_config(_config(experiments=[_entry(welz=[])]))
+
+
+# ── wells ──────────────────────────────────────────────────────────────────
+
+
+@pytest.mark.parametrize("wells", [None, [], {"celltable": "t", "celldataset": "d"}])
+def test_wells_must_be_a_non_empty_list(wells):
+    entry = {"batch_stem": "expt1"} if wells is None else _entry(wells=wells)
+    with pytest.raises(
+        ValueError, match=r"experiments\[0\]\.wells must be a non-empty list"
+    ):
+        validate_config(_config(experiments=[entry]))
+
+
+def test_old_style_well_names_raise_with_the_new_form():
+    """wells used to name starcall's wells; now each is a celltable and a
+    celldataset."""
+    with pytest.raises(ValueError, match="no longer names starcall wells") as err:
+        validate_config(_config(experiments=[_entry(wells=["well1", "well2"])]))
+    assert "celldataset:" in str(err.value)
+
+
+@pytest.mark.parametrize(
+    "well",
+    [
+        {"celltable": "/t.csv"},
+        {"celltable": "/t.csv", "celldataset": "/d", "well": "well1"},
+        {"cell_table": "/t.csv", "celldataset": "/d"},
+    ],
+)
+def test_each_well_has_exactly_a_celltable_and_a_celldataset(well):
+    with pytest.raises(
+        ValueError, match="exactly the fields celltable and celldataset"
+    ):
+        validate_config(_config(experiments=[_entry(wells=[well])]))
+
+
+@pytest.mark.parametrize("path", ["", "  ", None, 3])
+def test_well_paths_must_be_non_empty(path):
+    well = {"celltable": "/t.csv", "celldataset": path}
+    with pytest.raises(
+        ValueError, match=r"wells\[0\]\.celldataset must be a non-empty path"
+    ):
+        validate_config(_config(experiments=[_entry(wells=[well])]))
+
+
+def test_a_path_given_twice_in_an_experiment_raises():
+    wells = _wells("expt1", 2)
+    wells[1]["celldataset"] = wells[0]["celldataset"]
+    with pytest.raises(ValueError, match=r"wells\[1\]\.celldataset .* is already"):
+        validate_config(_config(experiments=[_entry(wells=wells)]))
+
+
+def test_wells_are_checked_per_experiment():
+    """Two experiments each with a well1: fine, each checks only its own paths."""
+    validate_config(_config(experiments=[_entry("a"), _entry("b")]))
 
 
 # ── routing ────────────────────────────────────────────────────────────────
 
 
-def test_cell_images_overrides_keeps_only_starcall_facing_keys():
-    entry = {
-        "batch_stem": "expt1",
-        "starcall_workflow_dir": "/data/e1",
-        "wells": ["w1"],
-        "barcode_col_name": "bc",  # names a reads-table column: starcall-facing
-        "some_other_key": 1,
-    }
-    overrides = cell_images_overrides(entry, {})
-    assert overrides == {
-        "starcall_workflow_dir": "/data/e1",
-        "wells": ["w1"],
-        "barcode_col_name": "bc",
-    }
-    assert set(overrides) <= CELL_IMAGES_FIELDS
-
-
-def test_cell_table_overrides_drops_starcall_and_non_stage_keys():
-    entry = {
-        "batch_stem": "expt1",
+def test_cell_table_overrides_carry_cp_features_and_the_table_fields():
+    entry = _entry(
+        cp_features=True,
+        barcode_col_name="bc",
+        wt_label="silent",
+        feature_pattern=r"^Cells_\w+$",
+    )
+    assert cell_table_overrides(entry) == {
         "cp_features": True,
-        "starcall_workflow_dir": "/data/e1",
-        "wells": ["w1"],
-        "window": 180,
         "barcode_col_name": "bc",
-        "aa_changes_col_name": "aa",
-        "edit_distance_col_name": "ed",
+        "feature_pattern": r"^Cells_\w+$",
         "wt_label": "silent",
-        "some_other_key": 1,
     }
-    assert cell_table_overrides(entry) == {"some_other_key": 1}
-    assert cell_images_overrides(entry, {})["wt_label"] == "silent"
+    assert cell_table_overrides(_entry()) == {"cp_features": False}
 
 
-def test_shard_max_size_routes_to_cell_images_in_bytes():
-    """shard_max_size names each well's shard directory, like window; it
-    reaches BUILD_CELL_IMAGES as shard_max_bytes."""
-    assert cell_images_overrides({"batch_stem": "e"}, {"shard_max_size": "1GB"}) == {
-        "shard_max_bytes": 1_000_000_000
-    }
-    entry = {"batch_stem": "expt1", "shard_max_size": "512MiB"}
-    assert (
-        cell_images_overrides(entry, {"shard_max_size": "1GB"})["shard_max_bytes"]
-        == 512 * 1024**2
-    )
-    assert "shard_max_bytes" not in cell_images_overrides(
-        {"batch_stem": "e"}, {"shard_max_size": None}
-    )
-    assert "shard_max_size" not in cell_table_overrides(entry)
+@pytest.mark.parametrize("key", ["barcode_col_name", "wt_label", "feature_pattern"])
+@pytest.mark.parametrize("value", ["", 3])
+def test_cell_table_fields_must_be_non_empty_strings(key, value):
+    with pytest.raises(
+        ValueError, match=f"experiments\\[0\\]\\.{key} must be a non-empty string"
+    ):
+        validate_config(_config(experiments=[_entry(**{key: value})]))
 
 
-def test_an_entrys_null_shard_max_size_overrides_the_global_one():
-    """null on an entry: that experiment gets one shard per well."""
-    entry = {"batch_stem": "e", "shard_max_size": None}
-    overrides = cell_images_overrides(entry, {"shard_max_size": "1GB"})
-    assert overrides["shard_max_bytes"] is None
-    assert hydra_overrides(overrides) == "shard_max_bytes=null"
-
-
-def test_window_routes_to_cell_images():
-    """window names each tile's shard target, so BUILD_CELL_IMAGES gets it
-    -- with the global default as a fallback."""
-    assert cell_images_overrides({"batch_stem": "e"}, {"window": 224})["window"] == 224
-    entry = {"batch_stem": "expt1", "window": 180}
-    assert cell_images_overrides(entry, {"window": 224})["window"] == 180
-    assert "window" not in cell_table_overrides(entry)
-
-
-# ── global fallbacks ───────────────────────────────────────────────────────
-
-
-def test_global_defaults_fill_unset_keys():
-    config = {"window": 224, "cellprofiler_pipeline": "pipe", "cellprofiler_cycle": ""}
-    overrides = cell_images_overrides({"batch_stem": "expt1"}, config)
-    assert overrides == {
-        "window": 224,
-        "cellprofiler_pipeline": "pipe",
-        "cellprofiler_cycle": "",
-    }
-
-
-def test_entry_value_wins_over_global_default():
-    config = {"window": 224, "cellprofiler_pipeline": "global_pipe"}
-    entry = {"batch_stem": "expt1", "window": 180, "cellprofiler_cycle": "3"}
-    overrides = cell_images_overrides(entry, {**config, "cellprofiler_cycle": ""})
-    assert overrides["window"] == 180
-    assert overrides["cellprofiler_cycle"] == "3"
-    assert overrides["cellprofiler_pipeline"] == "global_pipe"
-
-
-def test_null_global_default_is_not_filled_in():
-    # params.yaml ships cellprofiler_pipeline: null -- a null must not become
-    # the literal string "None" in a Hydra override.
-    overrides = cell_images_overrides(
-        {"batch_stem": "e"}, {"cellprofiler_pipeline": None}
-    )
-    assert "cellprofiler_pipeline" not in overrides
+def test_a_null_feature_pattern_is_the_default():
+    validate_config(_config(experiments=[_entry(feature_pattern=None)]))
 
 
 # ── hydra_overrides ────────────────────────────────────────────────────────
 
 
+def test_hydra_overrides_quotes_strings_for_hydra_and_the_shell():
+    """A string stays a string (``null``, a number) and a regex keeps its
+    characters, through the shell and Hydra's parser alike."""
+    import shlex
+
+    from hydra.core.override_parser.overrides_parser import OverridesParser
+
+    values = {
+        "feature_pattern": r"^(Mean_)?Cells_\d+_(a|b)$",
+        "wt_label": "null",
+        "barcode_col_name": "it's",
+        "aa_changes_col_name": "trailing\\",
+    }
+    parser = OverridesParser.create()
+    tokens = shlex.split(hydra_overrides(values))
+    assert {o.key_or_group: o.value() for o in parser.parse_overrides(tokens)} == values
+
+
 def test_hydra_overrides_renders_scalars_and_lists():
-    rendered = hydra_overrides({"window": 224, "wells": ["w1", "w2"]})
-    assert rendered == "window=224 'wells=[w1,w2]'"
+    assert hydra_overrides({"n": 224, "wells": ["w1", "w2"]}) == "n=224 'wells=[w1,w2]'"
 
 
 def test_hydra_overrides_lowercases_booleans():
     # Hydra/YAML spell these lowercase; Python's str(True) does not.
-    assert hydra_overrides({"use_corrected": True}) == "use_corrected=true"
-    assert hydra_overrides({"use_corrected": False}) == "use_corrected=false"
+    assert hydra_overrides({"cp_features": True}) == "cp_features=true"
+    assert hydra_overrides({"cp_features": False}) == "cp_features=false"
 
 
 def test_hydra_overrides_empty_mapping_is_empty_string():
     assert hydra_overrides({}) == ""
-
-
-# ── starcall_profile ───────────────────────────────────────────────────────
-
-
-def test_starcall_profile_requires_job_image():
-    with pytest.raises(ValueError, match="starcall_job_image is required"):
-        validate_config(_config(starcall_profile="/profiles/sge"))
-    validate_config(
-        _config(starcall_profile="/profiles/sge", starcall_job_image="/imgs/p.sif")
-    )
-
-
-@pytest.mark.parametrize("retries", [None, 0, 3, "2"])
-def test_starcall_retries_accepts_null_or_non_negative_int(retries):
-    validate_config(_config(starcall_retries=retries))
-
-
-@pytest.mark.parametrize("retries", [-1, 1.5, "-1", "two", True])
-def test_starcall_retries_rejects_anything_else(retries):
-    with pytest.raises(ValueError, match="starcall_retries must be"):
-        validate_config(_config(starcall_retries=retries))
-
-
-@pytest.mark.parametrize("forks", [None, 1, 8, "2"])
-def test_build_cell_images_max_forks_accepts_null_or_positive_int(forks):
-    validate_config(_config(build_cell_images_max_forks=forks))
-
-
-@pytest.mark.parametrize("forks", [0, -1, 1.5, "0", "-1", "two", True])
-def test_build_cell_images_max_forks_rejects_anything_else(forks):
-    with pytest.raises(ValueError, match="build_cell_images_max_forks must be"):
-        validate_config(_config(build_cell_images_max_forks=forks))
 
 
 @pytest.mark.parametrize("mode", ["link", "copy"])
@@ -467,89 +464,19 @@ def test_publish_mode_rejects_anything_else(mode):
         validate_config(_config(publish_mode=mode))
 
 
-@pytest.mark.parametrize(
-    ("value", "expected"),
-    [
-        (None, None),
-        ("null", None),
-        ("", None),
-        (1, 1),
-        (2000, 2000),
-        ("2000", 2000),
-        ("1GB", 1_000_000_000),
-        ("1 gb", 1_000_000_000),
-        ("500MB", 500_000_000),
-        ("1.5GB", 1_500_000_000),
-        ("512MiB", 512 * 1024**2),
-        ("1GiB", 1024**3),
-        ("10KB", 10_000),
-        ("64B", 64),
-    ],
-)
-def test_parse_size(value, expected):
-    assert parse_size(value) == expected
-
-
-@pytest.mark.parametrize("value", [0, -5, "0GB", 1.5, "big", "1GBs", "1 G", True, [1]])
-def test_parse_size_rejects_anything_else(value):
-    with pytest.raises(ValueError, match="shard_max_size must be"):
-        parse_size(value, "shard_max_size")
-
-
-@pytest.mark.parametrize("value", [None, "1GB", 2000])
-def test_shard_max_size_accepts_null_or_a_size(value):
-    validate_config(_config(shard_max_size=value))
-
-
-def test_shard_max_size_is_checked_globally():
-    with pytest.raises(ValueError, match="shard_max_size must be"):
-        validate_config(_config(shard_max_size="huge"))
-
-
-def test_shard_max_size_is_checked_per_experiment_too():
-    config = _config()
-    config["experiments"][0]["shard_max_size"] = 0
-    with pytest.raises(ValueError, match=r"experiments\[0\]\.shard_max_size must be"):
-        validate_config(config)
-
-
-def test_removed_shard_size_warns_and_routes_nowhere(caplog):
-    """shard_size counted cells; read as bytes it would make tiny shards, so
-    it's ignored (with a warning) rather than renamed."""
-    config = _config(shard_size=2000)
-    config["experiments"][0]["shard_size"] = 500
-    with caplog.at_level("WARNING"):
-        (plan,) = plan_experiments(config)
-    assert "shard_size is ignored" in caplog.text
-    assert "experiments[0].shard_size is ignored" in caplog.text
-    assert "shard_max_size" in caplog.text
-    assert "shard" not in plan["cell_images_args"]
-    assert "shard" not in plan["cell_table_args"]
-
-
-def test_unset_shard_size_doesnt_warn(caplog):
-    with caplog.at_level("WARNING"):
-        validate_config(_config(shard_size=None))
-    assert "shard_size" not in caplog.text
-
-
 # ── plan_experiments / main ────────────────────────────────────────────────
 
 
-def test_plan_experiments_renders_each_stage_override():
+def test_plan_experiments_renders_each_experiment():
     config = _config(
-        window=224,
-        cellprofiler_pipeline="pipe",
         experiments=[
-            {
-                "batch_stem": "expt1",
-                "starcall_workflow_dir": "/data/e1",
-                "sequencing_dir": "/seq/e1",
-                "wells": ["w1", "w2"],
-                "cp_features": True,
-                "barcode_col_name": "bc",
-            },
-            {"batch_stem": "expt2", "starcall_workflow_dir": "/data/e2"},
+            _entry(
+                "expt1",
+                wells=_wells("expt1", 2),
+                cp_features=True,
+                barcode_col_name="bc",
+            ),
+            _entry("expt2"),
         ],
     )
     plans = plan_experiments(config)
@@ -557,15 +484,12 @@ def test_plan_experiments_renders_each_stage_override():
     assert [p["batch_stem"] for p in plans] == ["expt1", "expt2"]
     first = plans[0]
     assert first["cp_features"] is True and plans[1]["cp_features"] is False
-    assert first["starcall_workflow_dir"] == "/data/e1"
-    assert first["bind_paths"] == ["/data/e1", "/seq/e1"]
-    assert "'wells=[w1,w2]'" in first["cell_images_args"]
-    assert "cp_features=true" in first["cell_images_args"]
-    assert "cellprofiler_pipeline=pipe" in first["cell_images_args"]
-    assert "window=224" in first["cell_images_args"]
-    assert "barcode_col_name=bc" in first["cell_images_args"]
-    assert first["cell_table_args"] == ""
-    assert plans[1]["cell_table_args"] == ""
+    assert first["wells"] == _wells("expt1", 2)
+    assert first["cell_table_args"] == hydra_overrides(
+        {"cp_features": True, "barcode_col_name": "bc"}
+    )
+    assert plans[1]["cell_table_args"] == "cp_features=false"
+    assert set(first) == {"batch_stem", "cp_features", "wells", "cell_table_args"}
 
 
 def test_main_writes_plans_and_reports_validation_errors(tmp_path, capsys):

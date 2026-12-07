@@ -15,174 +15,48 @@ container_image: "fisseq-embeddings-pipeline:latest"
 cell_dino_checkpoint: null
 experiments: []
 
-# ── Per-experiment configs (BUILD_CELL_IMAGES / BUILD_CELL_METADATA / BUILD_CP_FEATURES) ──
-# Each experiment map in `experiments:` below supplies fields for up to
-# three stages:
+# ── Per-experiment configs (BUILD_CELL_TABLE) ───────────────────────────────
+# Each entry of `experiments:` is one experiment: what starcall-workflow wrote
+# for each of its wells, and how to read it.
 #
-# - BUILD_CELL_IMAGES (starcall-workflow-facing, always runs):
-#   starcall_workflow_dir, phenotyping_dir, segmentation_dir,
-#   sequencing_dir, wells, segmentation_type, use_corrected,
-#   window, shard_max_size, sequencing_reads_params, and the reads tables'
-#   genotype column names barcode_col_name/aa_changes_col_name/
-#   edit_distance_col_name (default upBarcode/aaChanges/editDistance),
-#   which it renames to meta_barcode/meta_aa_changes/meta_edit_distance in
-#   both cell_table.parquet and every shard's meta.json, and wt_label
-#   (default WT), the aa-changes value of the experiment's wildtype cells
-#   (e.g. silent), which it relabels WT there. Changing one
-#   doesn't recut shards that already exist (snakemake reruns on mtime,
-#   not params). This is the ONLY stage that touches
-#   starcall-workflow's tree or invokes Snakemake -- see
-#   docs/embeddings-pipeline/architecture.md's Data contracts section. `starcall_workflow_dir`
-#   is per-experiment (not a shared global path) since Snakemake keeps
-#   invocation-scoped lock/log state in its own working directory --
-#   nothing requires it to be named "starcall-workflow" or nested under a
-#   separate per-experiment folder of its own: it can just BE your
-#   experiment's root directory (e.g. `starcall_workflow_dir:
-#   /data/experiment1`, not `/data/experiment1/starcall-workflow`) --
-#   `phenotyping_dir`/`segmentation_dir`/`sequencing_dir` default under
-#   whatever you point it at. It supplies only that experiment's
-#   config.yaml and data trees, not starcall's code: the nested run
-#   executes snakemake/Snakefile, which includes the starcall-workflow
-#   commit the image is built at (docs/embeddings-pipeline/architecture.md decision 24), so
-#   no starcall checkout needs to live in it.
-#   `phenotyping_dir`/`segmentation_dir`/`sequencing_dir` are all OPTIONAL
-#   -- each is auto-resolved when omitted: if `starcall_workflow_dir` has
-#   its own `config.yaml` (or `default-config.yaml`), that project's own
-#   value for the key is used (reading the actual config that governs
-#   where Snakemake writes/reads these trees -- correct even if a project
-#   remaps them to nonstandard names); otherwise it falls back to a
-#   subdirectory of `starcall_workflow_dir` (`phenotyping`/`segmentation`/
-#   `sequencing`), matching starcall-workflow's own documented default.
-#   Set one explicitly only when that tree isn't colocated under
-#   `starcall_workflow_dir` at all for your lab (e.g. `sequencing_dir` on
-#   separate storage) -- an explicit value always wins over both. See
-#   docs/embeddings-pipeline/architecture.md and the example below.
-# - CellMetadataConfig (BUILD_CELL_METADATA) and CpFeaturesConfig
-#   (BUILD_CP_FEATURES, only for `cp_features: true` entries): no
-#   per-experiment fields of their own besides batch_stem. Their input is
-#   injected automatically from BUILD_CELL_IMAGES' own output -- never set
-#   it yourself.
+# - batch_stem (required): the experiment's name, unique across the list.
+# - wells (required): one entry per well, each with both of
+#     celltable:   the well's CellProfiler cell table,
+#                  {well}_grid.cellprofiler_{pipeline}.cells_full.csv
+#     celldataset: the well's cell dataset, the directory of WebDataset shards
+#                  starcall's make_cell_webdataset writes,
+#                  {well}_cell_crops_{pipeline}_{crop_size}/
+#   The well's name is read from the cell dataset's samples. Each sample's
+#   `table_row` is its cell's row in the cell table: that row is the cell's
+#   meta_cell_index. The dataset's crop size must equal cell_dino_crop_size
+#   below.
+# - cp_features (default false): also run this experiment through the
+#   CellProfiler-feature track (BUILD_CP_FEATURES onward; see
+#   docs/embeddings-pipeline/architecture.md).
+# - feature_pattern (default: every CellProfiler feature column): a regex
+#   picking the cell table's columns the CellProfiler track reads, as in
+#   fisseq-data-pipeline.
+# - barcode_col_name / aa_changes_col_name / edit_distance_col_name (default
+#   upBarcode / aaChanges / editDistance): the cell table's genotype columns,
+#   renamed to meta_barcode / meta_aa_changes / meta_edit_distance.
+# - wt_label (default WT): the aa-changes value of the experiment's wildtype
+#   cells (e.g. silent), relabelled WT.
 #
-# `batch_stem` is required on every map (there's no filename to derive it
-# from), must be unique across the list, and any field a map omits falls
-# back to the matching global default in "Shared per-experiment defaults"
-# below (`window`, `cellprofiler_pipeline`, `cellprofiler_cycle`), or
-# failing that, the relevant stage's own Hydra default (or raises an error
-# if that field has none, e.g. starcall_workflow_dir).
-#
-# `wells` is optional -- when omitted, it's starcall-workflow's own: the
-# project config's `wells` (or the wells it detects from its input tree).
-# There's no grid setting here: the tile grid is always the project
-# config's `sequencing_grid_size` (the grid each tile's reads table is
-# at), and every tile of it is requested from starcall, whether or not it
-# exists yet. A `grid_size` on an entry is ignored with a warning.
-#
-# `sequencing_reads_params` (default "") is the `{params}` wildcard
-# component of starcall-workflow's `{segmentation_type}_reads{params}.csv`
-# output filename -- almost always empty; set it explicitly only if your
-# starcall-workflow config uses a non-empty value there (verify against a
-# real run -- see docs/embeddings-pipeline/architecture.md's flagged risks).
-#
-# Set `cp_features: true` on an entry to also run that experiment through
-# the CellProfiler-feature track (see docs/embeddings-pipeline/architecture.md):
-# BUILD_CP_FEATURES onward, and BUILD_CELL_IMAGES additionally forces +
-# folds in that experiment's CellProfiler CSV. `cellprofiler_pipeline`/
-# `cellprofiler_cycle` can be set directly on a `cp_features: true` entry
-# to override this experiment's CellProfiler filename components, falling
-# back to the global defaults below when omitted. Omit `cp_features` (or
-# leave it `false`) for a cellDINO-only experiment -- the default, so
-# existing runs work unchanged.
-#
-# The empty list below is deliberate -- every real run supplies its own
-# `experiments:` list by editing this file (or a full copy of it, passed as
-# a different --configfile; there's no "just point at a directory of
-# per-experiment files" shortcut).
+# The empty list above is deliberate: every run supplies its own.
 #
 # experiments:
 #   - batch_stem: experiment1
-#     starcall_workflow_dir: /data/experiment1   # IS this experiment's root -- no separate folder needed
-#     # phenotyping_dir/segmentation_dir/sequencing_dir omitted -- default
-#     # to /data/experiment1/{phenotyping,segmentation,sequencing}
-#     wells: [well1, well2]
-#     # window omitted -- falls back to the global `window` default below
-#     cp_features: true            # also run the CellProfiler-feature track for this experiment
-#     # cellprofiler_pipeline/cellprofiler_cycle omitted -- fall back to
-#     # the global defaults below
+#     cp_features: true
+#     wells:
+#       - celltable: /data/experiment1/output/well1_grid.cellprofiler_111925.cells_full.csv
+#         celldataset: /data/experiment1/output/well1_cell_crops_111925_224
+#       - celltable: /data/experiment1/output/well2_grid.cellprofiler_111925.cells_full.csv
+#         celldataset: /data/experiment1/output/well2_cell_crops_111925_224
 #   - batch_stem: experiment2
-#     starcall_workflow_dir: /data/experiment2
-#     # sequencing data lives on separate storage for this experiment --
-#     # phenotyping_dir/segmentation_dir still default under
-#     # starcall_workflow_dir, only sequencing_dir is overridden
-#     sequencing_dir: /mnt/sequencer-storage/experiment2/sequencing
-#     wells: [well3]
-#     window: 180                  # per-experiment override of the global default
-#     # cp_features omitted -- cellDINO-only for this experiment
-
-# ── Shared per-experiment defaults (window / shard_max_size / cellprofiler_pipeline / cellprofiler_cycle) ──
-# `window` (BUILD_CELL_IMAGES: the crop size each tile's shard is cut at),
-# `shard_max_size` (BUILD_CELL_IMAGES: a WebDataset shard's size on disk) and
-# `cellprofiler_pipeline`/`cellprofiler_cycle` (CpFeaturesConfig-facing,
-# consumed by BUILD_CELL_IMAGES) are logically per-experiment fields (see
-# "Per-experiment configs" above), but in practice are almost always the
-# same value across every experiment in a run -- one crop size per
-# Cell-DINO checkpoint, one CellProfiler pipeline per run. Set the shared
-# value once here; `config/experiments.py` fills it in for any `experiments:` entry
-# that doesn't set its own value for that key, and an entry that *does* set
-# its own value always wins over the global default here.
-window: 224                    # crop size in pixels -- must match cell_dino_crop_size below
-# Each well is its own WebDataset (cell_images/<batch>/shards/<well>/), packed
-# into gzipped shards of about shard_max_size on disk: 500MB/1GB (powers of 1000),
-# 512MiB/1GiB (powers of 1024), or an integer number of bytes; null = one shard per
-# well. A shard closes after the cell that takes it past the size, so it can run over
-# by one cell. 1GB is WebDataset's own ShardWriter default (ImageNet WebDatasets use
-# ~100MB-1GB). Changing it repacks every well's shards on the next run. (It replaces
-# shard_size, a cell count, which is now ignored with a warning.)
-shard_max_size: 1GB
-cellprofiler_pipeline: null    # the CellProfiler .cppipe pipeline's basename -- required (here, or per `cp_features: true` entry) once any experiment sets cp_features: true
-cellprofiler_cycle: ""         # "" (no cycle) unless starcall-workflow ran cellprofiler per-cycle
-
-
-# ── Nested starcall run (BUILD_CELL_IMAGES) ──────────────────────────────────
-# BUILD_CELL_IMAGES runs starcall-workflow's own Snakefile as a nested
-# snakemake (7.32, in the image's ops env). By default every starcall rule
-# runs inside that one task:
-snakemake_cores: 4             # the nested run's --cores in local mode (no starcall_profile)
-starcall_retries: null         # the nested run's --retries: rerun a failed starcall job this many more times,
-                               # each attempt with double the last mem_mb; null = the profile's `retries:`, else none
-build_cell_images_max_forks: null  # most BUILD_CELL_IMAGES tasks (experiments) running at once; null = no cap
-#
-# To fan starcall's rules out across your cluster instead, point
-# starcall_profile at a snakemake 7 profile directory saying how to submit
-# jobs (`cluster:`, `cluster-cancel:`, `jobs:`, resources...). It lives
-# outside this repo -- nothing scheduler-specific does. Each submitted job
-# lands on a bare node but has to run inside the pipeline image (starcall's
-# rule bodies execute in the ops env's interpreter), so BUILD_CELL_IMAGES
-# also passes a --jobscript that re-enters starcall_job_image there. See
-# docs/embeddings-pipeline/nextflow.md.
-starcall_profile: null         # path to a snakemake 7 profile dir; null = local mode
-starcall_job_image: null       # a .sif of container_image on storage every node can read -- required with starcall_profile
-starcall_container_bin: apptainer  # what a child job re-enters the image with; some nodes only ship `singularity`
-# Extra host paths every child job binds, on top of the ones BUILD_CELL_IMAGES
-# derives (the data dirs, starcall_workflow_dir, the snakemake cache, each
-# also at its symlink-resolved path). Use it for data a starcall config
-# reaches through a symlink elsewhere, e.g. the same broad shared-storage
-# root your site config binds for the outer tasks.
-starcall_job_binds: []
-#
-# Where BUILD_CELL_IMAGES points $XDG_CACHE_HOME (and $HOME) for the nested
-# run. Snakemake mkdir's $XDG_CACHE_HOME/snakemake while constructing its
-# Workflow object -- before any rule runs, with no flag to move it -- and
-# under Apptainer $HOME is often a read-only cluster home ("OSError: [Errno
-# 30] Read-only file system"). null resolves to
-# <pipeline_dir>/.snakemake_cache, which is writable and persists across
-# runs. It's bind-mounted into BUILD_CELL_IMAGES' container automatically.
-snakemake_cache_dir: null
-# Request a GPU for the nested starcall run -- its segmentation rules run
-# stardist/cellpose/tensorflow out of the ops env. Adds --nv/--gpus to
-# BUILD_CELL_IMAGES' container, and --nv to every child job in cluster
-# mode. Apptainer only warns on a GPU-less node; Docker's --gpus fails
-# outright there, so set this false on a GPU-less Docker host.
-starcall_gpu: true
+#     wt_label: silent
+#     wells:
+#       - celltable: /data/experiment2/output/well1_grid.cellprofiler_111925.cells_full.csv
+#         celldataset: /data/experiment2/output/well1_cell_crops_111925_224
 
 # ── Stopping early ───────────────────────────────────────────────────────────
 # true = stop after EMBED_CELLS: no QC-dependent cellDINO stages, no
@@ -234,7 +108,7 @@ qc_downsample_classes: ["Synonymous", "Single Missense"]
 # is gitignored.
 cell_dino_arch: "vit_large"
 cell_dino_patch_size: 16
-cell_dino_crop_size: 224        # must match the per-experiment `window` the shards are cut at
+cell_dino_crop_size: 224        # must match the crop size the cell datasets are cut at
 cell_dino_channels: [0, 1, 2, 3]                          # which crop channel indices to embed, in order
 cell_dino_apply_mask: true    # apply the shared per-cell mask to EVERY selected channel (one mask per cell, no channel axis)
 cell_dino_channel_pool: "mean"  # mean | max | cls_concat

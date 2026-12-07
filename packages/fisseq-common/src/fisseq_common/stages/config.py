@@ -33,12 +33,11 @@ from fisseq_common.utils.log import setup_logging
 #: default of every ``join_keys`` field.
 DATA_JOIN_KEYS: tuple[str, ...] = (META_CELL_INDEX_COL, META_VARIANT_TAG_COL)
 
-#: The embeddings pipeline's cell identity: ``meta_cell_index`` is the cell's index within its
-#: tile, unique only together with the batch, well and tile.
+#: The embeddings pipeline's cell identity: ``meta_cell_index`` is the cell's row in its well's
+#: cell table, unique only together with the batch and well.
 EMBEDDINGS_JOIN_KEYS: tuple[str, ...] = (
     "meta_batch",
     "meta_well",
-    "meta_tile",
     META_CELL_INDEX_COL,
 )
 

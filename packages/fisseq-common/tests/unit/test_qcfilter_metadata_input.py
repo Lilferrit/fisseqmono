@@ -361,7 +361,7 @@ class TestSelectVariants:
 
 
 def test_run_qc_filter_keeps_existing_cell_index(tmp_path):
-    """Sorting on a cell index the input already has (the embeddings pipeline's per-tile
+    """Sorting on a cell index the input already has (the embeddings pipeline's per-well
     index) doesn't reassign it; only assign_cell_index does, for the data pipeline's raw
     cells, which have none."""
     from fisseq_common.stages.qcfilter import run_qc_filter

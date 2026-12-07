@@ -222,7 +222,7 @@ class EmbeddingsPipelineLayout(PipelineLayout):
         self.track = track
         suffix = "" if track == "embeddings" else "_cp_features"
         self.stage_dirs = {
-            "cell_images": "cell_images",
+            "cell_table": "cell_table",
             "cell_metadata": "cell_metadata",
             "qc_filter": "qc_filter",
             "features": track,
@@ -245,18 +245,9 @@ class EmbeddingsPipelineLayout(PipelineLayout):
         return self.track == "embeddings"
 
     def cell_table(self, batch: str) -> str:
-        """BUILD_CELL_IMAGES' cell table."""
-        return f"cell_images/{batch}/cell_table.parquet"
-
-    def shard_dir(self, batch: str) -> str:
-        """BUILD_CELL_IMAGES' WebDataset shards: one directory per well
-        (:meth:`well_shard_dir`)."""
-        return f"cell_images/{batch}/shards"
-
-    def well_shard_dir(self, batch: str, well: str) -> str:
-        """One well's WebDataset (``well_{n}_shard_{k:06}.tar.gz``), which
-        EMBED_CELLS embeds in its own task."""
-        return f"{self.shard_dir(batch)}/{well}"
+        """BUILD_CELL_TABLE's cell table: every well's cells, read from starcall's cell
+        table CSVs. The cells' crops stay in starcall's cell datasets."""
+        return f"cell_table/{batch}/cell_table.parquet"
 
     def metadata(self, batch: str) -> str:
         """BUILD_CELL_METADATA's per-cell ``meta_*`` table (QC_FILTER's input)."""
@@ -273,6 +264,8 @@ class EmbeddingsPipelineLayout(PipelineLayout):
 _MARKERS = {
     "data": {"input"},
     "embeddings": {
+        "cell_table",
+        # Runs from before BUILD_CELL_TABLE, whose cell table was under cell_images/.
         "cell_images",
         "cell_metadata",
         "embeddings",

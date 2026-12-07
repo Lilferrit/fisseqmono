@@ -53,7 +53,6 @@ jobs:
           version: "latest-stable"
       - name: Install the package alone
         run: uv sync --frozen --exact --package ${{ inputs.package }} --group dev
-      # -profile local: no image needed. The embeddings pipeline's containerized
-      # real-starcall tests only run with --container, which this doesn't pass.
+      # -profile local: no image needed.
       - name: Integration tests
         run: uv run --frozen --exact --package ${{ inputs.package }} --group dev pytest packages/${{ inputs.package }}/tests/integration

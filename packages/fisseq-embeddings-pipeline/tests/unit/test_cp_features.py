@@ -1,12 +1,11 @@
 """Tests for BUILD_CP_FEATURES.
 
 Covers build_cp_features() -- a flat read + column-select against
-BUILD_CELL_IMAGES' cell_table.parquet (its meta_* columns plus meta_batch,
+BUILD_CELL_TABLE's cell_table.parquet (its meta_* columns plus meta_batch,
 and every CellProfiler column), empty-table handling, and the Hydra
-main() CLI end-to-end. No tile/image/CSV handling at this layer any more --
-that all now lives in BUILD_CELL_IMAGES
-(src/fisseq_embeddings_pipeline/build_cell_images_table.py), covered by
-tests/unit/test_build_cell_images_table.py.
+main() CLI end-to-end. No CSV handling at this layer: that's BUILD_CELL_TABLE
+(src/fisseq_embeddings_pipeline/build_cell_table.py), covered by
+tests/unit/test_build_cell_table.py.
 """
 
 from __future__ import annotations
@@ -33,36 +32,34 @@ from fisseq_embeddings_pipeline.cp_features import (
 # ---------------------------------------------------------------------------
 
 
-def _cfg(cell_images_dir: Path, **overrides) -> CpFeaturesConfig:
+def _cfg(cell_table_dir: Path, **overrides) -> CpFeaturesConfig:
     defaults = dict(
         output_dir="/tmp/out",
-        cell_images_dir=str(cell_images_dir),
+        cell_table=str(cell_table_dir / "cell_table.parquet"),
         batch_stem="test_batch",
     )
     defaults.update(overrides)
     return CpFeaturesConfig(**defaults)
 
 
-def _write_cell_table(cell_images_dir: Path, rows: list[dict]) -> None:
-    cell_images_dir.mkdir(parents=True, exist_ok=True)
-    pl.DataFrame(rows).write_parquet(cell_images_dir / "cell_table.parquet")
+def _write_cell_table(cell_table_dir: Path, rows: list[dict]) -> None:
+    cell_table_dir.mkdir(parents=True, exist_ok=True)
+    pl.DataFrame(rows).write_parquet(cell_table_dir / "cell_table.parquet")
 
 
 def _row(
     well: str,
-    tile: str,
-    tile_cell_index: int,
+    cell_index: int,
     barcode: str,
     aa_changes: str,
     edit_distance: int,
     **cp_features,
 ) -> dict:
-    """One row of BUILD_CELL_IMAGES' cell_table.parquet: its meta_*
+    """One row of BUILD_CELL_TABLE's cell_table.parquet: its meta_*
     columns, then CellProfiler columns under their own names."""
     row = {
         "meta_well": well,
-        "meta_tile": tile,
-        "meta_cell_index": tile_cell_index,
+        "meta_cell_index": cell_index,
         "meta_barcode": barcode,
         "meta_aa_changes": aa_changes,
         "meta_edit_distance": edit_distance,
@@ -81,9 +78,9 @@ def test_build_cp_features_selects_and_renames_columns(tmp_path: Path):
     _write_cell_table(
         tmp_path,
         [
-            _row("well1", "tile0x0y", 10, "bcA", "A1A", 0, Cells_AreaShape_Area=100.0),
-            _row("well1", "tile0x0y", 11, "bcB", "A1B", 1, Cells_AreaShape_Area=200.0),
-            _row("well1", "tile0x0y", 12, "bcC", "WT", -1, Cells_AreaShape_Area=300.0),
+            _row("well1", 10, "bcA", "A1A", 0, Cells_AreaShape_Area=100.0),
+            _row("well1", 11, "bcB", "A1B", 1, Cells_AreaShape_Area=200.0),
+            _row("well1", 12, "bcC", "WT", -1, Cells_AreaShape_Area=300.0),
         ],
     )
 
@@ -93,7 +90,6 @@ def test_build_cp_features_selects_and_renames_columns(tmp_path: Path):
     assert result.height == 3
     assert result[META_BATCH_COL].to_list() == ["batchA"] * 3
     assert result["meta_well"].to_list() == ["well1"] * 3
-    assert result["meta_tile"].to_list() == ["tile0x0y"] * 3
     assert result["meta_cell_index"].to_list() == [10, 11, 12]
     assert result[META_BARCODE_COL].to_list() == ["bcA", "bcB", "bcC"]
     assert result["meta_aa_changes"].to_list() == ["A1A", "A1B", "WT"]
@@ -104,13 +100,13 @@ def test_build_cp_features_selects_and_renames_columns(tmp_path: Path):
     assert result.columns[-1] == "Cells_AreaShape_Area"
 
 
-def test_build_cp_features_multiple_tiles_and_wells(tmp_path: Path):
+def test_build_cp_features_multiple_wells(tmp_path: Path):
     _write_cell_table(
         tmp_path,
         [
-            _row("well1", "tile0x0y", 1, "bc1", "A1A", 0, Cells_AreaShape_Area=10.0),
-            _row("well1", "tile0x1y", 2, "bc2", "A1B", 0, Cells_AreaShape_Area=20.0),
-            _row("well2", "tile0x0y", 3, "bc3", "WT", 0, Cells_AreaShape_Area=30.0),
+            _row("well1", 1, "bc1", "A1A", 0, Cells_AreaShape_Area=10.0),
+            _row("well1", 2, "bc2", "A1B", 0, Cells_AreaShape_Area=20.0),
+            _row("well2", 1, "bc3", "WT", 0, Cells_AreaShape_Area=30.0),
         ],
     )
 
@@ -132,7 +128,6 @@ def test_build_cp_features_empty_table_returns_empty_schema(tmp_path: Path):
     assert set(result.columns) == {
         META_BATCH_COL,
         "meta_well",
-        "meta_tile",
         "meta_cell_index",
         META_BARCODE_COL,
         "meta_aa_changes",
@@ -143,7 +138,7 @@ def test_build_cp_features_empty_table_returns_empty_schema(tmp_path: Path):
 def test_build_cp_features_warns_when_no_cp_columns_present(
     tmp_path: Path, caplog
 ) -> None:
-    _write_cell_table(tmp_path, [_row("well1", "tile0x0y", 1, "bc1", "A1A", 0)])
+    _write_cell_table(tmp_path, [_row("well1", 1, "bc1", "A1A", 0)])
 
     cfg = _cfg(tmp_path)
     with caplog.at_level("WARNING"):
@@ -159,13 +154,13 @@ def test_build_cp_features_warns_when_no_cp_columns_present(
 
 
 def test_main_runs_end_to_end_via_cli(tmp_path: Path):
-    cell_images_dir = tmp_path / "cell_images"
+    cell_table_dir = tmp_path / "cell_table"
     output_dir = tmp_path / "out"
     _write_cell_table(
-        cell_images_dir,
+        cell_table_dir,
         [
-            _row("well1", "tile0x0y", 1, "bc1", "A1A", 0, Cells_AreaShape_Area=1.0),
-            _row("well1", "tile0x0y", 2, "bc2", "A1B", 0, Cells_AreaShape_Area=2.0),
+            _row("well1", 1, "bc1", "A1A", 0, Cells_AreaShape_Area=1.0),
+            _row("well1", 2, "bc2", "A1B", 0, Cells_AreaShape_Area=2.0),
         ],
     )
 
@@ -175,7 +170,7 @@ def test_main_runs_end_to_end_via_cli(tmp_path: Path):
             "-m",
             "fisseq_embeddings_pipeline.cp_features",
             f"output_dir={output_dir}",
-            f"cell_images_dir={cell_images_dir}",
+            f"cell_table={cell_table_dir / 'cell_table.parquet'}",
             "batch_stem=cli_batch",
             "random_seed=0",
         ],

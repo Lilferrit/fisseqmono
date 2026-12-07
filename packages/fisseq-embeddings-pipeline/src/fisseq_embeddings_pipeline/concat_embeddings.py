@@ -4,13 +4,21 @@ Hydra entry point (`python -m fisseq_embeddings_pipeline.concat_embeddings`).
 EMBED_CELLS runs once per well, so a GPU task killed partway loses one
 well rather than the experiment (and ``-resume`` reruns only that well).
 This stage stacks those per-well tables into the experiment's
-``embeddings.parquet``, the table everything downstream reads.
+``embeddings.parquet``, the table everything downstream reads, and joins each
+cell's ``meta_*`` columns on from BUILD_CELL_METADATA's ``metadata.parquet``
+(on ``CELL_KEY_SCHEMA``: batch, well and the cell's row in the well's cell
+table). EMBED_CELLS writes only that key, so every ``meta_*`` value in the
+embeddings comes from the cell table, as QC_FILTER's do.
 
-The wells are stacked in natural order (``well2`` before ``well10``) and
-streamed (``scan_parquet`` -> ``sink_parquet``), so the experiment's table
-never has to fit in memory at once. A well with no cells has no ``emb_*``
-columns (EMBED_CELLS writes just ``CELL_METADATA_SCHEMA`` for it); the
-diagonal concat leaves it no rows to fill.
+The join is inner: an embedded cell with no cell table row, or a cell table row
+starcall cut no crop for, isn't in ``embeddings.parquet``. Both counts are
+logged.
+
+The wells are stacked in natural order (``1`` before ``10``: EMBED_CELLS names
+each table by the well's position in ``wells:``) and streamed (``scan_parquet``
+-> ``sink_parquet``), so the experiment's table never has to fit in memory at
+once. A well with no cells has no ``emb_*`` columns (EMBED_CELLS writes just
+``CELL_KEY_SCHEMA`` for it); the diagonal concat leaves it no rows to fill.
 """
 
 import dataclasses
@@ -28,7 +36,7 @@ from polars import selectors as cs
 from fisseq_common.utils.log import setup_logging
 
 from .config import AppConfig
-from .utils.cell_table import CELL_METADATA_SCHEMA
+from .utils.cell_table import CELL_KEY_SCHEMA, CELL_METADATA_SCHEMA
 
 
 @dataclasses.dataclass
@@ -46,17 +54,21 @@ class ConcatEmbeddingsConfig(AppConfig):
         Directory holding one experiment's per-well EMBED_CELLS tables
         (``*.parquet``, e.g. ``embeddings_well1.parquet``); every one is
         stacked.
+    metadata : str
+        The experiment's ``metadata.parquet`` (BUILD_CELL_METADATA), whose
+        ``meta_*`` columns are joined on.
     output : str
         Output parquet filename (relative to ``output_dir``). Defaults to
         ``"embeddings.parquet"``.
     """
 
     inputs_dir: str = MISSING
+    metadata: str = MISSING
     output: str = "embeddings.parquet"
 
 
 def _natural_key(path: pathlib.Path) -> List[object]:
-    """``embeddings_well10`` after ``embeddings_well2``."""
+    """``embeddings_10`` after ``embeddings_2``."""
     return [int(t) if t.isdigit() else t for t in re.split(r"(\d+)", path.name)]
 
 
@@ -74,11 +86,27 @@ def well_tables(inputs_dir: str) -> List[pathlib.Path]:
     return paths
 
 
-def concat_embeddings(paths: List[pathlib.Path]) -> pl.LazyFrame:
-    """The wells' tables stacked, ``CELL_METADATA_SCHEMA`` first and then
-    the ``emb_*`` columns, in EMBED_CELLS' own order."""
+def stack_wells(paths: List[pathlib.Path]) -> pl.LazyFrame:
+    """The wells' EMBED_CELLS tables stacked: ``CELL_KEY_SCHEMA``, then the
+    ``emb_*`` columns."""
     stacked = pl.concat([pl.scan_parquet(p) for p in paths], how="diagonal_relaxed")
-    return stacked.select(*CELL_METADATA_SCHEMA, cs.starts_with("emb_"))
+    return stacked.select(*CELL_KEY_SCHEMA, cs.starts_with("emb_"))
+
+
+def concat_embeddings(paths: List[pathlib.Path], metadata: str) -> pl.LazyFrame:
+    """The wells' tables stacked (:func:`stack_wells`) with each cell's
+    ``meta_*`` columns joined on from ``metadata``: ``CELL_METADATA_SCHEMA``
+    first, then the ``emb_*`` columns, in EMBED_CELLS' own row order."""
+    meta = pl.scan_parquet(metadata).select(*CELL_METADATA_SCHEMA)
+    return (
+        stack_wells(paths)
+        .join(meta, on=list(CELL_KEY_SCHEMA), how="inner", maintain_order="left")
+        .select(*CELL_METADATA_SCHEMA, cs.starts_with("emb_"))
+    )
+
+
+def _count(lf: pl.LazyFrame) -> int:
+    return lf.select(pl.len()).collect().item()
 
 
 _cs = ConfigStore.instance()
@@ -97,6 +125,7 @@ def main(cfg: DictConfig) -> None:
         python -m fisseq_embeddings_pipeline.concat_embeddings \\
             output_dir=./out \\
             inputs_dir=./wells \\
+            metadata=./metadata.parquet \\
             random_seed=0
     """
     concat_cfg: ConcatEmbeddingsConfig = OmegaConf.to_object(cfg)
@@ -111,8 +140,22 @@ def main(cfg: DictConfig) -> None:
         "Stacking %d well(s): %s", len(paths), ", ".join(p.name for p in paths)
     )
     output_path = output_dir / concat_cfg.output
-    concat_embeddings(paths).sink_parquet(output_path)
-    n_cells = pl.scan_parquet(output_path).select(pl.len()).collect().item()
+    concat_embeddings(paths, concat_cfg.metadata).sink_parquet(output_path)
+    n_cells = _count(pl.scan_parquet(output_path))
+    n_embedded = _count(stack_wells(paths))
+    n_table = _count(pl.scan_parquet(concat_cfg.metadata))
+    if n_embedded > n_cells:
+        logging.warning(
+            "%d embedded cell(s) have no row in the cell table and are left out.",
+            n_embedded - n_cells,
+        )
+    if n_table > n_cells:
+        logging.warning(
+            "%d of the cell table's %d cell(s) have no crop in the cell dataset "
+            "and are left out.",
+            n_table - n_cells,
+            n_table,
+        )
     logging.info("Wrote %s (%d cells)", output_path, n_cells)
 
 

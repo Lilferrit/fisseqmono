@@ -10,7 +10,7 @@ Scenarios:
 
 - ``data``: the data pipeline's two-experiment session fixture (``batch1``, ``batch2``).
 - ``embeddings``: the embeddings pipeline's one-experiment session fixture (``batch1``).
-- ``embeddings_two``: the same fixture written twice with different tile images, as
+- ``embeddings_two``: the same fixture written twice with different cell images, as
   ``batch1`` and ``batch2`` in one run, so fisseqborn's cross-experiment vote and median see
   more than one experiment.
 """
@@ -32,7 +32,7 @@ REFERENCE_DIR = ROOT / "tests" / "reference"
 SCENARIOS = ("data", "embeddings", "embeddings_two")
 
 # Stage output directories that hold published results (the rest of a fixture's pipeline_dir is
-# synthetic input: starcall trees, raw batches, stub binaries).
+# synthetic input: starcall's per-well outputs, raw batches).
 _DATA_OUTPUT_DIRS = (
     "input",
     "qc_filter",
@@ -41,7 +41,7 @@ _DATA_OUTPUT_DIRS = (
     "feature_select_batchwise",
 )
 _EMBEDDINGS_OUTPUT_DIRS = (
-    "cell_images",
+    "cell_table",
     "cell_metadata",
     "qc_filter",
     "embeddings",
@@ -109,21 +109,16 @@ def _run_embeddings(work_dir: Path, n_experiments: int) -> Path:
     it = _load("fisseq-embeddings-pipeline")
     exp_dir = work_dir / "pipeline"
     exp_dir.mkdir(parents=True, exist_ok=True)
-    original = it._make_tile_image
-    try:
-        it._write_synthetic_experiment(exp_dir)
-        params_path = exp_dir / "params.yaml"
-        params = yaml.safe_load(params_path.read_text())
-        for i in range(2, n_experiments + 1):
-            # Another starcall tree with a different (still seeded) phenotype image.
-            it._make_tile_image = _seeded_tile_image(it, seed=i)
-            other = work_dir / f"experiment{i}"
-            other.mkdir(parents=True, exist_ok=True)
-            it._write_synthetic_experiment(other)
-            entries = yaml.safe_load((other / "params.yaml").read_text())["experiments"]
-            params["experiments"].append({**entries[0], "batch_stem": f"batch{i}"})
-    finally:
-        it._make_tile_image = original
+    it._write_synthetic_experiment(exp_dir)
+    params_path = exp_dir / "params.yaml"
+    params = yaml.safe_load(params_path.read_text())
+    for i in range(2, n_experiments + 1):
+        # Another experiment's starcall outputs, with different (still seeded) images.
+        other = work_dir / f"experiment{i}"
+        other.mkdir(parents=True, exist_ok=True)
+        it._write_synthetic_experiment(other, seed=i)
+        entries = yaml.safe_load((other / "params.yaml").read_text())["experiments"]
+        params["experiments"].append({**entries[0], "batch_stem": f"batch{i}"})
     params_path.write_text(yaml.safe_dump(params))
 
     checkpoint = work_dir / "weights" / "checkpoint.pth"
@@ -135,18 +130,6 @@ def _run_embeddings(work_dir: Path, n_experiments: int) -> Path:
     result = it._run_nextflow(exp_dir, checkpoint)
     _check(result)
     return exp_dir
-
-
-def _seeded_tile_image(it: ModuleType, seed: int):
-    import numpy as np
-
-    def make(channels: int) -> np.ndarray:
-        rng = np.random.default_rng(seed)
-        return rng.integers(
-            0, 255, size=(1, channels, it._TILE_SIZE, it._TILE_SIZE), dtype=np.uint16
-        )
-
-    return make
 
 
 def _check(result) -> None:

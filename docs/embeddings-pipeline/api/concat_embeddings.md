@@ -1,6 +1,5 @@
 # API: concat_embeddings
 
-See [Stage Reference: Cell Embeddings](../cli/embed.md) for usage: `CONCAT_EMBEDDINGS`
-stacks the per-well tables `EMBED_CELLS` writes.
+See [Stage Reference: Concat Embeddings](../cli/concat_embeddings.md) for usage.
 
 ::: fisseq_embeddings_pipeline.concat_embeddings

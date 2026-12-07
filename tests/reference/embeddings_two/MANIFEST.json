@@ -1,11 +1,11 @@
 {
   "scenario": "embeddings_two",
-  "commit": "f1272f24924016be75a33feb16377095412d6dbb+dirty",
+  "commit": "ceacbd66ec8009c008e56f89925f5203c7064aeb+dirty",
   "files": [
-    "cell_images/batch1/cell_table.parquet",
-    "cell_images/batch2/cell_table.parquet",
     "cell_metadata/batch1/metadata.parquet",
     "cell_metadata/batch2/metadata.parquet",
+    "cell_table/batch1/cell_table.parquet",
+    "cell_table/batch2/cell_table.parquet",
     "combat/features.parquet",
     "combat/ovwt_scores.parquet",
     "combat_cp_features/features.parquet",

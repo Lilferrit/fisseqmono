@@ -4,67 +4,42 @@ fixture, a subprocess-driven `nextflow run` of the real pipeline end to
 end, and output-file/column assertions against the result -- not a mock of
 any individual stage.
 
-TWO MODES, mutually exclusive, selected by tests/integration/conftest.py's
-`--container` flag (see that file for why they can't run together):
-
-- `pytest tests/integration` -- the synthetic suite, `-profile local` (no
-  container), with the nested starcall `snakemake` stubbed. What CI runs.
-- `pytest tests/integration --container` -- only the tests marked
-  `container`: a real, containerized starcall run on a tiny real-data
-  fixture, at the bottom of this file.
-
 Every test here is skipped automatically whenever `nextflow` isn't on PATH
--- centralized in conftest.py's collection hook. `-profile local` is what
-makes the synthetic suite work without a built image: every task runs
-`python -m fisseq_embeddings_pipeline.<module>` (or, for the stages shared
-with fisseq-data-pipeline, `python -m fisseq_common.stages.<stage>`)
-directly against this repo's own venv.
+(conftest.py). `-profile local` is what makes the suite work without a
+built image: every task runs `python -m fisseq_embeddings_pipeline.<module>`
+(or, for the stages shared with fisseq-data-pipeline,
+`python -m fisseq_common.stages.<stage>`) directly against this repo's own
+venv.
+
+The fixture is what starcall-workflow leaves for each well: its cell table
+(`{well}_grid.cellprofiler_{pipeline}.cells_full.csv`, written with pandas'
+`to_csv()` as starcall writes it) and its cell dataset (a directory of
+WebDataset shards, `cell_dataset.write_cell_dataset`, in the format starcall's
+make_cell_webdataset rule writes).
 
 EMBED_CELLS (the one GPU-bound, real-checkpoint-dependent stage) is
 exercised via a from-scratch, randomly-initialized vit_small checkpoint
 saved to a temp file, `device=cpu` -- the wrapper's real control flow
 (weight loading, forward pass, shape handling), not Cell-DINO's actual
 pretrained-checkpoint output quality.
-
-BUILD_CELL_IMAGES' nested starcall `snakemake` is a stub prepended onto
-PATH (under `-profile local`, `process.ext.snakemake_bin` is bare
-`snakemake`). The synthetic fixture pre-populates a starcall-shaped
-phenotyping_dir/sequencing_dir tree the way a real run would have left it
--- per-tile cell/reads tables plus each well's WebDataset shards, cut by
-`tile_shard.write_tile_shard` and packed by `well_shards.write_well_shards`
-(the same code the real `make_cell_shard`/`make_well_shards` rules run) --
-and the stub records its argv and does the one thing left for a real run
-to do: snakemake/Snakefile's `fisseq_tiles_manifest` rule, through the real
-`fisseq_targets.py`. So tile listing, the table build, the crop, the
-packing and the embedding all run for real; only snakemake itself is
-faked. The real rule, through real snakemake, is the
-`--container` suite's job.
 """
 
 from __future__ import annotations
 
-import json
-import os
-import shutil
-import stat
 import subprocess
-import time
 from pathlib import Path
-from typing import Sequence, Tuple
 
 import numpy as np
 import pandas as pd
 import polars as pl
 import pytest
-import tifffile
 import torch
 import webdataset as wds
 import yaml
 
 from fisseq_common.stages.config import EMBEDDINGS_JOIN_KEYS as JOIN_KEYS
 from fisseq_common.stages.config import row_keys
-from fisseq_embeddings_pipeline.config.experiments import parse_size
-from fisseq_embeddings_pipeline.tile_shard import TileShardConfig, write_tile_shard
+from fisseq_embeddings_pipeline.cell_dataset import shard_urls, write_cell_dataset
 from fisseq_embeddings_pipeline.utils.cell_table import (
     CELL_META_SCHEMA,
     CELL_METADATA_SCHEMA,
@@ -72,7 +47,6 @@ from fisseq_embeddings_pipeline.utils.cell_table import (
 from fisseq_embeddings_pipeline.vendor.dinov2.models.vision_transformer import (
     vit_small,
 )
-from fisseq_embeddings_pipeline.well_shards import write_well_shards
 
 _PROJECT_ROOT = Path(__file__).parents[2]
 
@@ -87,13 +61,6 @@ _FEATURE_SELECT_TYPES = yaml.safe_load((_PROJECT_ROOT / "params.yaml").read_text
 ]
 _PASSTHROUGH_TYPE = "KSnegLogP"
 
-# params.yaml's default shard_max_size, in bytes: it names each well's shard
-# directory in starcall's tree (cells_raw_shards_<window>_<bytes>B), so the
-# fixture packs its shards where the nested snakemake will look for them.
-_SHARD_MAX_BYTES = parse_size(
-    yaml.safe_load((_PROJECT_ROOT / "params.yaml").read_text())["shard_max_size"]
-)
-_SHARD_DIR_SUFFIX = "all" if _SHARD_MAX_BYTES is None else f"{_SHARD_MAX_BYTES}B"
 _SYNONYMOUS = ["A1A", "A2A"]
 
 # Small enough to run fast on CPU; large enough for a 2x2 patch grid at
@@ -102,7 +69,7 @@ _WINDOW = 32
 _NUM_CHANNELS = 4
 
 # 2 barcodes x 3 cells each of WT, two synonymous variants ("A1A", "A2A") and a
-# missense one ("M1K"): 24 cells, within the tile's 25 cell positions. Two
+# missense one ("M1K"): 24 cells per well. Two
 # synonymous variants, because the aggregates are z-scored against them (one
 # leaves the standard deviation undefined). Every threshold below is lowered to
 # match this fixture's small size (see _EXTRA_PARAMS).
@@ -138,111 +105,6 @@ def _nf_params(params: dict) -> list[str]:
     ]
 
 
-_STUB_SNAKEMAKE_SCRIPT = """#!/usr/bin/env python
-# Stub snakemake for integration testing. The fixture pre-populates every
-# starcall-shaped tile file a real run would leave behind, so all that's
-# left of the real run is snakemake/Snakefile's two targets: list the tiles
-# and shard directories (with the real fisseq_targets.py, next to
-# --snakefile), check each is there, and for fisseq_tiles_manifest write the
-# two manifests. See this test
-# module's own docstring.
-import os
-import sys
-import yaml
-import importlib.util
-
-argv = sys.argv[1:]
-print("stub snakemake invoked: " + " ".join(argv), file=sys.stderr)
-# Record the full argv so a test can assert on the command line
-# BUILD_CELL_IMAGES actually built -- local vs profile mode is decided
-# entirely by those flags, and nothing else in this suite can see them. One
-# line per invocation, appended: each batch invokes it three times
-# (--unlock, then the fisseq_shards and manifest passes).
-log = os.environ.get("SNAKEMAKE_STUB_ARGV_LOG")
-if log:
-    with open(log, "a") as f:
-        f.write(" ".join(argv) + "\\n")
-if "--unlock" in argv:
-    sys.exit(0)
-
-def option(name):
-    return argv[argv.index(name) + 1]
-
-with open(option("--configfile")) as f:
-    config = yaml.safe_load(f)
-# starcall's own wells (the fallback) and sequencing_grid_size (always the
-# tile grid): the project's config.yaml, else default-config.yaml
-# (workflow/Snakefile's precedence).
-project = {}
-for name in ("config.yaml", "default-config.yaml"):
-    path = os.path.join(option("--directory"), name)
-    if os.path.isfile(path):
-        with open(path) as f:
-            project = yaml.safe_load(f) or {}
-        break
-
-spec = importlib.util.spec_from_file_location(
-    "fisseq_targets",
-    os.path.join(os.path.dirname(option("--snakefile")), "fisseq_targets.py"),
-)
-targets = importlib.util.module_from_spec(spec)
-spec.loader.exec_module(targets)
-wells = config.get("fisseq_wells") or project["wells"]
-grid_size = int(project.get("sequencing_grid_size", 1))
-shard_dirs = targets.well_shard_dirs(
-    phenotyping_dir=config["phenotyping_dir"],
-    wells=wells,
-    grid_size=grid_size,
-    segmentation_type=config["fisseq_segmentation_type"],
-    image=config["fisseq_image"],
-    window=config["fisseq_window"],
-    shard_max_bytes=config["fisseq_shard_max_bytes"],
-)
-rows = targets.tile_rows(
-    phenotyping_dir=config["phenotyping_dir"],
-    sequencing_dir=config["sequencing_dir"],
-    wells=wells,
-    grid_size=grid_size,
-    segmentation_type=config["fisseq_segmentation_type"],
-    sequencing_reads_params=config["fisseq_sequencing_reads_params"],
-    cp_features=config["fisseq_cp_features"],
-    cellprofiler_cycle=config["fisseq_cellprofiler_cycle"],
-    cellprofiler_pipeline=config["fisseq_cellprofiler_pipeline"],
-)
-requested = argv[argv.index("--") + 1 :]
-if requested == ["fisseq_shards"]:
-    needed = targets.shard_targets(shard_dirs)
-else:
-    assert requested == [config["fisseq_manifest"]], requested
-    needed = targets.row_targets(rows) + targets.shard_targets(shard_dirs)
-missing = [p for p in needed if not os.path.exists(p)]
-if missing:
-    sys.exit("stub snakemake: no rule to make " + ", ".join(missing))
-if requested == ["fisseq_shards"]:
-    sys.exit(0)
-import csv
-for path, fieldnames, manifest_rows in (
-    (config["fisseq_manifest"], targets.MANIFEST_FIELDNAMES, rows),
-    (
-        config["fisseq_shards_manifest"],
-        targets.SHARDS_MANIFEST_FIELDNAMES,
-        targets.shard_rows(shard_dirs),
-    ),
-):
-    with open(path, "w", newline="") as f:
-        writer = csv.DictWriter(f, fieldnames=fieldnames)
-        writer.writeheader()
-        writer.writerows(manifest_rows)
-"""
-
-
-def _write_stub_snakemake(bin_dir: Path) -> None:
-    bin_dir.mkdir(parents=True, exist_ok=True)
-    script = bin_dir / "snakemake"
-    script.write_text(_STUB_SNAKEMAKE_SCRIPT)
-    script.chmod(script.stat().st_mode | stat.S_IEXEC | stat.S_IXGRP | stat.S_IXOTH)
-
-
 def _write_failing_process_config(path: Path, process_name: str) -> Path:
     """A `-c` config that makes exactly one process fail before its script
     runs, without corrupting any input."""
@@ -252,263 +114,108 @@ def _write_failing_process_config(path: Path, process_name: str) -> Path:
     return path
 
 
-_TILE_SIZE = 128
-
-
-def _make_tile_image(channels: int) -> np.ndarray:
-    """A synthetic whole-tile phenotype image in starcall's own
-    (cycles, channels, H, W) `raw_pt.tif` layout."""
-    rng = np.random.default_rng(0)
-    return rng.integers(
-        0, 255, size=(1, channels, _TILE_SIZE, _TILE_SIZE), dtype=np.uint16
-    )
-
-
-def _make_tile_mask(centers: Sequence[Tuple[int, int]]) -> np.ndarray:
-    """A synthetic whole-tile label mask: cell i is a 3x3 blob labelled
-    i + 1 around its centre (starcall's row-i-is-label-i+1 convention)."""
-    mask = np.zeros((_TILE_SIZE, _TILE_SIZE), dtype=np.uint16)
-    for i, (cx, cy) in enumerate(centers):
-        mask[cx - 1 : cx + 2, cy - 1 : cy + 2] = i + 1
-    return mask
-
-
 _CELLPROFILER_PIPELINE = "test_pipeline"
+# Samples per shard: a well's 24 cells come in three shards.
+_SHARD_MAXCOUNT = 10
+_N_CELLS = sum(n_b * n_c for _, n_b, n_c in _VARIANTS.values())
 
 
-def _write_starcall_tile(
-    phenotyping_dir: Path,
-    sequencing_dir: Path,
-    well: str,
-    grid_size: int,
-    tile: str,
-    cell_ids: Sequence[int],
-    centers: Sequence[Tuple[int, int]],
-    barcodes: Sequence[str],
-    aa_changes: Sequence[str],
-    write_cellprofiler_csv: bool = False,
-) -> None:
-    """Write one starcall-workflow-shaped tile across the phenotyping and
-    sequencing trees BUILD_CELL_IMAGES actually reads from -- the
-    segmentation-side cell table (phenotyping_dir, bbox/orig_index/mask8
-    only, matching `rule split_grid_table`'s real output columns) and the
-    sequencing-side reads table (sequencing_dir, editDistance/upBarcode/
-    aaChanges, matching `rule merge_final_tables`) are deliberately kept
-    separate -- matching the real starcall-workflow data flow this
-    pipeline now correctly follows (see build_cell_images_table.py's
-    index-value join). The tile's shard is cut from a synthetic whole-tile
-    image and mask the way make_cell_shard would, then packed into the
-    well's shards (params.yaml's default shard_max_size; one shard at this
-    size) the way make_well_shards would -- so a well of this fixture has
-    one tile."""
-    grid_dir = f"{well}_grid{grid_size}"
-    pheno_tile_dir = phenotyping_dir / grid_dir / tile
-    seq_tile_dir = sequencing_dir / grid_dir / tile
-    pheno_tile_dir.mkdir(parents=True, exist_ok=True)
-    seq_tile_dir.mkdir(parents=True, exist_ok=True)
+def _disk(radius: float) -> np.ndarray:
+    yy, xx = np.mgrid[:_WINDOW, :_WINDOW] - (_WINDOW - 1) / 2
+    return (xx**2 + yy**2 <= radius**2).astype(np.uint8)
 
-    seg_table = pd.DataFrame(
+
+def _write_well(output_dir: Path, well: str, seed: int) -> dict:
+    """What starcall-workflow leaves for one well: its cell table CSV and its
+    cell dataset, cell i of which is the table's row i. Returns the well's
+    ``wells:`` entry."""
+    labels = [
+        (label, pattern.format(i=b))
+        for label, (pattern, n_barcodes, n_cells) in _VARIANTS.items()
+        for b in range(n_barcodes)
+        for _ in range(n_cells)
+    ]
+    n = len(labels)
+    table = (
+        output_dir / f"{well}_grid.cellprofiler_{_CELLPROFILER_PIPELINE}.cells_full.csv"
+    )
+    pd.DataFrame(
         {
-            "bbox_x1": [cx for cx, _ in centers],
-            "bbox_y1": [cy for _, cy in centers],
-            "bbox_x2": [cx for cx, _ in centers],
-            "bbox_y2": [cy for _, cy in centers],
-            "orig_index": list(cell_ids),
-            "mask8": [0] * len(cell_ids),
+            "bbox_x1": np.arange(n, dtype=float),
+            "read_0": ["ACGT"] * n,
+            "upBarcode": [barcode for _, barcode in labels],
+            "aaChanges": [label for label, _ in labels],
+            "editDistance": [0] * n,
+            "ObjectNumber": np.arange(1, n + 1),
+            "Cells_AreaShape_Area": [float(100 + i) for i in range(n)],
         },
-        index=list(cell_ids),
-    )
-    seg_table.to_csv(pheno_tile_dir / "cells.csv")
+        # starcall's own index, which isn't the row: the row is the cell's key.
+        index=pd.RangeIndex(1, n + 1),
+    ).to_csv(table)
 
-    reads_table = pd.DataFrame(
-        {
-            "editDistance": [0] * len(cell_ids),
-            "upBarcode": list(barcodes),
-            "aaChanges": list(aa_changes),
-        },
-        index=list(cell_ids),
+    rng = np.random.default_rng(seed)
+    mask = np.stack([_disk(_WINDOW / 3), _disk(_WINDOW / 6)])
+    dataset = output_dir / f"{well}_cell_crops_{_CELLPROFILER_PIPELINE}_{_WINDOW}"
+    write_cell_dataset(
+        dataset,
+        [
+            {
+                "image": rng.integers(
+                    0, 255, size=(_NUM_CHANNELS, _WINDOW, _WINDOW), dtype=np.uint16
+                ),
+                "mask": mask,
+                "meta": {
+                    "well": well,
+                    "table": table.name,
+                    "table_row": i,
+                    "cell_index": i + 1,
+                    "tile_index": 0,
+                    "object_number": i + 1,
+                    "crop_size": _WINDOW,
+                    "channels": [f"ch{c}" for c in range(_NUM_CHANNELS)],
+                    "mask_channels": ["cell", "nucleus"],
+                    "upBarcode": barcode,
+                    "aaChanges": label,
+                    "editDistance": 0,
+                },
+            }
+            for i, (label, barcode) in enumerate(labels)
+        ],
+        maxcount=_SHARD_MAXCOUNT,
     )
-    reads_table.to_csv(seq_tile_dir / "cells_reads.csv")
-
-    # What make_well_shards leaves behind: the well's shards, packed from
-    # tile shards cut from the whole-tile image and mask -- all temp(), so
-    # snakemake then deletes them. So those go to a scratch dir, not the
-    # tile.
-    scratch = phenotyping_dir.parent / ".tile_inputs" / grid_dir / tile
-    scratch.mkdir(parents=True, exist_ok=True)
-    tifffile.imwrite(
-        scratch / "raw_pt.tif",
-        _make_tile_image(_NUM_CHANNELS),
-        photometric="minisblack",
-    )
-    tifffile.imwrite(scratch / "cells_mask.tif", _make_tile_mask(centers))
-    write_tile_shard(
-        TileShardConfig(
-            output_dir=str(scratch),
-            image_tif=str(scratch / "raw_pt.tif"),
-            mask_tif=str(scratch / "cells_mask.tif"),
-            segmentation_csv=str(pheno_tile_dir / "cells.csv"),
-            reads_csv=str(seq_tile_dir / "cells_reads.csv"),
-            well=well,
-            tile=tile,
-            window=_WINDOW,
-            output_tar=str(scratch / f"cells_raw_shard_{_WINDOW}.tar"),
-        )
-    )
-    write_well_shards(
-        [str(scratch / f"cells_raw_shard_{_WINDOW}.tar")],
-        well,
-        _SHARD_MAX_BYTES,
-        str(
-            phenotyping_dir
-            / grid_dir
-            / f"cells_raw_shards_{_WINDOW}_{_SHARD_DIR_SUFFIX}"
-        ),
-    )
-
-    if write_cellprofiler_csv:
-        # Row-position matched to the cell table (cell_ids here are already
-        # 0..N-1 in the same order the cell table itself is written in, so
-        # row position and cell_id value coincide -- see
-        # build_cell_images_table.py's module docstring on the row-position
-        # join for CellProfiler specifically).
-        cp_table = pd.DataFrame(
-            {"Cells_AreaShape_Area": [float(100 + cid) for cid in cell_ids]},
-            index=list(cell_ids),
-        )
-        cp_table.to_csv(pheno_tile_dir / f"cellprofiler_{_CELLPROFILER_PIPELINE}.csv")
+    return {"celltable": str(table), "celldataset": str(dataset)}
 
 
 def _write_synthetic_experiment(
     exp_dir: Path,
-    grid_from_project_config: bool = False,
-    omit_data_dirs: bool = False,
-    project_config_dir_names: dict | None = None,
-    wells: Sequence[str] = ("well1",),
+    wells: tuple[str, ...] = ("well1",),
+    seed: int = 0,
 ) -> Path:
-    """Write a tiny synthetic starcall-workflow-shaped tree (phenotyping_dir
-    + sequencing_dir) under exp_dir, a stub `snakemake` executable, and a
-    params.yaml (repo defaults + a single `experiments:` entry for this
-    batch, with `cp_features: true` opting it into the CellProfiler-feature
-    track too) also under exp_dir, matching BUILD_CELL_IMAGES' real input
-    contract closely enough to run end to end. Returns exp_dir.
+    """Write starcall-workflow's output for one experiment -- each well's cell
+    table and cell dataset -- under exp_dir/starcall_output, and a params.yaml
+    (repo defaults plus one `experiments:` entry, batch1, with `cp_features:
+    true` opting it into the CellProfiler-feature track too) under exp_dir.
+    Returns exp_dir.
 
-    grid_from_project_config=True omits wells from the entry and sets it,
-    with the tile grid, in a starcall-workflow-shaped `config.yaml` under
-    starcall_workflow_dir instead (`wells`, `sequencing_grid_size`),
-    exercising the nested snakemake's fallback to starcall's own.
+    Each well holds the same cells (a cell's identity includes its well, so
+    they stay distinct), with images drawn from ``seed``. The default, one
+    well and seed 0, is what the reference outputs were captured from."""
+    output_dir = exp_dir / "starcall_output"
+    output_dir.mkdir(parents=True, exist_ok=True)
+    entries = [
+        _write_well(output_dir, well, seed=seed * 1000 + i)
+        for i, well in enumerate(wells)
+    ]
 
-    omit_data_dirs=True places phenotyping_dir/segmentation_dir/
-    sequencing_dir directly under starcall_workflow_dir (as
-    `starcall_workflow_dir/{phenotyping,segmentation,sequencing}`, matching
-    starcall-workflow's own default-config.yaml naming) and omits all
-    three keys from the experiment entry, exercising build_cell_images.nf's
-    default-to-subdirectory-of-starcall_workflow_dir behavior through the
-    real Nextflow/Hydra plumbing, not just by construction.
-
-    project_config_dir_names, e.g. {"phenotyping_dir": "custom_pheno"},
-    writes a starcall-workflow-shaped `config.yaml` under
-    starcall_workflow_dir mapping those keys to those (nonstandard)
-    subdirectory names, places the actual tile tree under them instead of
-    the plain defaults, and (like omit_data_dirs) omits the corresponding
-    keys from the experiment entry -- exercising
-    build_cell_images_prepare.py's resolve_data_dir reading a project's
-    own config.yaml through the real Nextflow/Hydra plumbing, not just a
-    bare subdirectory-name default. Implies omit_data_dirs semantics for
-    any key it sets; segmentation_dir (unused by the stub) is left at its
-    plain default either way.
-
-    The entry sets neither `window` nor `cellprofiler_pipeline` itself --
-    both are set only via this params.yaml's top-level `window`/
-    `cellprofiler_pipeline` globals instead, exercising
-    workflows/embeddings.nf's per-experiment fallback-to-global-default
-    wiring end to end (an entry's own value, if present, would still win
-    -- see workflows/embeddings.nf).
-
-    wells: each well gets the same one tile of cells (a cell's identity
-    includes its well, so they stay distinct). The default, one well, is
-    what the reference outputs were captured from."""
-    project_config_dir_names = project_config_dir_names or {}
-    starcall_workflow_dir = exp_dir / "starcall-workflow"
-
-    def _resolved_dir(key: str, plain_default: Path) -> Path:
-        if key in project_config_dir_names:
-            return starcall_workflow_dir / project_config_dir_names[key]
-        if omit_data_dirs:
-            return starcall_workflow_dir / plain_default.name
-        return plain_default
-
-    phenotyping_dir = _resolved_dir("phenotyping_dir", exp_dir / "phenotyping")
-    segmentation_dir = _resolved_dir("segmentation_dir", exp_dir / "segmentation")
-    sequencing_dir = _resolved_dir("sequencing_dir", exp_dir / "sequencing")
-
-    (starcall_workflow_dir / "workflow").mkdir(parents=True, exist_ok=True)
-    (starcall_workflow_dir / "workflow" / "Snakefile").write_text(
-        "# stub, never read\n"
-    )
-    project_config = {k: f"{v}/" for k, v in project_config_dir_names.items()}
-    if grid_from_project_config:
-        project_config.update(wells=list(wells), sequencing_grid_size=1)
-    if project_config:
-        (starcall_workflow_dir / "config.yaml").write_text(
-            yaml.safe_dump(project_config)
-        )
-    segmentation_dir.mkdir(parents=True, exist_ok=True)
-    _write_stub_snakemake(exp_dir / "stub_bin")
-
-    cell_id = 0
-    centers = []
-    barcodes = []
-    aa_changes = []
-    grid_positions = [(20 + 15 * i, 20 + 15 * j) for i in range(5) for j in range(5)]
-    pos_iter = iter(grid_positions)
-    for label, (barcode_pattern, n_barcodes, n_cells_per_barcode) in _VARIANTS.items():
-        for b in range(n_barcodes):
-            barcode = barcode_pattern.format(i=b)
-            for _c in range(n_cells_per_barcode):
-                centers.append(next(pos_iter))
-                barcodes.append(barcode)
-                aa_changes.append(label)
-                cell_id += 1
-
-    cell_ids = list(range(cell_id))
-    for well in wells:
-        _write_starcall_tile(
-            phenotyping_dir,
-            sequencing_dir,
-            well,
-            1,
-            "tile00x00y",
-            cell_ids,
-            centers,
-            barcodes,
-            aa_changes,
-            write_cellprofiler_csv=True,
-        )
-
-    batch_config = {
-        "starcall_workflow_dir": str(starcall_workflow_dir),
-        "cp_features": True,
-    }
-    if not grid_from_project_config:
-        batch_config.update(wells=list(wells))
-    for key, value in (
-        ("phenotyping_dir", phenotyping_dir),
-        ("segmentation_dir", segmentation_dir),
-        ("sequencing_dir", sequencing_dir),
-    ):
-        if not omit_data_dirs and key not in project_config_dir_names:
-            batch_config[key] = str(value)
     params = yaml.safe_load((_PROJECT_ROOT / "params.yaml").read_text())
-    params["window"] = _WINDOW
-    params["cellprofiler_pipeline"] = _CELLPROFILER_PIPELINE
-    params["snakemake_cores"] = 1
     # Exercise the passthrough path for real: KSnegLogP must reach
     # output.parquet (through passthrough_aggregates/) and must never be
     # bootstrapped or blocklisted. (feature_select_bootstrap_reps is lowered
     # in _EXTRA_PARAMS.)
     params["feature_select_passthrough_types"] = [_PASSTHROUGH_TYPE]
-    params["experiments"] = [{"batch_stem": "batch1", **batch_config}]
+    params["experiments"] = [
+        {"batch_stem": "batch1", "cp_features": True, "wells": entries}
+    ]
     with open(exp_dir / "params.yaml", "w") as f:
         yaml.safe_dump(params, f)
 
@@ -533,7 +240,6 @@ def _run_nextflow(
     params_file: Path | None = None,
     profile: str | None = "local",
     timeout: int = 900,
-    env_overrides: dict | None = None,
 ) -> subprocess.CompletedProcess:
     """Shared `nextflow run` invocation, factored out of `pipeline_outputs`
     so `reproducibility_outputs` (below) can drive two independent, fully
@@ -541,20 +247,10 @@ def _run_nextflow(
     params (including `random_seed`) -- never `-resume`, so the second run
     genuinely recomputes.
 
-    PATH is prepended with exp_dir's own stub_bin/ (written by
-    _write_synthetic_experiment) so BUILD_CELL_IMAGES' nested `snakemake`
-    resolves to the stub -- see this module's own docstring.
-
     extra_args are appended verbatim (e.g. an extra `-c <config>`);
     extra_params are `--key value` overrides on top of _EXTRA_PARAMS.
     """
     params_file = params_file or exp_dir / "params.yaml"
-    env = os.environ.copy()
-    env["PATH"] = f"{exp_dir / 'stub_bin'}{os.pathsep}{env.get('PATH', '')}"
-    # Where the stub snakemake appends each invocation's argv (see
-    # _STUB_SNAKEMAKE_SCRIPT). Always set, so any test can read it.
-    env["SNAKEMAKE_STUB_ARGV_LOG"] = str(exp_dir / "stub_snakemake_argv.log")
-    env.update(env_overrides or {})
     params = {"pipeline_dir": exp_dir, **_EXTRA_PARAMS, **(extra_params or {})}
     if checkpoint_path is not None:
         params["cell_dino_checkpoint"] = checkpoint_path
@@ -575,7 +271,6 @@ def _run_nextflow(
         capture_output=True,
         text=True,
         timeout=timeout,
-        env=env,
     )
 
 
@@ -600,49 +295,38 @@ def test_pipeline_exits_cleanly(pipeline_outputs):
     assert "Error is ignored" not in result.stdout, result.stdout
 
 
-def test_cell_images_produced(pipeline_outputs):
-    """BUILD_CELL_IMAGES' own output -- the cell table in the data
-    pipeline's shape (meta_* columns, then CellProfiler's own), plus the
-    shards."""
+def test_cell_table_produced(pipeline_outputs):
+    """BUILD_CELL_TABLE's own output -- the cell table in the data
+    pipeline's shape (meta_* columns, then CellProfiler's own), each cell
+    keyed by its row in the well's CSV."""
     exp_dir, _ = pipeline_outputs
-    cell_images_dir = exp_dir / "cell_images" / "batch1"
-    cell_table = pl.read_parquet(cell_images_dir / "cell_table.parquet")
-    n_cells = sum(n_b * n_c for _, n_b, n_c in _VARIANTS.values())
-    assert cell_table.height == n_cells
+    cell_table_dir = exp_dir / "cell_table" / "batch1"
+    assert [p.name for p in cell_table_dir.iterdir()] == ["cell_table.parquet"]
+    cell_table = pl.read_parquet(cell_table_dir / "cell_table.parquet")
+    assert cell_table.height == _N_CELLS
     assert cell_table.columns == [*CELL_META_SCHEMA, "Cells_AreaShape_Area"]
-    # The shards are published under shards/<well>/, one WebDataset per well:
-    # hard links to the ones snakemake left in starcall's tree, so they take no
-    # space twice.
-    (well_dir,) = (cell_images_dir / "shards").iterdir()
-    assert well_dir.name == "well1"
-    (published,) = well_dir.iterdir()
-    assert published.name == "well_1_shard_000000.tar.gz"
-    (starcall,) = [
-        p
-        for p in exp_dir.rglob(
-            f"cells_raw_shards_{_WINDOW}_{_SHARD_DIR_SUFFIX}/{published.name}"
-        )
-        if cell_images_dir not in p.parents
+    assert cell_table["meta_cell_index"].to_list() == list(range(_N_CELLS))
+    assert cell_table["meta_well"].unique().to_list() == ["well1"]
+    assert cell_table["Cells_AreaShape_Area"].to_list() == [
+        float(100 + i) for i in range(_N_CELLS)
     ]
-    assert published.stat().st_ino == starcall.stat().st_ino
-    assert not list(cell_images_dir.glob("*_grid*"))
 
 
 def test_cell_metadata_produced(pipeline_outputs):
     """BUILD_CELL_METADATA's metadata.parquet -- QC_FILTER's input, and
-    what EMBED_CELLS joins each cell's meta_* columns back from (see
+    what CONCAT_EMBEDDINGS joins each cell's meta_* columns on from (see
     cell_metadata.py's module docstring)."""
     exp_dir, _ = pipeline_outputs
     metadata = pl.read_parquet(
         exp_dir / "cell_metadata" / "batch1" / "metadata.parquet"
     )
-    assert metadata.height == sum(n_b * n_c for _, n_b, n_c in _VARIANTS.values())
+    assert metadata.height == _N_CELLS
     assert metadata.columns == list(CELL_METADATA_SCHEMA)
 
 
 def test_qc_filter_runs_off_cell_metadata(pipeline_outputs):
-    """QC sees every cell in the cell table, not just the cells that made
-    it into a WebDataset shard."""
+    """QC sees every cell in the cell table, whether or not the cell dataset
+    has its crop."""
     exp_dir, _ = pipeline_outputs
     metadata = pl.read_parquet(
         exp_dir / "cell_metadata" / "batch1" / "metadata.parquet"
@@ -652,145 +336,6 @@ def test_qc_filter_runs_off_cell_metadata(pipeline_outputs):
     )
     assert set(JOIN_KEYS).issubset(filtered.columns)
     assert 0 < filtered.height <= metadata.height
-
-
-def _read_stub_argv(exp_dir: Path) -> list[str]:
-    """Every `snakemake` command line BUILD_CELL_IMAGES built during a run,
-    one per invoked batch, as recorded by the stub on PATH (see
-    _STUB_SNAKEMAKE_SCRIPT / _run_nextflow)."""
-    log = exp_dir / "stub_snakemake_argv.log"
-    assert log.exists(), (
-        "stub snakemake never ran -- BUILD_CELL_IMAGES didn't invoke it"
-    )
-    return [line for line in log.read_text().splitlines() if line.strip()]
-
-
-def _main_invocations(exp_dir: Path) -> list[str]:
-    """The real nested runs -- every invocation but the --unlock preflight."""
-    return [argv for argv in _read_stub_argv(exp_dir) if "--unlock" not in argv]
-
-
-def test_nested_snakemake_runs_starcalls_own_snakefile_locally(pipeline_outputs):
-    """Default (no starcall_profile): every starcall rule runs inside the
-    one task, `--cores snakemake_cores`, against this repo's wrapper
-    Snakefile (the image's pinned starcall-workflow clone's own, plus
-    make_cell_shard) in the experiment's own directory -- and not one flag
-    of profile mode."""
-    exp_dir, _ = pipeline_outputs
-    swd = exp_dir / "starcall-workflow"
-    invocations = _read_stub_argv(exp_dir)
-
-    assert any("--unlock" in argv for argv in invocations), invocations
-    main_runs = _main_invocations(exp_dir)
-    # The shards alone first, then the manifest (see
-    # test_shards_pass_runs_before_the_manifest_pass).
-    assert len(main_runs) == 2, main_runs
-    assert main_runs[0].split(" -- ", 1)[0] == main_runs[1].split(" -- ", 1)[0]
-    argv = main_runs[1]
-    assert f"--snakefile {_PROJECT_ROOT}/snakemake/Snakefile" in argv, argv
-    assert f"--directory {swd}" in argv, argv
-    # _write_synthetic_experiment pins snakemake_cores to 1.
-    assert "--cores 1" in argv, argv
-    assert "--rerun-incomplete" in argv, argv
-    assert "--profile" not in argv and "--jobscript" not in argv, argv
-    # starcall_retries defaults to null: no --retries, the profile's own wins.
-    assert "--retries" not in argv, argv
-    # make_cell_shard's interpreter: this task's own python.
-    config = yaml.safe_load(
-        Path(argv.split("--configfile ", 1)[1].split()[0]).read_text()
-    )
-    assert Path(config["fisseq_python"]).is_absolute(), config
-    assert config["phenotyping_dir"].endswith("/"), config
-    # One target, the manifest: its rule lists every tile's files, so
-    # snakemake builds the rest of the DAG itself.
-    _options, targets = argv.split(" -- ", 1)
-    assert targets.split() == [targets.strip()], targets
-    assert targets.strip().endswith("/tiles_manifest.csv"), targets
-
-
-def test_shards_pass_runs_before_the_manifest_pass(pipeline_outputs):
-    """BUILD_CELL_IMAGES asks for fisseq_shards on its own before the
-    manifest. A missing shard makes snakemake regenerate starcall's temp()
-    whole-tile image and mask, and in a DAG holding the CellProfiler and
-    reads tables too, every job downstream of those reruns, outputs on disk
-    or not (the 2026-10-08 cluster run redid CellProfiler on every tile).
-    Built alone, the shards keep those jobs out of the DAG."""
-    exp_dir, _ = pipeline_outputs
-    shards_run, manifest_run = _main_invocations(exp_dir)
-    assert shards_run.split(" -- ", 1)[1].split() == ["fisseq_shards"], shards_run
-    assert manifest_run.split(" -- ", 1)[1].strip().endswith("/tiles_manifest.csv")
-
-
-def test_starcall_profile_switches_to_profile_mode(tmp_path_factory):
-    """starcall_profile adds --profile and our --jobscript, drops --cores
-    (the profile owns the job budget), starcall_retries becomes --retries,
-    and BUILD_CELL_IMAGES writes a
-    jobscript that re-enters starcall_job_image with every host path a
-    child job can touch bound. Nothing about the scheduler is ours: the
-    profile here is a one-line config.yaml, and the stub never reads it."""
-    exp_dir = tmp_path_factory.mktemp("nf_experiment_profile")
-    _write_synthetic_experiment(exp_dir)
-    checkpoint_path = tmp_path_factory.mktemp("weights_profile") / "checkpoint.pth"
-    _write_tiny_checkpoint(checkpoint_path)
-    profile_dir = exp_dir / "my_site_profile"
-    profile_dir.mkdir()
-    # The workflow parses this on the head node; the stub never reads it.
-    (profile_dir / "config.yaml").write_text("jobs: 1\n")
-
-    result = _run_nextflow(
-        exp_dir,
-        checkpoint_path,
-        extra_params={
-            "starcall_profile": profile_dir,
-            "starcall_job_image": "/images/pipeline.sif",
-            "starcall_container_bin": "singularity",
-            "starcall_gpu": "false",
-            "starcall_job_binds": "/site/shared,/site/scratch",
-            "starcall_retries": 2,
-            "embeddings_only": "true",
-        },
-    )
-    assert result.returncode == 0, result.stdout + result.stderr
-
-    shards_run, argv = _main_invocations(exp_dir)
-    options = argv.split(" -- ", 1)[0]
-    assert shards_run.split(" -- ", 1)[0] == options, shards_run
-    assert f"--profile {profile_dir}" in options, argv
-    assert "--jobscript " in options and "starcall_jobscript.sh" in options, argv
-    assert "--cores" not in options, argv
-    assert "--retries 2" in options, argv
-
-    jobscript_path = Path(options.split("--jobscript ", 1)[1].split()[0])
-    jobscript = jobscript_path.read_text()
-    assert "{exec_job}" in jobscript and "# properties = {properties}" in jobscript
-    reentry = next(
-        line for line in jobscript.splitlines() if "exec singularity" in line
-    )
-    assert "/images/pipeline.sif" in reentry
-    assert "--nv" not in reentry
-    for bound in (
-        exp_dir / "starcall-workflow",
-        exp_dir / "phenotyping",
-        exp_dir / "sequencing",
-        exp_dir / ".snakemake_cache",
-        jobscript_path.parent,  # the task dir
-        "/site/shared",  # starcall_job_binds
-        "/site/scratch",
-    ):
-        assert f"{bound}:{bound}" in reentry, (bound, reentry)
-
-
-def test_starcall_profile_without_job_image_fails_fast(tmp_path):
-    (tmp_path / "config.yaml").write_text("jobs: 1\n")
-    result = _run_validation_only(
-        tmp_path,
-        pipeline_dir=tmp_path,
-        cell_dino_checkpoint=tmp_path / "ckpt.pth",
-        starcall_profile=tmp_path,
-        experiments_file=_one_experiment_params(tmp_path),
-    )
-    assert result.returncode != 0
-    assert "starcall_job_image is required" in result.stdout + result.stderr
 
 
 def test_cp_track_survives_embedding_failure(tmp_path_factory):
@@ -839,33 +384,31 @@ def test_cp_track_survives_embedding_failure(tmp_path_factory):
     ).exists()
 
 
-def test_shard_meta_json_matches_the_cell_table(pipeline_outputs):
-    """Every sample's meta.json is its cell's row of cell_table.parquet's
-    meta_* columns: the two are built by the same function from the same
-    CSVs, and join on (meta_well, meta_tile, meta_cell_index)."""
+def test_each_embedding_carries_its_own_cells_metadata(pipeline_outputs):
+    """CONCAT_EMBEDDINGS joins each embedding to its cell's row by the
+    sample's table_row: every cell's meta_barcode is its own sample's
+    upBarcode, cell for cell."""
     exp_dir, _ = pipeline_outputs
-    cell_images_dir = exp_dir / "cell_images" / "batch1"
-    cell_table = pl.read_parquet(cell_images_dir / "cell_table.parquet")
-    (shard,) = (cell_images_dir / "shards" / "well1").iterdir()
-    metas = [
-        json.loads(sample["meta.json"])
-        for sample in wds.WebDataset(str(shard), shardshuffle=False)
-    ]
-    assert len(metas) == cell_table.height
-    assert all(list(meta) == list(CELL_META_SCHEMA) for meta in metas)
-    assert pl.DataFrame(metas, schema=CELL_META_SCHEMA).equals(
-        cell_table.select(list(CELL_META_SCHEMA))
+    embeddings = pl.read_parquet(
+        exp_dir / "embeddings" / "batch1" / "embeddings.parquet"
     )
+    dataset = next((exp_dir / "starcall_output").glob("well1_cell_crops_*"))
+    samples = list(wds.WebDataset(shard_urls(dataset), shardshuffle=False).decode())
+    barcodes = {s["json"]["table_row"]: s["json"]["upBarcode"] for s in samples}
+    assert len(barcodes) == embeddings.height
+    assert embeddings["meta_barcode"].to_list() == [
+        barcodes[i] for i in embeddings["meta_cell_index"]
+    ]
 
 
 def test_embeddings_produced_with_joined_metadata(pipeline_outputs):
-    """Every cell in the shards is embedded, with the same seven meta_*
-    columns QC saw -- from each sample's meta.json, plus meta_batch."""
+    """Every cell in the cell dataset is embedded, with the same six meta_*
+    columns QC saw."""
     exp_dir, _ = pipeline_outputs
     metadata = pl.read_parquet(
         exp_dir / "cell_metadata" / "batch1" / "metadata.parquet"
     )
-    assert metadata.height == sum(n_b * n_c for _, n_b, n_c in _VARIANTS.values())
+    assert metadata.height == _N_CELLS
     embeddings = pl.read_parquet(
         exp_dir / "embeddings" / "batch1" / "embeddings.parquet"
     )
@@ -881,25 +424,12 @@ def test_embeddings_produced_with_joined_metadata(pipeline_outputs):
 def two_experiment_outputs(tmp_path_factory):
     """Two experiments, the first with two wells: EMBED_CELLS' per-well fan-out
     and CONCAT_EMBEDDINGS, and ComBat across experiments (which needs two).
-    batch2's tile image is seeded differently, so the experiments differ."""
-    global _make_tile_image
+    batch2's images are seeded differently, so the experiments differ."""
     exp_dir = tmp_path_factory.mktemp("nf_two_experiments")
     _write_synthetic_experiment(exp_dir, wells=("well1", "well2"))
-    original = _make_tile_image
-
-    def _other_image(channels: int) -> np.ndarray:
-        rng = np.random.default_rng(1)
-        return rng.integers(
-            0, 255, size=(1, channels, _TILE_SIZE, _TILE_SIZE), dtype=np.uint16
-        )
-
     other = exp_dir / "experiment2"
     other.mkdir()
-    try:
-        _make_tile_image = _other_image
-        _write_synthetic_experiment(other)
-    finally:
-        _make_tile_image = original
+    _write_synthetic_experiment(other, seed=1)
     params_path = exp_dir / "params.yaml"
     params = yaml.safe_load(params_path.read_text())
     (entry,) = yaml.safe_load((other / "params.yaml").read_text())["experiments"]
@@ -924,22 +454,13 @@ def _submitted(exp_dir: Path, process: str) -> list[str]:
     )
 
 
-def test_each_well_publishes_its_own_webdataset(two_experiment_outputs):
-    exp_dir, _ = two_experiment_outputs
-    shards = exp_dir / "cell_images" / "batch1" / "shards"
-    assert sorted(p.name for p in shards.iterdir()) == ["well1", "well2"]
-    assert [p.name for p in (shards / "well2").iterdir()] == [
-        "well_2_shard_000000.tar.gz"
-    ]
-
-
 def test_embed_cells_runs_once_per_well(two_experiment_outputs):
     """One EMBED_CELLS task per well, and one CONCAT_EMBEDDINGS per experiment."""
     exp_dir, _ = two_experiment_outputs
     assert _submitted(exp_dir, "EMBED_CELLS") == [
-        "batch1 well1",
-        "batch1 well2",
-        "batch2 well1",
+        "batch1 well 1",
+        "batch1 well 2",
+        "batch2 well 1",
     ]
     assert _submitted(exp_dir, "CONCAT_EMBEDDINGS") == ["batch1", "batch2"]
 
@@ -948,7 +469,7 @@ def test_concat_embeddings_stacks_every_well(two_experiment_outputs):
     """batch1's embeddings.parquet holds both wells' cells, and only the
     stacked table is published -- never the per-well parts."""
     exp_dir, _ = two_experiment_outputs
-    n_cells = sum(n_b * n_c for _, n_b, n_c in _VARIANTS.values())
+    n_cells = _N_CELLS
     published = exp_dir / "embeddings" / "batch1"
     assert [p.name for p in published.glob("*.parquet")] == ["embeddings.parquet"]
     embeddings = pl.read_parquet(published / "embeddings.parquet")
@@ -1228,87 +749,19 @@ def test_run_ovwt_and_run_feature_selection_gate_their_stages(tmp_path_factory):
         assert not (base / skipped).exists(), skipped
 
 
-def test_pipeline_takes_wells_and_grid_from_starcall_config_when_omitted(
-    tmp_path_factory,
-):
-    """wells can be omitted from an experiment entry entirely: the nested
-    snakemake then takes starcall's own `wells`, and the tile grid is
-    always its `sequencing_grid_size`. Proves BUILD_CELL_IMAGES leaves
-    wells out of its --configfile rather than passing an empty override
-    (the stub reads the project config the way starcall's Snakefile
-    does)."""
-
-    exp_dir = tmp_path_factory.mktemp("nf_experiment_auto_grid")
-    _write_synthetic_experiment(exp_dir, grid_from_project_config=True)
-
-    checkpoint_path = tmp_path_factory.mktemp("weights_auto_grid") / "checkpoint.pth"
-    _write_tiny_checkpoint(checkpoint_path)
-
-    result = _run_nextflow(exp_dir, checkpoint_path)
-    assert result.returncode == 0, result.stderr
-
-    embeddings = pl.read_parquet(
-        exp_dir / "embeddings" / "batch1" / "embeddings.parquet"
-    )
-    assert embeddings.height == sum(n_b * n_c for _, n_b, n_c in _VARIANTS.values())
-
-
-def test_pipeline_defaults_data_dirs_under_starcall_workflow_dir_when_omitted(
-    tmp_path_factory,
-):
-    """phenotyping_dir/segmentation_dir/sequencing_dir can be omitted from
-    an experiment entry entirely -- proves build_cell_images_prepare.py's
-    resolve_data_dir default to a subdirectory of starcall_workflow_dir
-    (matching starcall-workflow's own default-config.yaml naming, when no
-    project config.yaml exists to say otherwise) works through the real
-    Snakemake/Hydra plumbing, not just by construction."""
-
-    exp_dir = tmp_path_factory.mktemp("nf_experiment_default_dirs")
-    _write_synthetic_experiment(exp_dir, omit_data_dirs=True)
-
-    checkpoint_path = tmp_path_factory.mktemp("weights_default_dirs") / "checkpoint.pth"
-    _write_tiny_checkpoint(checkpoint_path)
-
-    result = _run_nextflow(exp_dir, checkpoint_path)
-    assert result.returncode == 0, result.stderr
-
-
-def test_pipeline_reads_data_dirs_from_project_config_yaml_when_nonstandard(
-    tmp_path_factory,
-):
-    """A starcall-workflow project's own config.yaml can remap
-    phenotyping_dir/sequencing_dir to nonstandard subdirectory names --
-    proves resolve_data_dir reads that real project config (not just a
-    fixed 'phenotyping'/'sequencing' guess) through the real Nextflow/Hydra
-    plumbing, the actual case this behavior exists for ("handle cases
-    where the output looks different for whatever reason")."""
-
-    exp_dir = tmp_path_factory.mktemp("nf_experiment_custom_dirs")
-    _write_synthetic_experiment(
-        exp_dir,
-        project_config_dir_names={
-            "phenotyping_dir": "custom_pheno",
-            "sequencing_dir": "custom_seq",
-        },
-    )
-
-    checkpoint_path = tmp_path_factory.mktemp("weights_custom_dirs") / "checkpoint.pth"
-    _write_tiny_checkpoint(checkpoint_path)
-
-    result = _run_nextflow(exp_dir, checkpoint_path)
-    assert result.returncode == 0, result.stderr
-
-    cell_table = pl.read_parquet(
-        exp_dir / "cell_images" / "batch1" / "cell_table.parquet"
-    )
-    assert cell_table.height == sum(n_b * n_c for _, n_b, n_c in _VARIANTS.values())
-
-
 def _one_experiment_params(tmp_path: Path) -> Path:
     """The repo's params.yaml with one (never-run) experiment in it."""
     params = yaml.safe_load((_PROJECT_ROOT / "params.yaml").read_text())
     params["experiments"] = [
-        {"batch_stem": "e1", "starcall_workflow_dir": str(tmp_path / "swd")}
+        {
+            "batch_stem": "e1",
+            "wells": [
+                {
+                    "celltable": str(tmp_path / "well1.csv"),
+                    "celldataset": str(tmp_path / "well1_cell_crops"),
+                }
+            ],
+        }
     ]
     path = tmp_path / "one_experiment_params.yaml"
     path.write_text(yaml.safe_dump(params))
@@ -1364,6 +817,19 @@ def test_fails_fast_when_experiments_is_empty(tmp_path):
     )
     assert result.returncode != 0
     assert "experiments must be a non-empty list" in result.stderr + result.stdout
+
+
+def test_fails_fast_when_a_wells_file_is_missing(tmp_path):
+    """A wells: path that isn't there stops the run when the workflow stages
+    it, naming the path, rather than surfacing as an ignored task failure."""
+    result = _run_validation_only(
+        tmp_path,
+        experiments_file=_one_experiment_params(tmp_path),
+        pipeline_dir=tmp_path,
+        cell_dino_checkpoint=tmp_path / "ckpt.pth",
+    )
+    assert result.returncode != 0
+    assert "well1.csv" in result.stderr + result.stdout
 
 
 # ---------------------------------------------------------------------------
@@ -1510,428 +976,3 @@ def test_rerunning_reproduces_the_published_tables(reproducibility_outputs):
         if key in ("ovwt", "blocklist"):
             continue
         assert first[key].equals(second[key]), key
-
-
-# ===========================================================================
-# The real-starcall tests: containerized, opt-in via `--container`.
-#
-# Everything above fakes the nested `snakemake` with a stub on PATH. These
-# run starcall-workflow for real -- background correction, stitching,
-# stardist/cellpose segmentation, base calling -- inside a real build of the
-# root Dockerfile (its `ops` env), on a deliberately tiny slice of real
-# data: testing_data/lmna_t3_mini (12 cycles of one 512 px sequencing tile,
-# one 512 px phenotype tile; generate it with
-# `uv run python scripts/prepare_real_starcall_test_data.py --minimal`).
-# Minutes, not the hour-plus the old full-size fixture took.
-#
-# Both stop after EMBED_CELLS (params.embeddings_only): everything
-# downstream is covered by the synthetic suite, and a few dozen real cells
-# are too few for QC thresholds and OVWT folds to mean anything.
-#
-# They self-skip unless the fixture exists and `docker` is on PATH. Set
-# FISSEQ_TEST_IMAGE to an already-built image tag to skip the
-# `docker build` (the slow part of a first run).
-#
-# KNOWN GOTCHA: a container runtime with its own file-sharing allowlist
-# (Docker Desktop on macOS/Windows) can silently refuse to bind paths
-# outside that list. BUILD_CELL_IMAGES then fails inside the container with
-# "No such file or directory" on a path that `ls` shows fine from the host
-# -- a container-visibility problem, not a pipeline bug. Add this repo's
-# temp dirs to the runtime's shared paths.
-# ===========================================================================
-
-_MINI_FIXTURE_DIR = _PROJECT_ROOT / "testing_data" / "lmna_t3_mini"
-_MINI_INPUT_DIR = _MINI_FIXTURE_DIR / "starcall_input"
-_MINI_CONFIG = Path(__file__).parent / "fixtures" / "lmna_t3_mini_config.yaml"
-_IMAGE_TAG = "fisseq-embeddings-pipeline:real-starcall-test"
-_MINI_WELL = "well1_subset1"
-_MINI_TILE = "tile00x00y"  # the one tile of grid size 1, in starcall's naming
-
-
-def _skip_reason() -> str | None:
-    if not (_MINI_INPUT_DIR / _MINI_WELL).is_dir():
-        return (
-            "real-data fixture not present -- generate it with "
-            "`uv run python scripts/prepare_real_starcall_test_data.py --minimal` "
-            "(see testing_data/README.md)"
-        )
-    if shutil.which("docker") is None:
-        return "docker not on PATH -- needed to build and run the pipeline image"
-    return None
-
-
-def _write_starcall_workflow_dir(dest: Path) -> Path:
-    """One experiment's `starcall_workflow_dir`: just the fixture's
-    config.yaml and its input/ tree. starcall's code comes from the pinned
-    clone baked into the image (snakemake/Snakefile includes it), so no
-    checkout lives here -- the same shape a real experiment directory has.
-    snakemake's --directory is also its lock directory, so it must be
-    per-experiment."""
-    dest.mkdir(parents=True)
-    shutil.copy(_MINI_CONFIG, dest / "config.yaml")
-    shutil.copytree(_MINI_INPUT_DIR, dest / "input")
-    return dest
-
-
-@pytest.fixture(scope="session")
-def real_starcall_image():
-    reason = _skip_reason()
-    if reason:
-        pytest.skip(reason)
-    prebuilt = os.environ.get("FISSEQ_TEST_IMAGE")
-    if prebuilt:
-        return prebuilt
-    subprocess.run(
-        # Built from the workspace root (fisseq-common and uv.lock live there).
-        [
-            "docker",
-            "build",
-            "-f",
-            str(_PROJECT_ROOT / "Dockerfile"),
-            "-t",
-            _IMAGE_TAG,
-            str(_PROJECT_ROOT.parents[1]),
-        ],
-        check=True,
-        timeout=3600,
-    )
-    return _IMAGE_TAG
-
-
-@pytest.fixture(scope="session")
-def real_starcall_experiment(tmp_path_factory):
-    """One starcall_workflow_dir + checkpoint shared by both tests, so
-    starcall's expensive chain runs once (in local mode)."""
-    reason = _skip_reason()
-    if reason:
-        pytest.skip(reason)
-    root = tmp_path_factory.mktemp("real_starcall")
-    swd = _write_starcall_workflow_dir(root / "starcall-workflow")
-    checkpoint_path = root / "checkpoint.pth"
-    _write_tiny_checkpoint(checkpoint_path)
-    return swd, checkpoint_path
-
-
-@pytest.fixture(scope="session")
-def real_starcall_local_run(
-    real_starcall_image, real_starcall_experiment, tmp_path_factory
-):
-    """The from-raw local-mode run, shared: test_real_starcall_local checks
-    it, and test_real_starcall_profile_mode builds on its starcall outputs."""
-    swd, checkpoint_path = real_starcall_experiment
-    pipeline_dir, result = _run_real_pipeline(
-        tmp_path_factory.mktemp("real_starcall_local"),
-        real_starcall_image,
-        swd,
-        checkpoint_path,
-    )
-    return swd, checkpoint_path, pipeline_dir, result
-
-
-def _run_real_pipeline(
-    tmp_path: Path,
-    image: str,
-    swd: Path,
-    checkpoint_path: Path,
-    timeout: int = 3600,
-    **extra_params,
-) -> tuple[Path, subprocess.CompletedProcess]:
-    """The outer pipeline under Docker (nextflow.config's default), nested
-    starcall running inside BUILD_CELL_IMAGES' container, stopping after
-    EMBED_CELLS."""
-    pipeline_dir = tmp_path / "pipeline"
-    pipeline_dir.mkdir()
-    params = yaml.safe_load((_PROJECT_ROOT / "params.yaml").read_text())
-    params["experiments"] = [
-        {
-            "batch_stem": "lmna_t3",
-            "starcall_workflow_dir": str(swd),
-            "wells": [_MINI_WELL],
-        }
-    ]
-    params_file = tmp_path / "params.yaml"
-    params_file.write_text(yaml.safe_dump(params))
-
-    start = time.monotonic()
-    result = _run_nextflow(
-        pipeline_dir,
-        checkpoint_path,
-        params_file=params_file,
-        profile=None,  # nextflow.config's default: Docker
-        timeout=timeout,
-        extra_params={
-            "container_image": image,
-            "window": _WINDOW,
-            "embeddings_only": "true",
-            # Every image here is ~512 px, so two nested jobs at once --
-            # even both segmentation models -- fit in well under 8GB.
-            "snakemake_cores": 2,
-            # Docker's --gpus fails outright on a GPU-less host.
-            "starcall_gpu": "false",
-            **extra_params,
-        },
-    )
-    print(f"real-starcall run took {time.monotonic() - start:.0f}s")
-    return pipeline_dir, result
-
-
-def _assert_cells_embedded(pipeline_dir: Path, result: subprocess.CompletedProcess):
-    output = result.stdout + result.stderr
-    assert result.returncode == 0, output
-    assert "Error is ignored" not in result.stdout, output
-
-    cell_table = pl.read_parquet(
-        pipeline_dir / "cell_images" / "lmna_t3" / "cell_table.parquet"
-    )
-    assert cell_table.height > 0
-    assert cell_table.columns[: len(CELL_META_SCHEMA)] == list(CELL_META_SCHEMA)
-
-    embeddings = pl.read_parquet(
-        pipeline_dir / "embeddings" / "lmna_t3" / "embeddings.parquet"
-    )
-    assert embeddings.height == cell_table.height
-    assert any(c.startswith("emb_") for c in embeddings.columns)
-    meta_cols = list(CELL_METADATA_SCHEMA)
-    assert embeddings.columns[: len(meta_cols)] == meta_cols
-    return cell_table
-
-
-@pytest.mark.container
-def test_image_path_has_conda_after_the_venv(real_starcall_image):
-    """A starcall child job re-enters the image with the image's own PATH,
-    and --use-conda shells out to a bare `conda` there. Bare `python` must
-    still be the venv's."""
-    result = subprocess.run(
-        [
-            "docker",
-            "run",
-            "--rm",
-            real_starcall_image,
-            "/bin/sh",
-            "-c",
-            "command -v conda && command -v python",
-        ],
-        capture_output=True,
-        text=True,
-        check=True,
-        timeout=300,
-    )
-    assert result.stdout.split() == [
-        "/opt/conda/bin/conda",
-        "/opt/fisseqmono/.venv/bin/python",
-    ]
-
-
-@pytest.mark.container
-def test_image_has_cp4_cellprofiler(real_starcall_image):
-    """run_cellprofiler's `conda: 'cp4'` is a named env, which --use-conda
-    only activates, never creates: the image has to ship it. Activated the
-    way snakemake does in a child job. Neither real-starcall run below has
-    cp_features, so this is the only check that CellProfiler can start."""
-    result = subprocess.run(
-        [
-            "docker",
-            "run",
-            "--rm",
-            real_starcall_image,
-            "/bin/bash",
-            "-c",
-            "source /opt/conda/bin/activate cp4 && cellprofiler --version",
-        ],
-        capture_output=True,
-        text=True,
-        timeout=300,
-    )
-    assert result.returncode == 0, result.stderr
-    assert "4.2.4" in result.stdout + result.stderr
-
-
-@pytest.mark.container
-def test_real_starcall_local(real_starcall_local_run):
-    """Real starcall, local mode: every starcall rule, and make_cell_shard
-    and make_well_shards, run inside BUILD_CELL_IMAGES' own container,
-    through snakemake/Snakefile (the image's pinned starcall Snakefile plus
-    our rules), from raw input (the tile grid, the fixture config.yaml's
-    sequencing_grid_size, needs no pre-existing tile directories)."""
-    swd, _, pipeline_dir, result = real_starcall_local_run
-    _assert_cells_embedded(pipeline_dir, result)
-
-    grid_dir = swd / "phenotyping" / f"{_MINI_WELL}_grid1"
-    shard_dir = grid_dir / f"cells_raw_shards_{_WINDOW}_{_SHARD_DIR_SUFFIX}"
-    assert [p.name for p in shard_dir.iterdir()] == [
-        f"well_{_MINI_WELL.removeprefix('well')}_shard_000000.tar.gz"
-    ]
-    # The tile shard is temp(), so snakemake deleted it once the well's
-    # shards were packed; make_cell_shard stitches the tile in memory, so
-    # starcall's temp() raw_pt.tif is never written for it -- see
-    # docs/architecture.md decision 17.
-    tile_dir = grid_dir / _MINI_TILE
-    assert not (tile_dir / f"cells_raw_shard_{_WINDOW}.tar").exists()
-    assert not (tile_dir / "raw_pt.tif").exists()
-
-
-@pytest.mark.container
-def test_shard_matches_starcall_stitched_tile(
-    real_starcall_image, real_starcall_local_run
-):
-    """make_cell_shard stitches the tile's image and mask itself, in memory,
-    with starcall's stitch_well_section/stitch_segmentation_section. Its
-    samples must equal a shard cut from the raw_pt.tif / cells_mask.tif
-    starcall's own stitch_tile_pt / stitch_tile_segmentation write, crop
-    for crop."""
-    swd, _, pipeline_dir, _ = real_starcall_local_run
-    if not (pipeline_dir / "cell_images" / "lmna_t3" / "cell_table.parquet").exists():
-        pytest.skip("the local-mode run failed -- see test_real_starcall_local")
-    grid_dir = swd / "phenotyping" / f"{_MINI_WELL}_grid1"
-    tile_dir = grid_dir / _MINI_TILE
-    starcall_tifs = [tile_dir / "raw_pt.tif", tile_dir / "cells_mask.tif"]
-    (reads_csv,) = (swd / "sequencing" / f"{_MINI_WELL}_grid1" / _MINI_TILE).glob(
-        "cells_reads*.csv"
-    )
-
-    try:
-        # starcall's own Snakefile alone; --notemp keeps the two temp() tifs.
-        subprocess.run(
-            [
-                "docker",
-                "run",
-                "--rm",
-                "-u",
-                f"{os.getuid()}:{os.getgid()}",
-                "-e",
-                "HOME=/tmp",
-                "-e",
-                "XDG_CACHE_HOME=/tmp",
-                "-v",
-                f"{swd}:{swd}",
-                real_starcall_image,
-                "/opt/conda/envs/ops/bin/snakemake",
-                "--snakefile",
-                "/opt/fisseq-embeddings-pipeline/starcall-workflow/workflow/Snakefile",
-                "--directory",
-                str(swd),
-                "--cores",
-                "2",
-                "--notemp",
-                "--rerun-triggers",
-                "mtime",
-                "--",
-                *map(str, starcall_tifs),
-            ],
-            check=True,
-            timeout=1800,
-        )
-        expected_tar = swd / "expected_shard.tar"
-        write_tile_shard(
-            TileShardConfig(
-                output_dir=str(swd / "expected_shard_log"),
-                image_tif=str(starcall_tifs[0]),
-                mask_tif=str(starcall_tifs[1]),
-                segmentation_csv=str(tile_dir / "cells.csv"),
-                reads_csv=str(reads_csv),
-                well=_MINI_WELL,
-                tile=_MINI_TILE,
-                window=_WINDOW,
-                output_tar=str(expected_tar),
-            )
-        )
-    finally:
-        for path in starcall_tifs:
-            path.unlink(missing_ok=True)
-
-    (packed,) = (grid_dir / f"cells_raw_shards_{_WINDOW}_{_SHARD_DIR_SUFFIX}").glob(
-        "*.tar.gz"
-    )
-    expected = list(wds.WebDataset(str(expected_tar), shardshuffle=False).decode())
-    actual = list(wds.WebDataset(str(packed), shardshuffle=False).decode())
-    assert len(actual) == len(expected) > 0
-    for want, got in zip(expected, actual):
-        assert got["__key__"] == want["__key__"]
-        np.testing.assert_array_equal(got["crop.npy"], want["crop.npy"])
-        np.testing.assert_array_equal(got["mask.npy"], want["mask.npy"])
-        assert got["meta.json"] == want["meta.json"]
-
-
-_FAKE_RUNTIME = """#!/bin/sh
-# Stands in for apptainer on a compute node. The job already runs inside the
-# pipeline image here (the fake "cluster" backgrounds it inside
-# BUILD_CELL_IMAGES' own container), so check what the jobscript passed
-# and run the job as the real runtime would.
-#   exec --bind SRC:DST,... IMAGE /bin/sh -c SCRIPT_TEXT JOBSCRIPT
-[ "$1" = exec ] || { echo "fake runtime: expected 'exec', got $1" >&2; exit 90; }
-[ "$2" = --bind ] || { echo "fake runtime: expected --bind, got $2" >&2; exit 91; }
-for pair in $(echo "$3" | tr ',' ' '); do
-    [ -e "${pair%%:*}" ] || { echo "fake runtime: bind source missing: $pair" >&2; exit 92; }
-done
-echo "entered $4 for $8" >> "$(dirname "$0")/fake_runtime.log"
-shift 4
-exec "$@"
-"""
-
-
-@pytest.mark.container
-def test_real_starcall_profile_mode(
-    real_starcall_image, real_starcall_local_run, tmp_path
-):
-    """Real starcall under a starcall_profile: the nested snakemake 7
-    submits each starcall job through the profile's `cluster:` command and
-    our --jobscript, which re-enters starcall_job_image.
-
-    The "cluster" is `sh` backgrounding the jobscript, and the container
-    runtime is a fake that validates the jobscript's arguments and then
-    runs the job in place -- the job is already inside the image, since the
-    submit command runs inside BUILD_CELL_IMAGES' container. That exercises
-    snakemake's real profile/--jobscript handling and our template's
-    formatting, guard and bind list end to end; the one thing only a real
-    cluster can check is apptainer itself re-entering the .sif on a node.
-
-    Builds on the local-mode run, re-submitting only the last few cheap
-    per-tile jobs: the fake cluster has no status command, so a job killed
-    outright (say, out of memory) would never report back and the run
-    would hang rather than fail.
-    """
-    swd, checkpoint_path, local_dir, _ = real_starcall_local_run
-    if not (local_dir / "cell_images" / "lmna_t3" / "cell_table.parquet").exists():
-        pytest.skip("the local-mode run failed -- see test_real_starcall_local")
-    # Remove the tile's cell table and the well's shards, and let
-    # mtime-based rerun rebuild them (and only them) through the "cluster"
-    # -- make_cell_shard and make_well_shards included.
-    grid_dir = swd / "phenotyping" / f"{_MINI_WELL}_grid1"
-    tile_dir = grid_dir / _MINI_TILE
-    shard_dir = grid_dir / f"cells_raw_shards_{_WINDOW}_{_SHARD_DIR_SUFFIX}"
-    (tile_dir / "cells.csv").unlink(missing_ok=True)
-    shutil.rmtree(shard_dir, ignore_errors=True)
-
-    fake_runtime = swd / "fake_apptainer"
-    fake_runtime.write_text(_FAKE_RUNTIME)
-    fake_runtime.chmod(0o755)
-    profile_dir = swd / "fake_cluster_profile"
-    profile_dir.mkdir(exist_ok=True)
-    (profile_dir / "config.yaml").write_text(
-        yaml.safe_dump(
-            {
-                # snakemake appends the jobscript path; print a job id first.
-                "cluster": 'sh -c \'sh "$0" > "$0.out" 2>&1 & echo $!\'',
-                "jobs": 1,
-                "latency-wait": 30,
-            }
-        )
-    )
-
-    pipeline_dir, result = _run_real_pipeline(
-        tmp_path,
-        real_starcall_image,
-        swd,
-        checkpoint_path,
-        starcall_profile=profile_dir,
-        starcall_job_image="/images/pipeline.sif",
-        starcall_container_bin=fake_runtime,
-        timeout=1200,
-    )
-    _assert_cells_embedded(pipeline_dir, result)
-    assert len(list(shard_dir.glob("*.tar.gz"))) == 1
-    assert not (tile_dir / "raw_pt.tif").exists()
-
-    log = swd / "fake_runtime.log"
-    assert log.exists(), result.stdout
-    assert "entered /images/pipeline.sif" in log.read_text()

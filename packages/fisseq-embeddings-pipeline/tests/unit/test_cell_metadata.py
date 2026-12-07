@@ -1,11 +1,11 @@
 """Tests for BUILD_CELL_METADATA.
 
 Covers build_cell_metadata() -- the flat meta_* projection of
-BUILD_CELL_IMAGES' cell_table.parquet that feeds QC_FILTER -- plus
+BUILD_CELL_TABLE's cell_table.parquet that feeds QC_FILTER -- plus
 empty-table handling and the Hydra main() CLI end-to-end.
 
 The projection itself is shared with BUILD_CP_FEATURES via
-utils/cell_table.py, so the two stages can't drift on the four columns
+utils/cell_table.py, so the two stages can't drift on the three columns
 that become the shared stages' EMBEDDINGS_JOIN_KEYS; test_projection_matches_cp_features
 below pins that.
 """
@@ -52,19 +52,17 @@ def _cfg(cell_table: Path, **overrides) -> CellMetadataConfig:
 
 def _row(
     well: str,
-    tile: str,
-    tile_cell_index: int,
+    cell_index: int,
     barcode: str,
     aa_changes: str,
     edit_distance: int,
     **cp_features,
 ) -> dict:
-    """One row of BUILD_CELL_IMAGES' cell_table.parquet: its meta_*
+    """One row of BUILD_CELL_TABLE's cell_table.parquet: its meta_*
     columns, then CellProfiler columns under their own names."""
     row = {
         "meta_well": well,
-        "meta_tile": tile,
-        "meta_cell_index": tile_cell_index,
+        "meta_cell_index": cell_index,
         "meta_barcode": barcode,
         "meta_aa_changes": aa_changes,
         "meta_edit_distance": edit_distance,
@@ -89,9 +87,9 @@ def test_build_cell_metadata_projects_meta_columns(tmp_path: Path):
     cell_table = _write_cell_table(
         tmp_path / "cell_table.parquet",
         [
-            _row("well1", "tile0x0y", 0, "bc1", "A1A", 0),
-            _row("well1", "tile0x0y", 1, "bc2", "A1B:tagged", 1),
-            _row("well2", "tile1x0y", 0, "bc3", "synonymous", 0),
+            _row("well1", 0, "bc1", "A1A", 0),
+            _row("well1", 1, "bc2", "A1B:tagged", 1),
+            _row("well2", 0, "bc3", "synonymous", 0),
         ],
     )
 
@@ -108,12 +106,12 @@ def test_build_cell_metadata_projects_meta_columns(tmp_path: Path):
 
 
 def test_build_cell_metadata_carries_join_keys(tmp_path: Path):
-    """The four columns FILTER_EMBEDDINGS/FILTER_CP_FEATURES join QC's
+    """The three columns FILTER_EMBEDDINGS/FILTER_CP_FEATURES join QC's
     output back on -- the reason this stage exists rather than pointing
     QC_FILTER straight at cell_table.parquet."""
     cell_table = _write_cell_table(
         tmp_path / "cell_table.parquet",
-        [_row("well1", "tile0x0y", 0, "bc1", "A1A", 0)],
+        [_row("well1", 0, "bc1", "A1A", 0)],
     )
 
     result = build_cell_metadata(_cfg(cell_table))
@@ -122,12 +120,12 @@ def test_build_cell_metadata_carries_join_keys(tmp_path: Path):
 
 
 def test_build_cell_metadata_drops_features_and_the_variant_class(tmp_path: Path):
-    """No feature columns -- QC only ever needs the seven meta_* fields --
+    """No feature columns -- QC only ever needs the six meta_* fields --
     and no meta_variant_class: QC and every stage after it derive the
     class from meta_aa_changes themselves."""
     cell_table = _write_cell_table(
         tmp_path / "cell_table.parquet",
-        [_row("well1", "tile0x0y", 0, "bc1", "A1A", 0, Cells_AreaShape_Area=1.0)],
+        [_row("well1", 0, "bc1", "A1A", 0, Cells_AreaShape_Area=1.0)],
     )
 
     result = build_cell_metadata(_cfg(cell_table))
@@ -151,12 +149,11 @@ def test_projection_matches_cp_features(tmp_path: Path):
     """BUILD_CELL_METADATA and BUILD_CP_FEATURES must agree cell-for-cell
     on the meta_* columns -- FILTER_CP_FEATURES inner-joins one against
     QC's filtering of the other."""
-    cell_images_dir = tmp_path / "cell_images"
     cell_table = _write_cell_table(
-        cell_images_dir / "cell_table.parquet",
+        tmp_path / "cell_table" / "cell_table.parquet",
         [
-            _row("well1", "tile0x0y", 0, "bc1", "A1A", 0, Cells_AreaShape_Area=1.0),
-            _row("well1", "tile0x0y", 1, "bc2", "A1B", 1, Cells_AreaShape_Area=2.0),
+            _row("well1", 0, "bc1", "A1A", 0, Cells_AreaShape_Area=1.0),
+            _row("well1", 1, "bc2", "A1B", 1, Cells_AreaShape_Area=2.0),
         ],
     )
 
@@ -164,7 +161,7 @@ def test_projection_matches_cp_features(tmp_path: Path):
     cp_features = build_cp_features(
         CpFeaturesConfig(
             output_dir="/tmp/out",
-            cell_images_dir=str(cell_images_dir),
+            cell_table=str(cell_table),
             batch_stem="b",
         )
     )
@@ -180,10 +177,10 @@ def test_projection_matches_cp_features(tmp_path: Path):
 
 def test_main_runs_end_to_end_via_cli(tmp_path: Path):
     cell_table = _write_cell_table(
-        tmp_path / "cell_images" / "cell_table.parquet",
+        tmp_path / "cell_table" / "cell_table.parquet",
         [
-            _row("well1", "tile0x0y", 0, "bc1", "A1A", 0),
-            _row("well1", "tile0x0y", 1, "bc2", "A1B", 0),
+            _row("well1", 0, "bc1", "A1A", 0),
+            _row("well1", 1, "bc2", "A1B", 0),
         ],
     )
     output_dir = tmp_path / "out"

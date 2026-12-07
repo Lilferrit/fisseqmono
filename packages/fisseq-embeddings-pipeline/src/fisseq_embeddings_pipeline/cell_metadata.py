@@ -1,29 +1,26 @@
 """BUILD_CELL_METADATA.
 
-Projects BUILD_CELL_IMAGES' ``cell_table.parquet`` down to the seven
+Projects BUILD_CELL_TABLE's ``cell_table.parquet`` down to the six
 ``meta_*`` columns QC_FILTER reads (``utils.cell_table.CELL_METADATA_SCHEMA``:
 ``meta_batch``, added here, plus the table's own key and QC fields), as one
-per-experiment ``metadata.parquet`` -- no images, no feature columns, no
-starcall-workflow tree access.
+per-experiment ``metadata.parquet`` -- no images, no feature columns.
 
 This stage exists to make QC_FILTER the pipeline's shared fan-out point,
 independent of the image-reading cellDINO track: QC depends only on the
 cell table, so QC thresholds can be retuned (and the whole QC report
-regenerated) without touching the shards at all.
+regenerated) without touching the cell datasets at all.
 
 Structurally the analogue of ``fisseq-data-pipeline``'s own ``INPUT``
 stage: the cheap read-and-normalize step that turns what the upstream
 produced into the one per-batch parquet QC_FILTER consumes. The table
-already carries canonical ``meta_*`` names (BUILD_CELL_IMAGES renames the
-reads tables' genotype columns), so all this adds is ``meta_batch`` --
-which neither the table nor the shards carry, being a run-level name --
+already carries canonical ``meta_*`` names (BUILD_CELL_TABLE renames the
+cell tables' genotype columns), so all this adds is ``meta_batch`` --
+which the table doesn't carry, being a run-level name --
 and it leaves out ``meta_variant_class``, which QC and every stage after
 it derive from ``meta_aa_changes`` themselves.
 
-EMBED_CELLS builds the same seven columns from each shard sample's
-``meta.json``, written from the same per-tile CSVs by the same function
-(``build_cell_images_table.tile_cell_meta``), so a cell's ``meta_*``
-values are identical in QC's input and in ``embeddings.parquet``.
+CONCAT_EMBEDDINGS joins this table onto the embeddings, so a cell's
+``meta_*`` values are identical in QC's input and in ``embeddings.parquet``.
 
 Note this stage sees every row of ``cell_table.parquet``. Every downstream
 consumer joins ``filtered_cells.parquet`` back on ``JOIN_KEYS`` with an
@@ -57,10 +54,7 @@ class CellMetadataConfig(AppConfig):
     Attributes
     ----------
     cell_table : str
-        Path to BUILD_CELL_IMAGES' ``cell_table.parquet``. Unlike
-        ``CpFeaturesConfig.cell_images_dir``, this is the file itself,
-        not the directory holding it: the BUILD_CELL_METADATA process
-        gets it straight from BUILD_CELL_IMAGES' output.
+        Path to BUILD_CELL_TABLE's ``cell_table.parquet``.
     batch_stem : str
         This experiment's identifier, written into every row as
         ``meta_batch`` -- one run covers exactly one experiment, matching
@@ -84,7 +78,7 @@ def build_cell_metadata(cfg: CellMetadataConfig) -> pl.DataFrame:
     -------
     pl.DataFrame
         One row per cell, with exactly ``CELL_METADATA_SCHEMA``'s columns:
-        ``meta_batch``, ``meta_well``, ``meta_tile``, ``meta_cell_index``,
+        ``meta_batch``, ``meta_well``, ``meta_cell_index``,
         ``meta_barcode``, ``meta_aa_changes``, ``meta_edit_distance``.
         An empty frame carrying that schema if the cell table has no rows
         (nothing to infer column types from otherwise).
@@ -127,7 +121,7 @@ def main(cfg: DictConfig) -> None:
 
         python -m fisseq_embeddings_pipeline.cell_metadata \\
             output_dir=./out \\
-            cell_table=/pipeline/cell_images/experiment1/cell_table.parquet \\
+            cell_table=/pipeline/cell_table/experiment1/cell_table.parquet \\
             batch_stem=experiment1 \\
             random_seed=0
     """
