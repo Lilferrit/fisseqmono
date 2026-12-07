@@ -2,8 +2,6 @@
 // fisseq_common.stages.finalize). Joins the per-method aggregates (every feature: fisseqborn
 // applies the blocklist), z-scores to the synonymous variants, adds the impact score and
 // per-variant metadata (from filtered_keys), and joins the passthrough aggregates raw, last.
-//
-// Shared by both pipelines. conf/modules.config sets publishDir.
 
 include { threadEnv } from '../functions'
 

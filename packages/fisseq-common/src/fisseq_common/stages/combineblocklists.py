@@ -31,7 +31,24 @@ class CombineBlocklistsParams(AppConfig):
 
 
 def run_combine_blocklists(cfg: CombineBlocklistsParams) -> None:
-    """Run the stage with ``cfg`` (``output_dir`` must exist)."""
+    """
+    Run COMBINE_BLOCKLISTS: concatenate the per-method blocklists into one table.
+
+    Parameters
+    ----------
+    cfg : CombineBlocklistsParams
+        Stage configuration; ``output_dir`` must already exist (see
+        :func:`fisseq_common.stages.config.prepare_output`).
+
+    Raises
+    ------
+    ValueError
+        If ``cfg.blocklist_files`` matches no file.
+
+    Notes
+    -----
+    Writes ``{output_root.}blocklist.parquet`` to ``cfg.output_dir`` and logs progress.
+    """
     output_dir = pathlib.Path(cfg.output_dir)
 
     prefix = f"{cfg.output_root}." if cfg.output_root is not None else ""

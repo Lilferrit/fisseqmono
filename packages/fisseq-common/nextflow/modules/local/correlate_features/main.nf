@@ -1,7 +1,5 @@
 // CORRELATE_FEATURES: per-feature Pearson r between one bootstrap replicate's two half
 // aggregates, for one method (python -m fisseq_common.stages.correlatefeatures).
-//
-// Shared by both pipelines. conf/modules.config sets publishDir.
 
 include { threadEnv } from '../functions'
 

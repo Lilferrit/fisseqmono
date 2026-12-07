@@ -64,7 +64,24 @@ class BlocklistParams(AppConfig):
 
 
 def run_blocklist(cfg: BlocklistParams) -> None:
-    """Run the stage with ``cfg`` (``output_dir`` must exist)."""
+    """
+    Run BLOCKLIST: write the median correlation per feature for one aggregation method.
+
+    Parameters
+    ----------
+    cfg : BlocklistParams
+        Stage configuration; ``output_dir`` must already exist (see
+        :func:`fisseq_common.stages.config.prepare_output`).
+
+    Raises
+    ------
+    ValueError
+        If ``cfg.correlation_files`` matches no file.
+
+    Notes
+    -----
+    Writes ``{output_root.}{output_name}.parquet`` to ``cfg.output_dir`` and logs progress.
+    """
     output_dir = pathlib.Path(cfg.output_dir)
 
     prefix = f"{cfg.output_root}." if cfg.output_root is not None else ""

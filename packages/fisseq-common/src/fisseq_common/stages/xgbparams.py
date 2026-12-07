@@ -139,7 +139,7 @@ def split_indices_stratified(
     test_size: float = 0.2,
 ) -> tuple[np.ndarray, np.ndarray]:
     """
-    Produce an 80/20 stratified train/holdout index split.
+    Split row positions into stratified train and holdout sets.
 
     Parameters
     ----------
@@ -164,12 +164,6 @@ def split_indices_stratified(
     :func:`sklearn.model_selection.train_test_split` raises ``ValueError`` on
     them -- so they are excluded from the stratified split and appended to
     ``train_idx``, with a logged warning. No row is discarded.
-
-    This is a two-way split on purpose. It used to be an 80/10/10
-    train/test/val split whose caller
-    (:func:`fisseq_common.stages.ovwt.ovwt_batchwise`) used only two of the
-    three slots, silently throwing 10% of each fold's rows away; the outer
-    k-fold's own test rows already serve as the test set.
     """
     all_idx = np.arange(len(labels))
     unique, counts = np.unique(labels, return_counts=True)
@@ -212,10 +206,6 @@ def train_binary_xgboost(
     weights are computed with :func:`sklearn.utils.compute_sample_weight`
     when ``cfg.xgboost.weigh_samples`` is ``True``. Early stopping is applied
     against the validation set.
-
-    Shared by every binary classifier entry point that needs it (e.g.
-    ``ovwt.py``) so the fit/predict loop itself is defined once; consumers
-    vary only in which column and positive value they pass.
 
     Parameters
     ----------

@@ -147,9 +147,6 @@ class QcFilterParams(AppConfig):
     assign_cell_index: bool = False
 
 
-# --- read_file / combine_cell_files ---
-
-
 def read_file(cell_file_path: pathlib.Path) -> pl.LazyFrame:
     """
     Read a single cell file into a lazy frame.
@@ -228,9 +225,6 @@ def combine_cell_files(
     )
 
 
-# --- filter_columns ---
-
-
 def filter_columns(lf: pl.LazyFrame, cfg: QcFilterParams) -> pl.LazyFrame:
     """
     Rename input columns to canonical meta names and retain only QC-relevant columns.
@@ -241,10 +235,7 @@ def filter_columns(lf: pl.LazyFrame, cfg: QcFilterParams) -> pl.LazyFrame:
     label (``cfg.label_column``) and an optional tag (``META_VARIANT_TAG_COL``,
     ``null`` when no tag is present). Then drops all columns except meta
     columns (``meta_`` prefix) and CellProfiler feature columns (starting
-    with an uppercase letter and containing ``_``) -- the latter are a
-    no-op against metadata.parquet, which never has such columns, but are
-    kept for parity with cell_files inputs that do (e.g. a raw upstream
-    cell table).
+    with an uppercase letter and containing ``_``), if any.
 
     Parameters
     ----------
@@ -273,9 +264,6 @@ def filter_columns(lf: pl.LazyFrame, cfg: QcFilterParams) -> pl.LazyFrame:
     meta_columns = [col for col in schema_names if col.startswith("meta_")]
 
     return lf.select(pl.col(meta_columns + cell_profiler_columns))
-
-
-# --- get_barcode_counts / get_barcodes_per_variant / add_qc_queries ---
 
 
 def get_barcode_counts(lf: pl.LazyFrame, cfg: QcFilterParams) -> pl.LazyFrame:
@@ -408,9 +396,6 @@ def add_qc_queries(
     return lf, barcode_count_lf, variants_per_barcode_lf
 
 
-# --- select_variants ---
-
-
 def select_variants(
     lf: pl.LazyFrame,
     cfg: QcFilterParams,
@@ -443,8 +428,30 @@ def select_variants(
     handles this naturally). If every eligible variant is allow-listed,
     `n_variants` has no effect for this run and a warning is logged.
 
-    Runs upstream of :func:`add_qc_queries`, so ``barcode_counts``/
+    Runs before :func:`add_qc_queries`, so ``barcode_counts``/
     ``variants_per_barcode`` reflect the post-selection population.
+
+    Parameters
+    ----------
+    lf : pl.LazyFrame
+        Cell-level frame containing ``cfg.label_column``.
+    cfg : QcFilterParams
+        Supplies ``label_column``.
+    variant_downsample_classes : tuple of str
+        Classes (from :func:`fisseq_common.variant.classify_variant`) the cap applies to.
+    n_variants : int
+        Maximum number of distinct eligible variants kept (excluding allow-listed ones).
+    mode : str
+        ``"top"`` or ``"random"``; one of ``VARIANT_DOWNSAMPLE_MODES``.
+    seed : int
+        Seed of the ``"random"`` mode's variant hash; unused by ``"top"``.
+    variant_allow_list_file : str, optional
+        Parquet file of variants that bypass the cap. ``None`` disables the allow-list.
+
+    Returns
+    -------
+    pl.LazyFrame
+        The retained rows, with ``lf``'s columns. Row order is not guaranteed.
 
     Raises
     ------
@@ -560,13 +567,33 @@ def add_downsampled_pseudo_variants(
       fewer rows than that are skipped entirely for this amount (no
       clamping, no partial keep).
 
-    To generate pseudo rows for multiple amounts, call this once per amount
-    and concatenate the results — see :func:`run_qc_filter`.
+    Call once per amount and concatenate the results for several amounts.
 
     Selection is deterministic given `seed`: each row gets a seeded hash of
     its (`meta_source_file`, `meta_source_file_idx`) identity, rows are
     ranked by that hash within their `cfg.label_column` group, and the
     lowest-ranked rows up to the target are kept.
+
+    Parameters
+    ----------
+    lf : pl.LazyFrame
+        QC-surviving cell rows; must carry ``meta_source_file`` and
+        ``meta_source_file_idx``.
+    cfg : QcFilterParams
+        Supplies ``label_column``.
+    downsample_classes : tuple of str
+        Classes (from :func:`fisseq_common.variant.classify_variant`) eligible for
+        pseudo-variant generation.
+    downsample_amount : float or int
+        Fraction in ``(0, 1]`` or per-variant cell count, as described above.
+    seed : int
+        Seed of the row hash that ranks rows within a variant.
+
+    Returns
+    -------
+    pl.LazyFrame
+        Only the pseudo-variant rows, with ``cfg.label_column`` and
+        ``META_VARIANT_TAG_COL`` carrying the ``downsample-{amount}`` tag.
 
     Raises
     ------
@@ -634,7 +661,7 @@ def run_qc_filter(
     Parameters
     ----------
     cfg : QcFilterParams
-        The stage config (``output_dir`` must exist).
+        The stage config; ``output_dir`` must already exist.
     sort_output_by : list of str, optional
         Columns to sort ``filtered_cells`` by before writing. ``add_qc_queries``'
         inner joins are not order-preserving under Polars' multithreaded execution,
@@ -651,13 +678,17 @@ def run_qc_filter(
         input already carries its own per-well ``meta_cell_index``, so it leaves this off.
         ``None`` (the default) uses ``cfg.assign_cell_index``.
 
+    Raises
+    ------
+    ValueError
+        For an unrecognized cell-file suffix, an invalid ``variant_downsample_mode`` or
+        ``downsample_amounts`` value.
+
     Notes
     -----
-    Output files, with ``prefix`` = ``{output_root}.`` when ``output_root`` is set:
-
-    - ``{prefix}filtered_cells.parquet``
-    - ``{prefix}barcode_counts.parquet``
-    - ``{prefix}variants_per_barcode.parquet``
+    Writes ``filtered_cells.parquet``, ``barcode_counts.parquet`` and
+    ``variants_per_barcode.parquet`` to ``cfg.output_dir``, each name prefixed
+    ``{output_root}.`` when ``output_root`` is set.
     """
     output_dir = pathlib.Path(cfg.output_dir)
     prefix = f"{cfg.output_root}." if cfg.output_root is not None else ""

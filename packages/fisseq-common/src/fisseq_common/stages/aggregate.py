@@ -52,22 +52,20 @@ from .config import AppConfig, CellsInput, feature_selector, row_keys, stage_mai
 from .filter import load_cells, variant_classification
 
 #: Number of feature columns aggregated per Polars query when no explicit
-#: ``feature_chunk_size`` is given. Aggregating every feature in one query is
-#: what OOM-killed the production ``AGGREGATE_FEATURE_TYPE`` / ``AGGREGATE_HALF``
-#: tasks: peak memory scales with ``chunk_size x n_labels`` (and, for the
-#: reference-based aggregators, the cross-joined control pool on top).
+#: ``feature_chunk_size`` is given. Aggregating every feature in one query
+#: OOM-kills full-size ``AGGREGATE_FEATURE_TYPE`` / ``AGGREGATE_HALF`` tasks: peak
+#: memory scales with ``chunk_size x n_labels`` (plus, for the reference-based
+#: aggregators, the cross-joined control pool).
 #:
-#: This default is sized to the memory one task is granted, not to a property
-#: of the data -- ``params.aggregate_feature_chunk_size`` is the knob, and
+#: The default is sized to the memory one task is granted, not to a property of
+#: the data; ``params.aggregate_feature_chunk_size`` is the knob and
 #: ``params.yaml`` carries the sizing rule. ``32`` assumes >=128 GB per task at
 #: production shape, where the reference-based aggregators cost roughly 3 GB
 #: (AUROC) to 4.5 GB (KS) per feature in the chunk. See
 #: ``tests/benchmarks/README.md``.
 #:
-#: ``None`` disables chunking entirely -- every feature in one query, the
-#: pre-chunking behaviour. That is what OOM-killed production, so it is an
-#: opt-in escape hatch (for small inputs, or for reproducing the old shape),
-#: not a supported setting for a full-size batch.
+#: ``None`` disables chunking (every feature in one query): for small inputs
+#: only, not a supported setting for a full-size batch.
 DEFAULT_FEATURE_CHUNK_SIZE: int = 32
 
 
@@ -81,9 +79,9 @@ class BaseAggregator(abc.ABC):
     else: resolving the feature columns (``feature_selector``),
     building the reference pool (only for :class:`ReferenceBasedAggregator`
     subclasses -- see :meth:`_reference_lf`), grouping non-control rows
-    into per-label list columns, and assembling the final per-dimension
+    into per-label list columns, and assembling the final per-feature
     expressions -- entirely in Arrow, no numpy materialization, no
-    per-(group, dimension) Python loop.
+    per-(group, feature) Python loop.
 
     Parameters
     ----------
@@ -94,6 +92,14 @@ class BaseAggregator(abc.ABC):
         Polars selector expression identifying feature columns to
         aggregate. Defaults to ``FEATURE_SELECTOR`` (every non-``meta_``
         column); the embeddings pipeline passes ``EMBEDDING_SELECTOR``.
+    feature_chunk_size : int or None
+        Number of feature columns evaluated per Polars query; ``None`` disables chunking.
+        Defaults to :data:`DEFAULT_FEATURE_CHUNK_SIZE`.
+
+    Raises
+    ------
+    ValueError
+        If ``feature_chunk_size`` is below 1.
     """
 
     _stat_suffix: ClassVar[str]
@@ -117,9 +123,8 @@ class BaseAggregator(abc.ABC):
         Split ``feature_cols`` into :attr:`feature_chunk_size`-wide chunks.
 
         A :attr:`feature_chunk_size` of ``None`` yields one chunk holding
-        every dimension. An empty ``feature_cols`` still yields one (empty)
-        chunk rather than no chunks at all -- :meth:`aggregate` must emit its
-        one-row-per-label frame either way.
+        every feature. An empty ``feature_cols`` still yields one (empty)
+        chunk, so :meth:`aggregate` emits its one-row-per-label frame either way.
         """
         size = self.feature_chunk_size
         if size is None:
@@ -133,11 +138,10 @@ class BaseAggregator(abc.ABC):
     @staticmethod
     def _native_clean(feat: str) -> pl.Expr:
         """
-        Drop null, NaN, and Inf entries from a per-label list column for
-        ``feat`` before any further native list-based computation.
-        ``is_finite()`` on a Float64 element is ``False`` for null/NaN/Inf
-        alike -- the same filter :meth:`ReferenceBasedAggregator._reference_lf`
-        applies to the flat reference-pool columns.
+        Drop null, NaN, and Inf entries from the per-label list column for ``feat``.
+
+        ``is_finite()`` is ``False`` for null/NaN/Inf alike; the reference pool is
+        filtered the same way (:meth:`ReferenceBasedAggregator._reference_lf`).
         """
         return pl.col(feat).list.eval(pl.element().filter(pl.element().is_finite()))
 
@@ -146,9 +150,9 @@ class BaseAggregator(abc.ABC):
         lf: pl.LazyFrame, feature_cols: list[str]
     ) -> Optional[pl.LazyFrame]:
         """
-        Reference frame to cross-join before computing :meth:`_feature_expr`,
-        or ``None``. Overridden by :class:`ReferenceBasedAggregator`; plain
-        aggregators (mean/median) don't need a reference pool at all.
+        Return the reference frame to cross-join before :meth:`_feature_expr`, or ``None``.
+
+        Overridden by :class:`ReferenceBasedAggregator`.
         """
         return None
 
@@ -160,18 +164,13 @@ class BaseAggregator(abc.ABC):
         reference_lf: Optional[pl.LazyFrame],
     ) -> pl.LazyFrame:
         """
-        Shared group_by/select boilerplate: group non-control rows by
-        ``self.label_col`` into per-group list columns, then select
-        ``exprs`` (one aliased native-Polars expression per embedding
-        dimension) against those list columns. Stays entirely in Arrow --
-        no Python boxing.
+        Group non-control rows by ``self.label_col`` into per-group list columns, then
+        select ``exprs`` (one aliased native-Polars expression per feature) against them.
 
         ``reference_lf``, if given, is the single-row
-        :meth:`ReferenceBasedAggregator._reference_lf` output; it's
-        cross-joined onto the per-group list frame so every group row also
-        carries each dimension's ``{feat}_ref`` reference list column. A
-        single-row cross join only broadcasts the reference row onto every
-        existing group row -- it does not multiply row count.
+        :meth:`ReferenceBasedAggregator._reference_lf` output; the cross join broadcasts
+        it onto every group row (adding each feature's ``{feat}_ref`` column) without
+        multiplying rows.
         """
         variant_lists = (
             lf.filter(~CONTROL_COLUMN)
@@ -187,13 +186,12 @@ class BaseAggregator(abc.ABC):
 
     def _prep_exprs(self, feat: str) -> list[pl.Expr]:
         """
-        Optional helper expressions to materialize via a ``with_columns``
-        pass before ``_feature_expr`` runs, keyed by feature name. Empty
-        by default (no extra pass, no behavior or performance change for
-        aggregators that don't override this). See
-        :class:`SignedKSAggregator` for the motivating case --
-        kept as a hook for any future aggregator that needs to hoist a
-        subexpression referenced more than once.
+        Return helper expressions to materialize via ``with_columns`` before
+        ``_feature_expr`` runs.
+
+        Empty by default. An aggregator overrides it to hoist a subexpression that
+        ``_feature_expr`` references more than once (see :class:`SignedKSAggregator`),
+        so Polars evaluates it once.
         """
         return []
 
@@ -201,15 +199,12 @@ class BaseAggregator(abc.ABC):
         """
         Compute per-label statistics for every feature column.
 
-        Dimensions are processed :attr:`feature_chunk_size` at a time. Each
+        Features are processed :attr:`feature_chunk_size` at a time. Each
         chunk projects ``lf`` down to the label column, the control flag and
-        that chunk's dimensions *before* grouping -- that projection is the
-        whole point, since it lets the Parquet scan read only those columns
-        and keeps both the grouped list columns and the cross-joined
-        reference pool proportional to the chunk width rather than to the
-        total dimension count. The per-chunk results (one row per label, a
-        few hundred columns each) are joined back together on the label,
-        which costs nothing next to the grouped cell-level data.
+        that chunk's features *before* grouping, so the Parquet scan reads only
+        those columns and the grouped list columns and cross-joined reference
+        pool scale with the chunk width. The per-chunk results are joined back
+        together on the label.
 
         Parameters
         ----------
@@ -256,19 +251,19 @@ class BaseAggregator(abc.ABC):
                 else result.join(part, on=self.label_col, how="left")
             )
 
-        # Required, not cosmetic: group_by is not order-preserving under
-        # Polars' multithreaded execution, so without this the row order
-        # (and therefore every downstream file) varies run to run.
+        # group_by is not order-preserving under Polars' multithreaded
+        # execution, so sort to keep every downstream file reproducible.
         assert result is not None  # _feature_chunks never returns []
         return result.sort(self.label_col).lazy()
 
     @abc.abstractmethod
     def _feature_expr(self, feat: str) -> pl.Expr:
         """
-        Native Polars expression computing this aggregator's statistic for
-        one feature column, evaluated against the per-label list
-        columns (and, for :class:`ReferenceBasedAggregator` subclasses, the
-        cross-joined ``{feat}_ref`` column) built by :meth:`aggregate`.
+        Return the native Polars expression computing this aggregator's statistic for ``feat``.
+
+        It is evaluated against the per-label list columns (and, for
+        :class:`ReferenceBasedAggregator` subclasses, the cross-joined ``{feat}_ref``
+        column) built by :meth:`aggregate`, and aliased ``{feat}{_stat_suffix}``.
         """
         raise NotImplementedError
 
@@ -276,29 +271,19 @@ class BaseAggregator(abc.ABC):
 class ReferenceBasedAggregator(BaseAggregator):
     """
     Base for aggregators that compare each variant group against a shared
-    control/reference pool (KS, QQ, AUROC): builds the single-row reference
-    frame and lets :meth:`BaseAggregator.aggregate` cross-join it in
-    automatically.
+    control/reference pool (KS, QQ, AUROC).
     """
 
     @staticmethod
     def _reference_lf(lf: pl.LazyFrame, feature_cols: list[str]) -> pl.LazyFrame:
         """
-        Single-row LazyFrame holding one ``{feat}_ref`` list column per
-        feature with the finite control-row values for that feature.
+        Return a single-row LazyFrame of one ``{feat}_ref`` list column per feature.
 
-        The reference pool is shared by every variant label (a single
-        global control group, not split per-label), so this stays a single
-        row and is cross-joined onto the per-label variant-list frame
-        rather than collected eagerly: the reference pool and the
-        per-group variant lists then live in the same lazy query graph,
-        letting the streaming engine manage memory instead of Python
-        holding numpy arrays for the whole aggregation call.
-
-        ``is_finite()`` is ``False`` for null/NaN/Inf alike, so filtering
-        on it drops all three in one pass — the same set
-        :meth:`BaseAggregator._native_clean` drops from per-group list
-        columns.
+        Each list holds the finite control-row values of that feature. The pool is one
+        global control group shared by every variant label, and stays lazy (cross-joined
+        by :meth:`BaseAggregator._native_aggregate_feature_batch`, not collected) so the
+        engine manages its memory. Null/NaN/Inf are dropped, as
+        :meth:`BaseAggregator._native_clean` does per group.
         """
         exprs = [
             pl.col(f).filter(pl.col(f).is_finite()).implode().alias(f"{f}_ref")
@@ -333,9 +318,8 @@ class MADAggregator(BaseAggregator):
     _stat_suffix = "_MAD"
 
     def _feature_expr(self, feat: str) -> pl.Expr:
-        # Verified against np.median(np.abs(vals - np.median(vals))) for
-        # empty, single-value, normal, and NaN/Inf-present cases — matches
-        # exactly (see test_mad_native_matches_numpy_with_nan_inf_present).
+        # Matches np.median(np.abs(vals - np.median(vals))) (see
+        # test_mad_native_matches_numpy_with_nan_inf_present).
         return (
             self._native_clean(feat)
             .list.eval((pl.element() - pl.element().median()).abs())
@@ -350,8 +334,8 @@ class StdAggregator(BaseAggregator):
     _stat_suffix = "_std"
 
     def _feature_expr(self, feat: str) -> pl.Expr:
-        # Confirmed: list.std(ddof=1) returns null for lists of length < 2
-        # (see test_std_native_single_value_group_returns_null).
+        # list.std(ddof=1) is null for lists shorter than 2 (see
+        # test_std_native_single_value_group_returns_null).
         return (
             self._native_clean(feat)
             .list.std(ddof=1)
@@ -369,25 +353,20 @@ class KSAggregator(ReferenceBasedAggregator):
 
     def _ks_stat_expr(self, feat: str) -> tuple[pl.Expr, pl.Expr, pl.Expr]:
         """
-        Returns ``(ks_stat, n_group, n_ref)`` as unaliased, un-nulled
-        exprs — the raw two-sample KS statistic and the group/reference
-        sizes it was computed from, before :meth:`_feature_expr`'s
-        null-handling and aliasing. Shared with
-        :class:`KSNegLogPValueAggregator`, which reuses ``ks_stat`` and
-        the sizes to derive a p-value instead of recomputing the
-        statistic.
+        Return ``(ks_stat, n_group, n_ref)``: the raw two-sample KS statistic and the
+        group/reference sizes, unaliased and before :meth:`_feature_expr`'s null handling.
+
+        Shared with :class:`KSNegLogPValueAggregator`, which derives a p-value from them.
         """
         ref_list = pl.col(f"{feat}_ref")
         n_ref = ref_list.list.len()
 
         # Signed-weight cumulative-sum KS statistic: +1/n_group per variant
         # value, -1/n_ref per reference value. Sort the combined values,
-        # cumsum the weights, and take the max |cumsum| — but only at the
-        # LAST position of each run of tied values (ties must be resolved
-        # together, not mid-tie, or a spurious intermediate extremum can
-        # exceed the true statistic). Verified against
-        # scipy.stats.ks_2samp across 500 randomized trials, including
-        # tie-heavy integer data and n=1 groups.
+        # cumsum the weights, and take the max |cumsum| -- but only at the
+        # LAST position of each run of tied values (resolving ties mid-run can
+        # give a spurious extremum above the true statistic). Matches
+        # scipy.stats.ks_2samp.
         group_list = self._native_clean(feat)
         n_group = group_list.list.len()
 
@@ -403,16 +382,16 @@ class KSAggregator(ReferenceBasedAggregator):
         cumsum = w_sorted.list.eval(pl.element().cum_sum())
         next_val = val_sorted.list.shift(-1)
         # `!=` between two List columns is whole-list equality, not
-        # element-wise — subtract instead (arithmetic *is* element-wise
-        # for List columns) and compare each element to 0 inside list.eval.
+        # element-wise; subtract (element-wise for List columns) and compare
+        # each element to 0 inside list.eval.
         diff = val_sorted - next_val
         is_last_f = diff.list.eval(
             ((pl.element() != 0) | pl.element().is_null()).cast(pl.Float64)
         )
         candidate = cumsum.list.eval(pl.element().abs())
-        # Non-last positions become 0.0 (multiply, not pl.when — when/then
-        # does not broadcast element-wise over a List(Boolean) predicate),
-        # which never wins the subsequent max since a KS statistic is >= 0.
+        # Non-last positions become 0.0 (multiply, not pl.when: when/then does
+        # not broadcast element-wise over a List(Boolean) predicate); they never
+        # win the max since a KS statistic is >= 0.
         ks_stat = (candidate * is_last_f).list.max()
 
         return ks_stat, n_group, n_ref
@@ -438,43 +417,21 @@ class KSNegLogPValueAggregator(KSAggregator):
 
     Reports evidence strength against the null hypothesis "this variant
     group's values are drawn from the same distribution as the reference
-    control" — larger values mean more significant departures. This
-    reuses the exact same KS D-statistic as :class:`KSAggregator` (via
-    :meth:`KSAggregator._ks_stat_expr`) rather than recomputing it; only
-    the D -> p-value conversion is new.
+    control"; larger values mean more significant departures. Reuses
+    :class:`KSAggregator`'s D-statistic (:meth:`KSAggregator._ks_stat_expr`).
 
-    The p-value is computed from the asymptotic (large-sample /
-    "limiting") two-sided Kolmogorov distribution — the classical
-    closed-form ``Q(x) = 2 * sum_{k=1}^inf (-1)^(k-1) exp(-2 k^2 x^2)``
-    with ``x = D * sqrt(n_e)``, ``n_e = n_group * n_ref / (n_group +
-    n_ref)`` — not an exact finite-sample distribution. This is the same
-    conceptual caveat as scipy's ``ks_2samp(..., mode='asymp')``, and is
-    appropriate here given the large per-well/per-guide cell counts this
-    pipeline typically works with. Note, however, that this is
-    numerically the classical limiting distribution (equivalent to
-    ``scipy.stats.kstwobign.sf(D * sqrt(n_e))``, matches to ~1e-14), which
-    is *not* the same number as scipy's own ``kstwo.sf``-based asymp
-    p-value (``ks_2samp``'s default 'asymp' mode uses a more refined
-    finite-sample algorithm from Marsaglia et al. that can differ from
-    this classical formula by tens of percent in ``p`` even at n in the
-    hundreds, since the classical KS limit theorem converges slowly) —
-    see the test suite for a direct comparison of the two.
+    The p-value comes from the asymptotic two-sided Kolmogorov distribution,
+    ``Q(x) = 2 * sum_{k=1}^inf (-1)^(k-1) exp(-2 k^2 x^2)`` with
+    ``x = D * sqrt(n_e)`` and ``n_e = n_group * n_ref / (n_group + n_ref)``,
+    not an exact finite-sample distribution. It equals
+    ``scipy.stats.kstwobign.sf(D * sqrt(n_e))`` (to ~1e-14) but not
+    ``ks_2samp``'s default 'asymp' p-value, whose finite-sample algorithm can
+    differ by tens of percent in ``p`` at n in the hundreds.
 
-    The truncated alternating series this is computed from is reliable in
-    the significant/large-D regime this aggregator is meant to rank
-    variants by, but is numerically imprecise very close to D=0 (p near
-    1, ``-log10(p)`` near 0). That's not a problem in practice here, since
-    near-null variants aren't the ones being ranked by this statistic —
-    don't read precision into values near 0.
-
-    Benchmark (300 labels x 300 features, 30 cells/group synthetic data;
-    see ``tests/benchmarks/benchmark_pvalue_aggregators.py``):
-    ``KSAggregator`` took 2.53s / 306.6KB peak traced Python allocations
-    (839.6MB RSS delta) vs. ``KSNegLogPValueAggregator``'s 14.24s / 702.1KB
-    (973.5MB RSS delta) — computing the p-value adds ~5.6x time and
-    ~134MB additional peak RSS over the base KS statistic alone (dominated
-    by the ``k_terms=100``-wide logsumexp series evaluated per
-    (label, feature) pair).
+    The truncated series is imprecise very close to D=0 (p near 1,
+    ``-log10(p)`` near 0); don't read precision into values near 0. Cost is
+    several times the base KS statistic
+    (``tests/benchmarks/benchmark_pvalue_aggregators.py``).
     """
 
     _stat_suffix = "_KSnegLogP"
@@ -484,35 +441,23 @@ class KSNegLogPValueAggregator(KSAggregator):
         d: pl.Expr, n_e: pl.Expr, k_terms: int = 100
     ) -> pl.Expr:
         """
-        ``-log10(p)`` for the two-sided asymptotic KS p-value, computed
-        via logsumexp over the alternating Kolmogorov series to stay
-        finite for small p (large ``D * sqrt(n_e)``), where naively
-        summing ``exp(...)`` terms in linear space underflows to exactly
-        0.0 and produces ``-log10(0)`` = null/inf well before the true
-        p-value is small enough to stop mattering for ranking hits.
+        Return ``-log10(p)`` for the two-sided asymptotic KS p-value.
 
-        Writing ``S = sum_{k=1}^{k_terms} (-1)^(k-1) exp(-2 k^2 n_e D^2)``
-        and ``m`` for the k=1 term's exponent (the largest, i.e. least
-        negative, since the exponent is monotonically decreasing in k):
-        every term factors as ``sign_k * exp(m) * exp(exponent_k - m)``,
-        so ``S = exp(m) * R`` where ``R = sum_k sign_k * exp(exponent_k -
-        m)``. Each ``exp(exponent_k - m)`` is bounded in ``(0, 1]`` (since
-        ``exponent_k - m <= 0``), so ``R`` is a well-conditioned O(1) sum
-        safe to compute in linear space, while ``m`` itself — the only
-        part that can be arbitrarily large in magnitude — is never
-        exponentiated: ``log10(p) = log10(2) + m / ln(10) + log10(R)`` is
-        computed directly from ``m`` and ``log10(R)``, both finite.
+        Computed in log space so it stays finite for small p (large
+        ``D * sqrt(n_e)``), where summing ``exp(...)`` terms in linear space
+        underflows to 0.0 and gives ``-log10(0)``.
 
-        Validated against ``scipy.stats.kstwobign.sf(D * sqrt(n_e))``
-        (max abs error ~6e-14 across 20 randomized trials, D in
-        [0.01, 0.999], n_e in [2, 500]).
+        With ``S = sum_{k=1}^{k_terms} (-1)^(k-1) exp(-2 k^2 n_e D^2)`` and ``m``
+        the k=1 exponent (the largest, since exponents decrease in k), each term is
+        ``sign_k * exp(m) * exp(exponent_k - m)``, so ``S = exp(m) * R`` with
+        ``R = sum_k sign_k * exp(exponent_k - m)``. Every ``exp(exponent_k - m)``
+        lies in ``(0, 1]``, so ``R`` is safe in linear space and ``m`` is never
+        exponentiated: ``log10(p) = log10(2) + m / ln(10) + log10(R)``.
         """
         ks = np.arange(1, k_terms + 1, dtype=np.float64)
-        # Compile-time literals (not per-row): k^2 and the alternating
-        # sign for k=1..k_terms, each a 1-row List(Float64) that
-        # broadcasts row-wise against the N-row `m`-derived exprs below —
-        # same idiom as QQCorrelationAggregator._native_quantiles'
-        # `probs_lit`.
+        # k^2 and the alternating sign for k=1..k_terms, each a 1-row
+        # List(Float64) literal that broadcasts against the N-row exprs below
+        # (as `probs_lit` does in _native_quantiles).
         k_sq = pl.lit(pl.Series([(ks**2).tolist()]))
         sign = pl.lit(pl.Series([((-1.0) ** (ks - 1)).tolist()]))
 
@@ -524,10 +469,8 @@ class KSNegLogPValueAggregator(KSAggregator):
 
         ln10 = np.log(10.0)
         neg_log10_p = -(np.log10(2.0) + m / ln10 + big_r.log10())
-        # Clamps float noise near D~0 (p slightly > 1) and the degenerate
-        # D=0 case, where the alternating series is a near-zero
-        # oscillation (Grandi's-series-like) rather than a clean sum —
-        # -log10(p) can never legitimately be negative (p <= 1 always).
+        # -log10(p) is never negative (p <= 1); clamp float noise near D~0 and
+        # the D=0 case, where the alternating series oscillates near zero.
         return neg_log10_p.clip(lower_bound=0.0)
 
     def _feature_expr(self, feat: str) -> pl.Expr:
@@ -575,18 +518,12 @@ class SignedKSAggregator(ReferenceBasedAggregator):
 
     def _prep_exprs(self, feat: str) -> list[pl.Expr]:
         """
-        Materializes, once per feature, the expensive shared
-        subexpressions that :meth:`_feature_expr` needs twice (for its
-        max and min reductions): the signed-weight cumulative sum and
-        the tie-position penalty mask. See
-        :meth:`BaseAggregator._prep_exprs` for why this hoisting is
-        required for performance, not just style.
+        Materialize, once per feature, the signed-weight cumulative sum and the
+        tie-position penalty mask that :meth:`_feature_expr` uses in both its max and
+        min reductions (see :meth:`BaseAggregator._prep_exprs`).
 
-        Same signed-weight cumulative-sum construction as KSAggregator:
-        the cumsum at a combined-sorted position IS
-        F_group(x) - F_ref(x), so unlike the unsigned statistic we keep
-        the sign of the maximizing value instead of discarding it via
-        abs().
+        Same construction as :class:`KSAggregator`: the cumsum at a combined-sorted
+        position is F_group(x) - F_ref(x), and here its sign is kept.
         """
         ref_list = pl.col(f"{feat}_ref")
         group_list = self._native_clean(feat)
@@ -606,13 +543,11 @@ class SignedKSAggregator(ReferenceBasedAggregator):
         is_last_f = diff.list.eval(
             ((pl.element() != 0) | pl.element().is_null()).cast(pl.Float64)
         )
-        # cumsum is provably bounded in [-1, 1]: g_weight sums to
-        # exactly +1.0 over the group's values, ref_weight to exactly
-        # -1.0 over the reference's, so any prefix sum is a difference
-        # of two fractions each in [0, 1]. SENTINEL only needs to
-        # exceed 2.0 to push a non-last position out of range in both
-        # directions; 10.0 gives headroom. is_last_f is exactly 0.0/1.0,
-        # so this additive masking has no 0 * inf risk.
+        # cumsum is bounded in [-1, 1]: g_weight sums to +1.0 over the group's
+        # values and ref_weight to -1.0 over the reference's, so any prefix sum
+        # is a difference of two fractions in [0, 1]. SENTINEL only needs to
+        # exceed 2.0 to push a non-last position out of range either way.
+        # is_last_f is exactly 0.0/1.0, so the additive mask has no 0 * inf risk.
         penalty = (1.0 - is_last_f) * self._SENTINEL
 
         return [
@@ -630,13 +565,10 @@ class SignedKSAggregator(ReferenceBasedAggregator):
         penalty = pl.col(self._penalty_col(feat))
         group_len = pl.col(self._grouplen_col(feat))
 
-        # Extremum via two reductions over the materialized cumsum/penalty
-        # columns instead of arg_max + indexed gather (list.get).
-        #
-        # Tie-break convention (deliberate, documented): if the max and
-        # min last-position cumsum values have exactly equal magnitude
-        # but opposite sign, the POSITIVE value wins. See
-        # test_signed_ks_aggregator_tie_break_prefers_positive_on_exact_magnitude_tie.
+        # Extremum via two reductions instead of arg_max + indexed gather.
+        # Tie-break: if the max and min last-position cumsum values have equal
+        # magnitude and opposite sign, the POSITIVE value wins (see
+        # test_signed_ks_aggregator_tie_break_prefers_positive_on_exact_magnitude_tie).
         masked_for_max = cumsum - penalty
         masked_for_min = cumsum + penalty
         pos_max = masked_for_max.list.max()
@@ -688,29 +620,20 @@ class QQCorrelationAggregator(ReferenceBasedAggregator):
     @staticmethod
     def _native_quantiles(list_expr: pl.Expr, probs: np.ndarray) -> pl.Expr:
         """
-        Per-row quantiles of a list column at fixed probability points
-        ``probs``, matching ``np.quantile(..., interpolation="linear")``
-        bit-for-bit (verified across 200 randomized trials, including
-        single-element and empty lists).
+        Return the per-row quantiles of a list column at fixed probabilities ``probs``.
 
-        Computed via one sort + a per-row index gather rather than one
-        ``list.eval(...quantile...)`` call per probability point: with 100
-        quantile points and hundreds of features per aggregation call, the
-        naive one-expression-per-point approach makes the ``.select()``
-        call contain ``n_quantiles * n_features`` sub-expressions (50,000
-        at the defaults), which measured *slower* than the numpy loop it
-        replaces (247.9s vs a 157.4s baseline at 500 labels x 500 features
-        x 100 quantiles). This version measured 22.5s at the same scale.
+        Matches ``np.quantile(..., interpolation="linear")``, including single-element
+        and empty lists (null).
 
-        ``null_on_oob=True`` on the gathers is required, not defensive
-        padding: an empty list (``n=0``) produces negative/garbage indices
-        after the ``(n - 1)`` scaling, and Polars' ``when/otherwise`` does
-        not short-circuit — the ``otherwise`` branch is evaluated for every
-        row before the mask is applied, so an out-of-bounds gather raises
-        regardless of whether that row's result is later discarded
-        (confirmed directly: without ``null_on_oob``, a single empty group
-        anywhere in the data crashes the whole query with
-        ``OutOfBoundsError``).
+        Uses one sort plus a per-row index gather, not one ``list.eval(...quantile...)``
+        per probability point: that makes the ``.select()`` hold
+        ``n_quantiles * n_features`` sub-expressions and measured slower than a numpy
+        loop.
+
+        ``null_on_oob=True`` on the gathers is required: an empty list gives
+        out-of-range indices after the ``(n - 1)`` scaling, and Polars'
+        ``when/otherwise`` evaluates every branch for every row, so without it a
+        single empty group anywhere raises ``OutOfBoundsError``.
         """
         n = list_expr.list.len()
         sorted_list = list_expr.list.eval(pl.element().sort())
@@ -732,18 +655,12 @@ class QQCorrelationAggregator(ReferenceBasedAggregator):
         ref_list = pl.col(f"{feat}_ref")
         n_ref = ref_list.list.len()
 
-        # Reference-side quantiles and their centering are fixed per
-        # feature (the reference pool doesn't vary by group) but are now
-        # computed per row via _native_quantiles rather than once in plain
-        # numpy, since the reference pool lives in the query graph — every
-        # row gets the identical broadcast reference list post-cross-join,
-        # so this recomputes the same quantiles redundantly per group
-        # rather than once per feature.
+        # The reference pool lives in the query graph, so its quantiles are
+        # recomputed per row (every row holds the same broadcast reference list).
         ref_q = self._native_quantiles(ref_list, self.quantile_points)
-        # Constant reference quantile profile (e.g. a single distinct
-        # reference value) -> correlation is undefined for every group
-        # regardless of its own data (scipy.stats.pearsonr would raise
-        # ConstantInputWarning and return nan here).
+        # A constant reference quantile profile (e.g. one distinct reference
+        # value) makes the correlation undefined for every group (scipy's
+        # pearsonr warns ConstantInputWarning and returns nan).
         ref_constant = ref_q.list.max() == ref_q.list.min()
         y_centered = ref_q.list.eval(pl.element() - pl.element().mean())
         var_y_sum = y_centered.list.eval(pl.element() ** 2).list.sum()
@@ -751,27 +668,20 @@ class QQCorrelationAggregator(ReferenceBasedAggregator):
         group_list = self._native_clean(feat)
         variant_q = self._native_quantiles(group_list, self.quantile_points)
 
-        # Pearson r, computed manually (mean-center each side, then
-        # dot-product over sqrt of sum-of-squares) rather than via
-        # pl.corr, which correlates two *columns across rows* — not the
-        # paired elements *within* one row's two quantile lists.
+        # Pearson r by hand (mean-center, dot product over sqrt of sums of
+        # squares): pl.corr correlates two columns across rows, not the paired
+        # elements within one row's two quantile lists.
         x_centered = variant_q.list.eval(pl.element() - pl.element().mean())
         num = (x_centered * y_centered).list.sum()
         denom_x = x_centered.list.eval(pl.element() ** 2).list.sum()
         denom = (denom_x * var_y_sum).sqrt()
 
-        # A group with a single distinct value has an exactly constant
-        # quantile profile (quantile(0) == quantile(1) == that value, since
-        # the grid includes both endpoints), so its correlation with the
-        # reference is mathematically undefined — same case scipy flags via
-        # ConstantInputWarning. This is checked on
-        # group_list.list.n_unique(), not solely on `denom == 0`, because
-        # mean-centering a repeated constant is *not* guaranteed to cancel
-        # to bit-exact zero in floating point (e.g. 100 copies of
-        # 0.09048978162787422 summed then divided by 100 comes back
-        # ~2.8e-17 off), which would otherwise leak a bogus near-zero
-        # correlation instead of null — caught directly via a real n=1
-        # group during verification.
+        # A group with a single distinct value has a constant quantile profile
+        # (the grid includes both endpoints), so its correlation is undefined.
+        # Checked via n_unique, not only `denom == 0`: mean-centering a repeated
+        # constant need not cancel to bit-exact zero (100 copies of
+        # 0.09048978162787422 come back ~2.8e-17 off), which would leak a bogus
+        # near-zero correlation instead of null.
         is_constant_group = group_list.list.n_unique() <= 1
 
         result = (
@@ -808,23 +718,14 @@ class AUROCAggregator(ReferenceBasedAggregator):
 
     def _auroc_ranks_expr(self, feat: str) -> tuple[pl.Expr, pl.Expr, pl.Expr, pl.Expr]:
         """
-        Returns ``(combined, ranks, n_group, n_ref)``: the concatenated
-        ``[group_values, ref_values]`` list for this feature, its
-        ``rank(method="average")`` transform (feeds the rank-sum/U
-        statistic below), and the group/reference sizes.
+        Return ``(combined, ranks, n_group, n_ref)``: the ``[group_values, ref_values]``
+        list for ``feat``, its ``rank(method="average")`` transform, and the sizes.
 
-        Exposed separately from :meth:`_auroc_u_expr` so
-        :class:`AUROCNegLogPValueAggregator` can derive its tie-correction
-        term from the same combined value list (via
-        ``rank(method="min"/"max")``) without rebuilding
-        ``group_list``/``ref_list``/``concat_list`` from scratch.
+        Split from :meth:`_auroc_u_expr` so :class:`AUROCNegLogPValueAggregator` can
+        derive its tie-correction term from the same combined list.
 
-        Rank-sum (Mann-Whitney U) identity: rank the combined pool with
-        average ranks for ties (matches sklearn.metrics.roc_auc_score's
-        own tie handling — verified across 300 randomized trials,
-        continuous and tied data). concat_list preserves element order,
-        so the group's own ranks are exactly the first n_group entries
-        of the ranked combined list.
+        Average ranks for ties match ``sklearn.metrics.roc_auc_score``. ``concat_list``
+        preserves order, so the group's own ranks are the first ``n_group`` entries.
         """
         ref_list = pl.col(f"{feat}_ref")
         group_list = self._native_clean(feat)
@@ -834,11 +735,11 @@ class AUROCAggregator(ReferenceBasedAggregator):
 
     def _auroc_u_expr(self, feat: str) -> tuple[pl.Expr, pl.Expr, pl.Expr]:
         """
-        Returns ``(u, n_group, n_ref)`` as unaliased, un-nulled exprs —
-        the raw Mann-Whitney U statistic (numerator before dividing by
-        ``n_group * n_ref``) and the group/reference sizes. Shared with
-        :class:`AUROCNegLogPValueAggregator`, which reuses ``u`` and the
-        sizes to derive a p-value instead of recomputing ranks.
+        Return ``(u, n_group, n_ref)``: the raw Mann-Whitney U statistic (the AUROC
+        numerator, before dividing by ``n_group * n_ref``) and the sizes, unaliased and
+        un-nulled.
+
+        Shared with :class:`AUROCNegLogPValueAggregator`, which derives a p-value from them.
         """
         _combined, ranks, n_group, n_ref = self._auroc_ranks_expr(feat)
         group_rank_sum = ranks.list.slice(0, n_group).list.sum()
@@ -867,11 +768,8 @@ class AUROCNegLogPValueAggregator(AUROCAggregator):
 
     Reports evidence strength against the null hypothesis "this variant
     group's values are drawn from the same distribution as the reference
-    control" — larger values mean more significant departures. This
-    reuses the exact same rank-sum/U statistic as :class:`AUROCAggregator`
-    (via :meth:`AUROCAggregator._auroc_u_expr` and
-    :meth:`AUROCAggregator._auroc_ranks_expr`) rather than recomputing
-    ranks or U independently; only the U -> p-value conversion is new.
+    control"; larger values mean more significant departures. Reuses
+    :class:`AUROCAggregator`'s U statistic (:meth:`AUROCAggregator._auroc_u_expr`).
 
     The p-value comes from the standard asymptotic-normal approximation
     to the Mann-Whitney U distribution with a tie correction (``tie_term
@@ -884,34 +782,17 @@ class AUROCNegLogPValueAggregator(AUROCAggregator):
         z = (U - mu_U) / sqrt(sigma2_U)
         p = 2 * (1 - Phi(|z|))
 
-    Deliberately **no continuity correction** is applied (unlike
-    ``scipy.stats.mannwhitneyu``'s default ``use_continuity=True``) — this
-    matches the plain textbook asymptotic-normal formula above. Tests
-    compare against ``scipy.stats.mannwhitneyu(..., use_continuity=False)``
-    for exact agreement (~1e-8, limited only by the erfc rational
-    approximation's own error bound); the continuity-corrected default
-    differs slightly (a fixed 0.5 shift toward ``mu_U``), which matters
-    more for small samples than the large per-well/per-guide cell counts
-    these pipelines typically work with.
+    No continuity correction is applied, unlike ``scipy.stats.mannwhitneyu``'s
+    default ``use_continuity=True``; tests compare against
+    ``use_continuity=False`` (agreement ~1e-8, limited by the erfc approximation).
+    The correction matters mainly for small samples.
 
-    Since Polars has no built-in normal CDF, ``Phi`` is implemented via a
-    rational approximation to ``erfc`` — see :meth:`_log_erfc_expr` for
-    the formula and citation. Critically, the final p-value is computed
-    by staying in **log space end to end** (see
-    :meth:`_neg_log10_two_sided_normal_pvalue_expr`): naively computing
-    ``Phi(z)`` in linear space and then taking ``-log10(2*(1-Phi(|z|)))``
-    underflows to exactly 0.0 (-> null/-inf) for exactly the
-    most-significant, large-|z| hits this aggregator exists to rank —
-    well before z is "impossibly significant" for these sample sizes.
-
-    Benchmark (300 labels x 300 features, 30 cells/group synthetic data;
-    see ``tests/benchmarks/benchmark_pvalue_aggregators.py``):
-    ``AUROCAggregator`` took 0.93s / 283.1KB peak traced Python allocations
-    vs. ``AUROCNegLogPValueAggregator``'s 2.66s / 660.4KB — computing the
-    p-value adds ~2.9x time over the base AUROC statistic alone (the extra
-    ``_prep_exprs`` pass for the tie-correction term and the rank/U
-    recomputation inside it — see the note on that in the source); no
-    measurable additional peak RSS at this scale.
+    Polars has no normal CDF, so ``Phi`` uses a rational approximation to ``erfc``
+    (:meth:`_log_erfc_expr`). The p-value stays in log space end to end
+    (:meth:`_neg_log10_two_sided_normal_pvalue_expr`): in linear space
+    ``-log10(2*(1-Phi(|z|)))`` underflows to 0.0 (null/-inf) for exactly the
+    large-|z| hits this aggregator ranks by. Cost is a few times the base AUROC
+    statistic (``tests/benchmarks/benchmark_pvalue_aggregators.py``).
     """
 
     _stat_suffix = "_AUROCnegLogP"
@@ -934,30 +815,22 @@ class AUROCNegLogPValueAggregator(AUROCAggregator):
 
     def _prep_exprs(self, feat: str) -> list[pl.Expr]:
         """
-        Materializes, once per feature, the quantities
-        :meth:`_feature_expr` needs more than once downstream (``u``,
-        ``n_group``, ``n_ref``, ``tie_term``) — see
-        :meth:`BaseAggregator._prep_exprs` for why this hoisting is
-        required for performance, not just style (same reasoning
-        documented for :class:`SignedKSAggregator`).
+        Materialize, once per feature, the quantities :meth:`_feature_expr` uses more
+        than once (``u``, ``n_group``, ``n_ref``, ``tie_term``); see
+        :meth:`BaseAggregator._prep_exprs`.
 
         ``tie_term`` uses the identity
-        ``sum_groups(t^3 - t) == sum_elements(tie_size(x_i)^2 - 1)``
-        (verified against a ``collections.Counter``-based reference
-        computation across 20 randomized tie-heavy integer trials),
-        computed natively from per-element min/max rank without any
-        groupby or ``value_counts`` inside ``list.eval``: a tied run's
-        every element shares the same ``[rank_min, rank_max]`` window, so
-        ``tie_size = rank_max - rank_min + 1`` recovers each element's
-        tie-group size directly.
+        ``sum_groups(t^3 - t) == sum_elements(tie_size(x_i)^2 - 1)``. Every element of a
+        tied run shares one ``[rank_min, rank_max]`` window, so
+        ``tie_size = rank_max - rank_min + 1`` gives its tie-group size without a
+        groupby or ``value_counts`` inside ``list.eval``.
         """
         u, n_group, n_ref = self._auroc_u_expr(feat)
         combined, _ranks, _n_group, _n_ref = self._auroc_ranks_expr(feat)
         rank_min = combined.list.eval(pl.element().rank(method="min"))
         rank_max = combined.list.eval(pl.element().rank(method="max"))
-        # rank(...) is UInt32-typed; cast to Float64 first (elementwise
-        # multiply, not `**`/`pow`, since Polars' `pow` doesn't support a
-        # List-typed base).
+        # rank(...) is UInt32; cast to Float64, then multiply (Polars' `pow`
+        # does not support a List-typed base).
         tie_size = (rank_max - rank_min + 1).list.eval(pl.element().cast(pl.Float64))
         tie_term = (tie_size * tie_size - 1).list.sum()
         return [
@@ -970,19 +843,14 @@ class AUROCNegLogPValueAggregator(AUROCAggregator):
     @staticmethod
     def _log_erfc_expr(x: pl.Expr) -> pl.Expr:
         """
-        Natural log of ``erfc(x)`` for ``x >= 0``, via the Numerical
-        Recipes rational/Chebyshev approximation (Press, Teukolsky,
-        Vetterling & Flannery, *Numerical Recipes*, 3rd ed., S6.2.2,
-        "erfcc"; documented fractional error < 1.2e-7 across the entire
-        domain — not just a tail expansion). Verified here against
-        ``scipy.special.erfc`` up to x=30 (max relative error ~1.05e-7,
-        consistent with the cited bound).
+        Return the natural log of ``erfc(x)`` for ``x >= 0``.
 
-        Kept in log space throughout — never forms ``erfc(x)`` or
-        ``exp(-x^2)`` directly — because for the ``|z| > 5`` tails this
-        is meant to serve, ``exp(-x^2)`` itself underflows to 0.0 in
-        float64 (around ``x > ~26``) long before the true p-value stops
-        mattering for ranking hits.
+        Uses the Numerical Recipes rational/Chebyshev approximation (Press, Teukolsky,
+        Vetterling & Flannery, *Numerical Recipes*, 3rd ed., S6.2.2, "erfcc"; fractional
+        error < 1.2e-7 over the whole domain).
+
+        Stays in log space: for the ``|z| > 5`` tails this serves, ``exp(-x^2)``
+        underflows to 0.0 in float64 (around ``x > ~26``).
         """
         t = 1.0 / (1.0 + 0.5 * x)
         poly = -1.26551223 + t * (
@@ -1014,13 +882,10 @@ class AUROCNegLogPValueAggregator(AUROCAggregator):
     @staticmethod
     def _standard_normal_cdf_expr(z: pl.Expr) -> pl.Expr:
         """
-        Rational approximation to ``Phi(z)``, built from
-        :meth:`_log_erfc_expr` (see there for the citation and peak error
-        bound of ~1.2e-7). Verified against ``scipy.stats.norm.cdf``
-        across randomized z values, including tail values (``|z| > 5``),
-        before being trusted downstream. Provided for standalone
-        testing/verification — :meth:`_neg_log10_two_sided_normal_pvalue_expr`
-        does not call this; it stays in log space end to end instead.
+        Return ``Phi(z)``, built from :meth:`_log_erfc_expr` (error bound ~1.2e-7).
+
+        For standalone testing: :meth:`_neg_log10_two_sided_normal_pvalue_expr` does not
+        call it, as that stays in log space.
         """
         a = z.abs() / math.sqrt(2.0)
         log_erfc_a = AUROCNegLogPValueAggregator._log_erfc_expr(a)
@@ -1031,17 +896,15 @@ class AUROCNegLogPValueAggregator(AUROCAggregator):
     @staticmethod
     def _neg_log10_two_sided_normal_pvalue_expr(z: pl.Expr) -> pl.Expr:
         """
-        ``-log10(2 * (1 - Phi(|z|))) == -log10(erfc(|z| / sqrt(2)))``,
-        computed by staying in log space via :meth:`_log_erfc_expr` end
-        to end — never forming ``Phi(z)`` or ``1 - Phi(z)`` in linear
-        space, which is exactly what underflows to 0.0 (-> null/-inf) for
-        the large-``|z|`` hits this aggregator ranks by most.
+        Return ``-log10(2 * (1 - Phi(|z|))) == -log10(erfc(|z| / sqrt(2)))``.
+
+        Computed in log space via :meth:`_log_erfc_expr`; ``Phi(z)`` in linear space
+        underflows to 0.0 (null/-inf) for large ``|z|``.
         """
         a = z.abs() / math.sqrt(2.0)
         log_erfc_a = AUROCNegLogPValueAggregator._log_erfc_expr(a)
         neg_log10_p = -log_erfc_a / math.log(10.0)
-        # -log10(p) can never legitimately be negative (p <= 1 always);
-        # this guards float noise near z~0 (p slightly > 1).
+        # -log10(p) is never negative (p <= 1); clamp float noise near z~0.
         return neg_log10_p.clip(lower_bound=0.0)
 
     def _feature_expr(self, feat: str) -> pl.Expr:
@@ -1075,11 +938,8 @@ def downsample_control(
 
     Non-control rows are left untouched. Selection is deterministic given
     ``seed``: each control row gets a seeded hash of a fresh row index, rows
-    are ranked by that hash, and the lowest ``target`` ranks are kept — the
-    same lazy hash-and-rank idiom used by
-    :func:`fisseq_common.stages.qcfilter.add_downsampled_pseudo_variants`, which
-    avoids collecting the full control pool up front and reproduces exactly
-    across runs for a fixed seed.
+    are ranked by that hash, and the lowest ``target`` ranks are kept. The
+    hash-and-rank stays lazy, so the control pool is never collected.
 
     Parameters
     ----------
@@ -1139,8 +999,8 @@ def aggregate(
     """
     Run the specified aggregator on cell-level data and return per-label statistics.
 
-    Control rows (where ``CONTROL_COLUMN`` is ``True``) are passed as the
-    reference distribution to all aggregators that require one.
+    Control rows (where ``CONTROL_COLUMN`` is ``True``) are the reference distribution
+    of the reference-based aggregators.
 
     Parameters
     ----------
@@ -1157,10 +1017,8 @@ def aggregate(
     feature_chunk_size : int or None
         Number of feature columns evaluated per Polars query. Lower it if a
         task is OOM-killed; runtime is essentially flat in this value for the
-        expensive aggregators, so it is a memory dial rather than a
-        speed/memory trade-off. ``None`` disables chunking entirely (every
-        feature in one query), which is the shape that OOM-killed production
-        -- use it only for small inputs. Defaults to
+        expensive aggregators. ``None`` disables chunking (every feature in
+        one query): use it only for small inputs. Defaults to
         :data:`DEFAULT_FEATURE_CHUNK_SIZE`.
 
     Returns
@@ -1168,6 +1026,12 @@ def aggregate(
     pl.LazyFrame
         One row per non-control variant group with computed statistics,
         sorted by ``label_col``.
+
+    Raises
+    ------
+    ValueError
+        If ``aggregator_name`` is not a key of ``_AGGREGATORS``, or ``feature_chunk_size``
+        is below 1.
     """
     valid = set(_AGGREGATORS)
     if aggregator_name not in valid:
@@ -1196,12 +1060,9 @@ def aggregate_methods(
 
     Runs each requested aggregator (see :data:`_AGGREGATORS`) against
     ``filtered_lf`` and joins their outputs together on ``label_column``,
-    then joins in :func:`fisseq_common.utils.metadata.get_aggregate_meta_data`
-    for `meta_num_cells`/`meta_barcode_num_unique`/etc. The control/WT-label
-    metadata row is naturally dropped by this join -- no aggregator ever
-    produces a control-row group to join against, so the inner join between
-    aggregator output and metadata output already excludes it without any
-    separate filtering step.
+    then (unless ``include_metadata`` is ``False``) joins in
+    :func:`fisseq_common.utils.metadata.get_aggregate_meta_data`. The inner join
+    drops the control rows' metadata, since no aggregator emits a control group.
 
     Parameters
     ----------
@@ -1227,11 +1088,8 @@ def aggregate_methods(
         When ``True`` (the default), join in
         :func:`~fisseq_common.utils.metadata.get_aggregate_meta_data`'s
         ``meta_num_cells``/``meta_barcode_num_unique``/... columns. When
-        ``False``, return the lean ``[label_column] + stat columns`` frame
-        only -- what AGGREGATE_HALF and AGGREGATE_PASSTHROUGH want, since
-        those feed a per-column correlation or a join and would otherwise
-        each carry a redundant (and, for the halves, *wrong*) copy of the
-        per-variant cell counts.
+        ``False``, return only ``[label_column] + stat columns``: a half's
+        counts would describe the half, not the variant.
 
     Returns
     -------
@@ -1274,13 +1132,9 @@ def aggregate_methods(
             else result_lf.join(agg_lf, on=label_column, how="inner")
         )
 
-    # Sorted, not merely collected. Each aggregator's own output is already
-    # sorted (BaseAggregator.aggregate), but a join is not order-preserving
-    # under Polars' multithreaded execution, so the multi-method join above
-    # and the metadata join below can both reshuffle rows. Without this the
-    # same input produces the same numbers in a different order run to run,
-    # which makes aggregate.parquet non-byte-reproducible and defeats
-    # `--rerun-triggers`-style change detection downstream.
+    # Sort again: joins are not order-preserving under Polars' multithreaded
+    # execution, so the multi-method join above and the metadata join below can
+    # reshuffle the rows each aggregator already sorted.
     if not include_metadata:
         return result_lf.sort(label_column).collect()
 
@@ -1296,9 +1150,19 @@ def zscore_to_synonymous(agg_lf: pl.LazyFrame, label_column: str) -> pl.LazyFram
     Fits a :class:`~fisseq_common.normalizer.Normalizer` on the untagged synonymous rows
     (:func:`~fisseq_common.stages.filter.variant_classification`, ``ddof=1``) and applies it to
     every row. Needs at least two synonymous variants; with one, every column comes out null.
-    The data pipeline runs it on its per-variant aggregates so they are comparable across
-    experiments; it requires that the synonymous variants survive aggregation, i.e. that they
-    are not the cell-level controls.
+    The synonymous variants must survive aggregation, i.e. not be the cell-level controls.
+
+    Parameters
+    ----------
+    agg_lf : pl.LazyFrame
+        Per-variant aggregates: ``label_column`` plus numeric stat columns.
+    label_column : str
+        Variant label column, used to identify the synonymous variants.
+
+    Returns
+    -------
+    pl.LazyFrame
+        ``agg_lf`` with its stat columns z-scored; no control column is left in it.
     """
     agg_lf = variant_classification(agg_lf, label_column)
     normalizer = Normalizer.from_lazyframe(agg_lf, fit_only_on_control=True)
@@ -1321,6 +1185,9 @@ def aggregate_cells(
     """
     Aggregate one method over an experiment's cells, or over one pseudo-replicate half.
 
+    The per-method stage both pipelines run: optional split selection, optional control
+    downsampling, aggregation, and an optional z-score against the synonymous variants.
+
     Parameters
     ----------
     cells_lf : pl.LazyFrame
@@ -1334,9 +1201,9 @@ def aggregate_cells(
     split_file : str, optional
         A GENERATE_SPLIT half; ``None`` aggregates every cell.
     feature_selector : pl.Expr
-        Which columns are features.
+        Selector identifying the feature columns. Defaults to ``FEATURE_SELECTOR``.
     feature_chunk_size : int or None
-        See :data:`DEFAULT_FEATURE_CHUNK_SIZE`.
+        Features per Polars query; see :data:`DEFAULT_FEATURE_CHUNK_SIZE`.
     downsample_controls : float or int, optional
         Downsample the control rows before aggregating (:func:`downsample_control`): a
         float in ``(0, 1)`` keeps that fraction, an int that many. ``None`` keeps them all.
@@ -1349,6 +1216,12 @@ def aggregate_cells(
     -------
     pl.DataFrame
         ``[label_column] + <stat columns>``, one row per non-control variant, sorted by label.
+
+    Raises
+    ------
+    ValueError
+        If ``downsample_controls`` is a float outside ``(0, 1)`` or a non-positive int,
+        or on any error of :func:`aggregate_methods`.
     """
     lf = filter_by_split_file(cells_lf, split_file, list(join_keys))
     if downsample_controls is not None:
@@ -1419,8 +1292,20 @@ class AggregateConfig(CellsInput, AppConfig):
 
 
 def run_aggregate(cfg: AggregateConfig) -> None:
-    """Aggregate the cells ``cfg`` names with :func:`aggregate_cells` and write the lean
-    ``[label_column] + <stat columns>`` table."""
+    """
+    Run AGGREGATE: aggregate the cells ``cfg`` names with :func:`aggregate_cells`.
+
+    Parameters
+    ----------
+    cfg : AggregateConfig
+        Stage configuration; ``output_dir`` must already exist (see
+        :func:`fisseq_common.stages.config.prepare_output`).
+
+    Notes
+    -----
+    Writes the lean ``[label_column] + <stat columns>`` table to
+    ``{output_root.}{output_name}.parquet`` in ``cfg.output_dir``.
+    """
     agg_df = aggregate_cells(
         load_cells(cfg),
         cfg.label_column,

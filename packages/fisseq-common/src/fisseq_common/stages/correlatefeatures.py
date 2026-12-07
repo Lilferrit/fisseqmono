@@ -23,36 +23,31 @@ def compute_feature_correlations(
     df1: pl.DataFrame, df2: pl.DataFrame, label_col: str
 ) -> pl.DataFrame:
     """
-    Per-dimension Pearson correlation between two half-aggregates.
+    Compute the per-feature Pearson correlation between two half-aggregates.
 
     Parameters
     ----------
     df1, df2 : pl.DataFrame
         The two halves' aggregates for one method: ``label_col`` plus one
-        column per embedding dimension. Same schema.
+        column per feature. Same schema. Rows are inner-joined on ``label_col``.
     label_col : str
         Column the two frames are aligned on (one row per variant).
 
     Returns
     -------
     pl.DataFrame
-        One row per dimension: ``feature``, ``r``, ``r_squared``. ``r`` is
-        **null** for a dimension that is constant in either half -- Polars'
-        ``corr`` of a zero-variance column is NaN, which is normalized to
-        null here on purpose. NaN would propagate through BLOCKLIST's
-        median and spoil a dimension's ``median_r`` on the strength of one
-        degenerate replicate; null is skipped by ``median``, so the
-        dimension is judged on the replicates that actually produced a
-        number. A dimension that was degenerate in *every* replicate gets a
-        null median, which fisseqborn counts as not reproducible -- the
-        right verdict, since it carried no variant-to-variant signal at all.
+        One row per feature: ``feature``, ``r``, ``r_squared``. ``r`` is **null**
+        for a feature that is constant in either half (Polars' ``corr`` is NaN
+        there): NaN would survive BLOCKLIST's median and spoil ``median_r`` on the
+        strength of one degenerate replicate, while null is skipped. A feature
+        degenerate in every replicate gets a null median, which fisseqborn counts
+        as not reproducible. Empty (same schema) when there are no feature columns.
 
     Notes
     -----
-    Uses ``FEATURE_SELECTOR`` (exclude ``meta_*``), not
+    Features are selected with ``FEATURE_SELECTOR`` (every non-``meta_`` column), not
     ``EMBEDDING_SELECTOR``: AGGREGATE_HALF's columns are stat-suffixed
-    (``emb_0000_KS``), which ``EMBEDDING_SELECTOR``'s ``^emb_\\d+$`` does
-    not match.
+    (``emb_0000_KS``), which ``EMBEDDING_SELECTOR``'s ``^emb_\\d+$`` does not match.
     """
     df1 = df1.select(FEATURE_SELECTOR, pl.col(label_col))
     df2 = df2.select(FEATURE_SELECTOR, pl.col(label_col))
@@ -64,9 +59,8 @@ def compute_feature_correlations(
             schema={"feature": pl.String, "r": pl.Float64, "r_squared": pl.Float64}
         )
     corrs = df_joined.select(
-        # nan_to_null: a zero-variance column makes pl.corr return NaN, and
-        # NaN survives BLOCKLIST's median where null is skipped. See the
-        # Returns section above.
+        # fill_nan(None): a zero-variance column makes pl.corr return NaN, which
+        # BLOCKLIST's median would not skip (see Returns).
         pl.corr(f, f"{f}_right").fill_nan(None).alias(f)
         for f in features
     ).row(0)
@@ -111,7 +105,19 @@ class CorrelateFeaturesParams(AppConfig):
 
 
 def run_correlate_features(cfg: CorrelateFeaturesParams) -> None:
-    """Run the stage with ``cfg`` (``output_dir`` must exist)."""
+    """
+    Run CORRELATE_FEATURES: write one replicate's per-feature half-to-half correlations.
+
+    Parameters
+    ----------
+    cfg : CorrelateFeaturesParams
+        Stage configuration; ``output_dir`` must already exist (see
+        :func:`fisseq_common.stages.config.prepare_output`).
+
+    Notes
+    -----
+    Writes ``{output_root.}{output_name}.parquet`` to ``cfg.output_dir`` and logs progress.
+    """
     output_dir = pathlib.Path(cfg.output_dir)
 
     prefix = f"{cfg.output_root}." if cfg.output_root is not None else ""

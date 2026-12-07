@@ -2,8 +2,6 @@
 // (python -m fisseq_common.stages.blocklist). No threshold: fisseqborn turns median_r into
 // the verdict. The one synchronization point across replicates: every other task in the
 // chain fans out per replicate, this one gathers them.
-//
-// Shared by both pipelines. conf/modules.config sets publishDir.
 
 include { threadEnv } from '../functions'
 

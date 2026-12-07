@@ -123,6 +123,11 @@ def mark_controls(lf: pl.LazyFrame, control: str, label_column: str) -> pl.LazyF
         ``"meta_aa_changes = 'WT'"``).
     label_column : str
         Name of the variant label column (used by the synonymous rule).
+
+    Returns
+    -------
+    pl.LazyFrame
+        ``lf`` with an added boolean ``CONTROL_COLUMN_NAME`` column.
     """
     if control == SYNONYMOUS_CONTROL:
         return variant_classification(lf, label_column)
@@ -238,8 +243,17 @@ def write_filter_outputs(
     filtered_keys_lf: pl.LazyFrame, normalizer: Normalizer, cfg: AppConfig
 ) -> None:
     """
-    Write ``{prefix}filtered_keys.parquet`` and ``{prefix}normalizer.parquet`` to
-    ``cfg.output_dir``, with ``prefix`` = ``{output_root}.`` when ``output_root`` is set.
+    Write the filter stage's two outputs.
+
+    Parameters
+    ----------
+    filtered_keys_lf : pl.LazyFrame
+        Streamed to ``{output_root.}filtered_keys.parquet`` (``sink_parquet``, so the plan
+        is executed here).
+    normalizer : Normalizer
+        Saved to ``{output_root.}normalizer.parquet``.
+    cfg : AppConfig
+        Supplies ``output_dir`` (must exist) and ``output_root``.
     """
     output_dir = pathlib.Path(cfg.output_dir)
     prefix = f"{cfg.output_root}." if cfg.output_root is not None else ""
@@ -256,8 +270,20 @@ def write_filter_outputs(
 
 
 def load_cells(cfg: CellsInput) -> pl.LazyFrame:
-    """The normalized cell table ``cfg`` names (:func:`load_filtered_cells`), sorted on
-    :func:`~.config.row_keys`."""
+    """
+    Rebuild the normalized cell table that ``cfg`` names.
+
+    Parameters
+    ----------
+    cfg : CellsInput
+        The cell table, ``filtered_keys`` and normalizer files, and ``join_keys``.
+
+    Returns
+    -------
+    pl.LazyFrame
+        :func:`load_filtered_cells`' table, sorted on :func:`~.config.row_keys` of
+        ``cfg.join_keys``.
+    """
     logging.info(
         "Rebuilding normalized cells from %s, %s and %s",
         cfg.cells_file,
@@ -274,8 +300,20 @@ def load_cells(cfg: CellsInput) -> pl.LazyFrame:
 
 
 def run_filter(cfg: FilterParams) -> None:
-    """Run the filter stage with ``cfg`` (``output_dir`` must exist): write
-    ``filtered_keys.parquet`` and ``normalizer.parquet`` (:func:`write_filter_outputs`)."""
+    """
+    Run the filter stage: fit the normalizer and write the QC-passed keys.
+
+    Parameters
+    ----------
+    cfg : FilterParams
+        Stage configuration; ``output_dir`` must already exist (see
+        :func:`fisseq_common.stages.config.prepare_output`).
+
+    Notes
+    -----
+    Writes ``filtered_keys.parquet`` and ``normalizer.parquet`` to ``cfg.output_dir``
+    (:func:`write_filter_outputs`).
+    """
     logging.info("Reading cells from %s", cfg.cells_file)
     cells_lf = pl.scan_parquet(cfg.cells_file)
     logging.info("Reading QC-passed cells from %s", cfg.qc_passed_file)
