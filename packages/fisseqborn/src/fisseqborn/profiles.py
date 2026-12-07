@@ -102,8 +102,6 @@ class Profiles(Dataset):
         #: ``feature`` and ``kept``.
         self.feature_selection: pl.DataFrame | None = None
 
-    # ----- constructors ---------------------------------------------------------------
-
     @classmethod
     def from_pipeline(
         cls,
@@ -159,6 +157,53 @@ class Profiles(Dataset):
         Both pipelines write the aggregates already z-scored against each batch's
         synonymous variants, so `normalize` is not needed (and, up to rounding, does
         nothing). The passthrough values are raw.
+
+        Parameters
+        ----------
+        pipeline_dir : str | PathLike | Source
+            Local run directory, remote ``"user@host:/path"``, or an open pipeline source.
+        types : Sequence[str] | None, default ("median",)
+            Aggregate types to read (file stems under ``aggregates/``); ``None`` reads
+            every one the run wrote.
+        passthrough : Sequence[str], default ()
+            Passthrough aggregate types, e.g. ``"KSnegLogP"``; stored on the result's
+            ``passthrough``.
+        batches : Sequence[str] | None, default None
+            Batches to read; ``None`` reads every batch the run has.
+        exclude : str | re.Pattern | Sequence | None, default None
+            ``fnmatch`` globs or compiled regexes; matching batches are dropped.
+        features : {"union", "intersection"}, default "union"
+            Keep every feature of any batch or only those present in every batch.
+        metadata : bool | Sequence[str], default False
+            ``True`` joins all per-variant ``meta_`` columns of ``output.parquet``; a list
+            joins those named.
+        cache : bool | str | PathLike, default False
+            Where remote files are copied; ``True`` for the user cache directory, ``False``
+            for a temporary directory kept for the session. Ignored for a local run.
+        refresh : bool, default False
+            Copy remote files again instead of reusing cached ones.
+        layout : str | None, default None
+            ``"data"`` or ``"embeddings"``; ``None`` detects it from the run's directories.
+        track : str, default "embeddings"
+            ``"cp_features"`` reads the embeddings pipeline's CellProfiler track.
+        variant_col : str, default "meta_aa_changes"
+            Variant label column.
+        batch_col : str, default "meta_experiment"
+            Column that receives each row's batch name.
+
+        Returns
+        -------
+        Profiles
+            One row per (variant, batch).
+
+        Raises
+        ------
+        ValueError
+            If neither types nor passthrough is given, ``features`` is unknown, no feature
+            is shared under ``"intersection"``, or the layout lacks passthrough
+            aggregates or ``output.parquet`` when requested.
+        FileNotFoundError
+            If ``types=None`` finds no aggregates and there is no passthrough.
         """
         if types is not None and not types and not passthrough:
             raise ValueError("Pass at least one aggregate type or passthrough type")
@@ -213,8 +258,30 @@ class Profiles(Dataset):
         """Read the pipeline's ComBat-corrected profiles (``combat/features.parquet``; the
         embeddings pipeline's CellProfiler track: ``combat_cp_features/``): one row per
         (variant, batch), every feature corrected across batches by COMBAT_FEATURES.
-        ``pipeline_dir``, ``cache``, ``refresh``, ``layout`` and ``track`` are as in
         `from_pipeline`. Chain `median_across_batches` for one row per variant.
+
+        Parameters
+        ----------
+        pipeline_dir : str | PathLike | Source
+            Local run directory, remote ``"user@host:/path"``, or an open pipeline source.
+        cache : bool | str | PathLike, default False
+            Where remote files are copied; ``True`` for the user cache directory, ``False``
+            for a temporary directory kept for the session. Ignored for a local run.
+        refresh : bool, default False
+            Copy remote files again instead of reusing cached ones.
+        layout : str | None, default None
+            ``"data"`` or ``"embeddings"``; ``None`` detects it from the run's directories.
+        track : str, default "embeddings"
+            ``"cp_features"`` reads the embeddings pipeline's CellProfiler track.
+        variant_col : str, default "meta_aa_changes"
+            Variant label column.
+        batch_col : str, default "meta_experiment"
+            Column that holds each row's batch name.
+
+        Returns
+        -------
+        Profiles
+            One row per (variant, batch).
         """
         src = _pipeline.source(pipeline_dir, cache, refresh, layout, track)
         (path,) = src.files([src.layout.combat_features()])
@@ -229,6 +296,20 @@ class Profiles(Dataset):
             The pipeline no longer writes ``global/``. Build the same table with the
             ``fisseqborn-global`` command (or `fisseqborn.write_global`) and read its
             ``<out>/feature_select/median_aggregate.parquet`` with `Profiles.read`.
+
+        Parameters
+        ----------
+        pipeline_dir : str | PathLike
+            Local run directory.
+        channel : str
+            Channel subdirectory of ``global/``.
+        **kw
+            Passed to the constructor.
+
+        Returns
+        -------
+        Profiles
+            One row per variant.
         """
         warnings.warn(
             "Profiles.from_global reads the pipeline's global/ directory, which it no longer "
@@ -252,8 +333,6 @@ class Profiles(Dataset):
         new.feature_selection = None
         return new
 
-    # ----- helpers --------------------------------------------------------------------
-
     def _is_passthrough(self, column: str) -> bool:
         return any(column.endswith(f"_{s}") for s in self.passthrough)
 
@@ -273,8 +352,6 @@ class Profiles(Dataset):
             )
         return df, x
 
-    # ----- transforms -----------------------------------------------------------------
-
     def normalize(
         self,
         *,
@@ -289,6 +366,21 @@ class Profiles(Dataset):
         features with those statistic suffixes (default: every non-passthrough feature).
         NaN is treated as missing, and a feature whose control std is ~0 becomes null.
         Run `variant_type` first to create ``control_col``.
+
+        Parameters
+        ----------
+        by : str | Sequence[str] | None, default None
+            Column(s) to compute the statistics within; ``None`` uses all rows.
+        types : Sequence[str] | None, default None
+            Statistic suffixes to normalize; ``None`` normalizes every non-passthrough
+            feature.
+        control_col : str, default "meta_is_control"
+            Boolean column marking the control rows.
+
+        Raises
+        ------
+        ValueError
+            If ``control_col`` or a ``by`` column is missing.
         """
         if control_col not in self.columns:
             raise ValueError(
@@ -314,6 +406,16 @@ class Profiles(Dataset):
         Values are replaced in place; passthrough and ``meta_`` columns are untouched.
         ``mean_only`` corrects only each batch's location. The pipeline runs the same
         correction on every feature (`from_combat`).
+
+        Parameters
+        ----------
+        mean_only : bool, default False
+            Correct only each batch's location, not its scale.
+
+        Raises
+        ------
+        ValueError
+            If the variant or batch column is missing.
         """
         from fisseq_common.combat import combat_frame
 
@@ -349,6 +451,23 @@ class Profiles(Dataset):
         some batch (as stacking batches with different features leaves it), logging a
         warning per batch naming what it dropped; it raises if nothing is left. This runs
         the query once to see which features each batch has.
+
+        Parameters
+        ----------
+        paired : Mapping[str, str] | None, default None
+            Value suffix -> companion suffix whose values are taken from the same batch.
+        n_col : str, default "meta_n_experiments"
+            Output column counting the batches each variant was measured in.
+        features : {"union", "intersection"}, default "union"
+            ``"intersection"`` drops features missing in any batch first.
+        sum_cols : Sequence[str], default ()
+            ``meta_`` columns to sum across batches instead of keeping the first value.
+
+        Raises
+        ------
+        ValueError
+            If ``features`` is unknown, a required column is missing, or no feature is
+            shared under ``"intersection"``.
         """
         self._require(self.variant_col, self.batch_col, *sum_cols)
         if features not in ("union", "intersection"):
@@ -382,6 +501,11 @@ class Profiles(Dataset):
         Names that aren't present are ignored, so a blocklist consensus covering more
         statistics than these profiles can be passed directly. Passthrough columns (e.g.
         ``X_KSnegLogP``) are kept whenever their feature (``X_median``) is.
+
+        Parameters
+        ----------
+        patterns : str | Iterable[str]
+            Feature names or ``fnmatch`` globs (``*``, ``?``, ``[...]``).
         """
         return self.select(self._keep_columns(self._match(patterns)))
 
@@ -399,7 +523,13 @@ class Profiles(Dataset):
 
     def drop_features(self, patterns: str | Iterable[str]) -> Self:
         """Drop the features matching ``patterns`` (names or ``fnmatch`` globs such as
-        ``"*CH2*"``)."""
+        ``"*CH2*"``).
+
+        Parameters
+        ----------
+        patterns : str | Iterable[str]
+            Feature names or ``fnmatch`` globs (``*``, ``?``, ``[...]``).
+        """
         return self.drop(self._match(patterns))
 
     def _match(self, patterns: str | Iterable[str]) -> list[str]:
@@ -465,6 +595,40 @@ class Profiles(Dataset):
         Which features were kept is stored on `feature_selection` (``feature``, ``kept``).
         Needs ``fisseqborn[select]``.
 
+        Parameters
+        ----------
+        operations : Sequence[str]
+            pycytominer operations, run in order; default ``variance_threshold``,
+            ``blocklist``, ``correlation_threshold``.
+        corr_threshold : float, default 0.9
+            Absolute correlation above which one of a feature pair is dropped.
+        corr_method : {"pearson", "spearman", "kendall"}, default "pearson"
+            Correlation used by ``correlation_threshold``.
+        freq_cut : float, default 0.05
+            ``variance_threshold`` cutoff on the ratio of the two most common values.
+        unique_cut : float, default 0.01
+            ``variance_threshold`` cutoff on the share of unique values.
+        na_cutoff : float, default 0.05
+            Maximum null fraction kept by ``drop_na_columns``.
+        blocklist_file : str | PathLike | None, default None
+            Blocklist file for ``"blocklist"``; ``None`` uses pycytominer's built-in
+            Cell Painting list.
+        outlier_cutoff : float, default 500.0
+            Absolute-value cutoff used by ``drop_outliers``.
+        min_variance : float, default 1e-6
+            Features with variance below this are dropped by ``variance_threshold``.
+        **pycytominer_kw
+            Extra arguments for `pycytominer.feature_select`.
+
+        Raises
+        ------
+        ValueError
+            If there are no profile values.
+        ImportError
+            If ``fisseqborn[select]`` is not installed.
+
+        Examples
+        --------
         >>> selected = (profiles.median_across_batches()
         ...                     .drop_nonfinite()
         ...                     .feature_select(corr_threshold=0.8)
@@ -516,6 +680,20 @@ class Profiles(Dataset):
         Euclidean distance is left as is.
 
         Missing values are skipped per row and feature. Run `variant_type` first.
+
+        Parameters
+        ----------
+        metric : str | Metric, default "cosine_distance"
+            Metric from `fisseqborn.metrics`.
+        control_col : str, default "meta_is_control"
+            Boolean column marking the control rows.
+        output_col : str, default "meta_impact_score"
+            Name of the score column.
+
+        Raises
+        ------
+        ValueError
+            If ``control_col`` is missing.
         """
         if control_col not in self.columns:
             raise ValueError(
@@ -534,11 +712,22 @@ class Profiles(Dataset):
         )
         return self._replace(df.with_columns(scores))
 
-    # ----- embeddings -----------------------------------------------------------------
-
     def pca(self, n_components: int = 5, *, prefix: str = "meta_pc_") -> Self:
         """Add the first ``n_components`` principal component scores as
-        ``meta_pc_1 .. meta_pc_<n>``; loadings are kept on `pca_loadings`."""
+        ``meta_pc_1 .. meta_pc_<n>``; loadings are kept on `pca_loadings`.
+
+        Parameters
+        ----------
+        n_components : int, default 5
+            Number of components.
+        prefix : str, default "meta_pc_"
+            Prefix of the score columns, which are numbered from 1.
+
+        Raises
+        ------
+        ValueError
+            If there are no profile values or they contain null, NaN or infinite values.
+        """
         from sklearn.decomposition import PCA
 
         df, x = self._matrix()
@@ -573,6 +762,21 @@ class Profiles(Dataset):
 
         >>> reduced = profiles.pca_reduce(variance=0.9)
         >>> fb.ExplainedVariancePlot(reduced.pca_explained_variance, thresholds=[0.9])
+
+        Parameters
+        ----------
+        variance : float, default 0.9
+            Cumulative explained-variance share to reach, in (0, 1].
+        whiten : bool, default False
+            Scale each component's scores to unit variance.
+        prefix : str, default "X_"
+            Prefix of the component columns, which are numbered from 0.
+
+        Raises
+        ------
+        ValueError
+            If ``variance`` is outside (0, 1], or the profile values are empty or
+            non-finite.
         """
         df, x = self._matrix()
         model, scores = _fit_pca(x, whiten=whiten)
@@ -611,6 +815,23 @@ class Profiles(Dataset):
         >>> scored = profiles.impact_scores([0.7, 0.9])
         >>> fb.RocPlot(scored, label="meta_variant_type", positive="Single Missense",
         ...            score=["meta_impact_score_0.7", "meta_impact_score_0.9"])
+
+        Parameters
+        ----------
+        variances : Sequence[float], default (0.7, 0.8, 0.9, 1.0)
+            Cumulative explained-variance thresholds, each in (0, 1].
+        metric : str | Metric, default "cosine_distance"
+            Metric from `fisseqborn.metrics`.
+        control_col : str, default "meta_is_control"
+            Boolean column marking the control rows.
+        prefix : str, default "meta_impact_score_"
+            Prefix of the output columns, followed by the threshold.
+
+        Raises
+        ------
+        ValueError
+            If ``control_col`` is missing, ``variances`` is empty or out of range, or the
+            profile values are empty or non-finite.
         """
         if control_col not in self.columns:
             raise ValueError(
@@ -647,7 +868,20 @@ class Profiles(Dataset):
     def save_pca_loadings(self, path: str | PathLike, **write_kw: Any) -> Self:
         """Write `pca_loadings` (from the last `pca` / `pca_reduce` call) to a parquet
         file, creating parent directories. Returns the profiles unchanged, so it can sit
-        in a chain."""
+        in a chain.
+
+        Parameters
+        ----------
+        path : str | PathLike
+            Output parquet file.
+        **write_kw
+            Passed to `polars.DataFrame.write_parquet`.
+
+        Raises
+        ------
+        ValueError
+            If no PCA has been run.
+        """
         if self.pca_loadings is None:
             raise ValueError("No PCA loadings; chain .pca() or .pca_reduce() first")
         path = pathlib.Path(path)
@@ -666,6 +900,18 @@ class Profiles(Dataset):
 
         >>> d = profiles.drop_nonfinite().distances("pearson")
         >>> profiles.umap(metric=d).cluster(metric=d)
+
+        Parameters
+        ----------
+        metric : str | Metric, default "pearson"
+            Metric from `fisseqborn.metrics`.
+        key : str | None, default None
+            Column labelling the matrix rows and columns; ``None`` uses the variant column.
+
+        Returns
+        -------
+        MetricMatrix
+            Symmetric matrix over the rows.
         """
         key = key or self.variant_col
         df, x = self._matrix()
@@ -720,7 +966,33 @@ class Profiles(Dataset):
         ``metric`` is any `fisseqborn.metrics` metric (a similarity ``s`` embeds on
         ``1 - s``), or a `MetricMatrix` from `distances` to reuse. Squared metrics and
         matrices go to UMAP as a full precomputed distance matrix (n² memory).
-        Needs ``fisseqborn[umap]``."""
+        Needs ``fisseqborn[umap]``.
+
+        Parameters
+        ----------
+        n_components : int, default 2
+            Embedding dimensions.
+        n_neighbors : int, default 30
+            UMAP neighborhood size.
+        min_dist : float, default 0.1
+            UMAP minimum distance between embedded points.
+        metric : str | Metric | MetricMatrix, default "cosine_distance"
+            Metric name or instance, or a precomputed `MetricMatrix`.
+        seed : int, default 42
+            Random state for UMAP.
+        output_cols : Sequence[str] | None, default None
+            Names of the coordinate columns; ``None`` uses ``meta_notebook_umap_<i>``.
+        **umap_kw
+            Extra arguments for ``umap.UMAP``.
+
+        Raises
+        ------
+        ValueError
+            If ``output_cols`` does not have ``n_components`` names, or the distances
+            contain NaN.
+        ImportError
+            If ``fisseqborn[umap]`` is not installed.
+        """
         if output_cols is None:
             output_cols = [f"meta_notebook_umap_{i + 1}" for i in range(n_components)]
         elif len(output_cols) != n_components:
@@ -761,6 +1033,23 @@ class Profiles(Dataset):
         neighbor graph under ``metric`` (any `fisseqborn.metrics` metric, or a
         `MetricMatrix` from `distances` to reuse) at the given ``resolution`` and needs
         ``fisseqborn[cluster]``. ``"kmeans"`` needs ``n_clusters`` and is Euclidean only.
+
+        Parameters
+        ----------
+        method : {"leiden", "kmeans"}, default "leiden"
+            Clustering algorithm.
+        n_neighbors : int, default 15
+            Neighbor-graph size for ``"leiden"``.
+        resolution : float, default 1.0
+            Leiden resolution; higher gives more clusters.
+        n_clusters : int | None, default None
+            Number of clusters, required for ``"kmeans"``.
+        seed : int, default 0
+            Random seed.
+        metric : str | Metric | MetricMatrix, default "euclidean"
+            Metric name or instance, or a precomputed `MetricMatrix`.
+        output_col : str, default "meta_cluster_idx"
+            Name of the cluster-id column.
         """
         if isinstance(metric, MetricMatrix):
             df, x = self.df, None
@@ -800,6 +1089,25 @@ class Profiles(Dataset):
         `OvwtScores.per_variant`, or the ``global_scores.parquet`` that
         ``fisseqborn-global`` writes, e.g. ``score="meta_median_auroc_median_fold"``) are
         joined as they are, reading ``score``.
+
+        Parameters
+        ----------
+        ovwt : OvwtScores
+            Per-batch or per-variant OvWT scores.
+        score : str, default "auroc_median_fold"
+            Score column to read.
+        reference : {"synonymous", "all"} | None, default "synonymous"
+            Reference for the batch correction; ``None`` skips it.
+        rescale : bool, default True
+            As in `OvwtScores.correct`; ``False`` gives a plain z-score.
+        output_col : str, default "meta_distinguishability_score"
+            Name of the joined column.
+
+        Raises
+        ------
+        ValueError
+            If ``score`` is missing from legacy results (``test_auroc``) or the required
+            columns are absent.
         """
         if score not in ovwt.columns and "test_auroc" in ovwt.columns:
             raise ValueError(
@@ -825,8 +1133,6 @@ class Profiles(Dataset):
             )
         )
 
-    # ----- inspection -----------------------------------------------------------------
-
     def feature_info(self) -> pl.DataFrame:
         """One row per feature column, parsed from its CellProfiler-style name.
 
@@ -834,12 +1140,23 @@ class Profiles(Dataset):
         ``statistic`` (e.g. ``"median"``, null if unrecognized), ``compartment`` (e.g.
         ``"Nuclei"``, ``"Cytoplasm"``, null for whole-cell features), ``category`` (the
         first of `CATEGORIES` in the name) and ``channels`` (e.g. ``"CH1+CH3"``).
+
+        Returns
+        -------
+        pl.DataFrame
+            One row per feature column, all string columns.
         """
         return feature_info(self.features)
 
 
 def feature_info(columns: Iterable[str]) -> pl.DataFrame:
-    """Parse feature column names; see `Profiles.feature_info`."""
+    """Parse feature column names; see `Profiles.feature_info`.
+
+    Parameters
+    ----------
+    columns : Iterable[str]
+        Feature column names.
+    """
     rows = []
     for col in columns:
         base, _, last = col.rpartition("_")
@@ -886,6 +1203,35 @@ def batch_aggregates(
     ``aggregates/<type>.parquet`` of the batch (listed with one call). With ``metadata``,
     also returns each batch's local ``output.parquet``, which holds its per-variant ``meta_``
     counts; otherwise that dict is empty.
+
+    Parameters
+    ----------
+    src : Source
+        Pipeline source (local or remote) to read from.
+    batches : Sequence[str]
+        Batch names.
+    types : Sequence[str] | None
+        Aggregate types to read; ``None`` reads every one found.
+    passthrough : Sequence[str], default ()
+        Passthrough aggregate types.
+    variant_col : str, default "meta_aa_changes"
+        Variant label column to join on.
+    metadata : bool, default False
+        Also return each batch's ``output.parquet`` path.
+
+    Returns
+    -------
+    frames : dict[str, pl.LazyFrame]
+        Per batch, the joined aggregates.
+    meta_paths : dict[str, pathlib.Path]
+        Per batch, the local ``output.parquet``; empty without ``metadata``.
+
+    Raises
+    ------
+    FileNotFoundError
+        If ``types=None`` finds no aggregates for a batch and there is no passthrough.
+    ValueError
+        If the layout writes no passthrough aggregates or ``output.parquet``.
     """
     lay = src.layout
     if types is None:

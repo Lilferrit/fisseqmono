@@ -80,7 +80,17 @@ OPERATIONS: tuple[str, ...] = (
 
 @dataclass(frozen=True)
 class Track:
-    """One set of global outputs: a layout and the directories its outputs go to."""
+    """One set of global outputs: a layout and the directories its outputs go to.
+
+    Attributes
+    ----------
+    layout : PipelineLayout
+        Where the run's per-experiment outputs are read from.
+    features_dir : str
+        Directory under the output for the blocklist, median aggregate and PCA files.
+    ovwt_dir : str
+        Directory under the output for ``global_scores.parquet``.
+    """
 
     layout: PipelineLayout
     features_dir: str
@@ -88,7 +98,13 @@ class Track:
 
 
 def tracks(layout: PipelineLayout) -> list[Track]:
-    """The tracks of a run with ``layout``'s pipeline, in the order they are written."""
+    """The tracks of a run with ``layout``'s pipeline, in the order they are written.
+
+    Parameters
+    ----------
+    layout : PipelineLayout
+        Layout of the run; only its pipeline kind is used.
+    """
     if isinstance(layout, DataPipelineLayout):
         return [Track(layout, "feature_select", "ovwt_distinguishability")]
     return [
@@ -180,11 +196,89 @@ def write_global(
     default. ``exclude`` drops experiments by name (``fnmatch`` globs or compiled
     regexes). ``pipeline_dir`` can be remote (``"user@host:/path"``): only the files read
     are copied with scp, into ``cache`` (``True`` for the user cache directory; default: a
-    temporary directory), reusing files already there unless ``refresh``. Returns the paths written, keyed
-    ``"<dir>/<stem>"``.
+    temporary directory), reusing files already there unless ``refresh``.
 
     ``pca`` and ``features`` are accepted for compatibility and ignored: the PCA is always
     full rank, and pooling always keeps the features every experiment has.
+
+    Parameters
+    ----------
+    pipeline_dir : str | PathLike | Source
+        Local run directory, remote ``"user@host:/path"``, or an open pipeline source.
+    out : str | PathLike
+        Output directory; created as needed, existing files are overwritten.
+    layout : str | PipelineLayout | None, default None
+        Pipeline layout; ``None`` detects it.
+    exclude : str | re.Pattern | Sequence | None, default None
+        Experiments to drop, by ``fnmatch`` glob or compiled regex.
+    types : Sequence[str] | None, default None
+        Aggregate types to pool; ``None`` uses every method the run aggregated.
+    passthrough : Sequence[str], default ()
+        Passthrough aggregate types to carry along, e.g. ``"KSnegLogP"``.
+    blocklist : bool, default True
+        Run the blocklist vote (needs ``min_correlation``); ``False`` pools every feature.
+    min_batches : int | None, default None
+        Experiments that must mark a feature OK; ``None`` requires every experiment that
+        reports it.
+    min_correlation : float | None, default None
+        A feature is OK in an experiment when its ``median_r`` is at least this.
+    missing : {"ignore", "fail"}, default "ignore"
+        Whether an experiment missing a feature from its blocklist is ignored or counts
+        against it.
+    tilewise : bool, default False
+        Vote per tile instead of per experiment.
+    replicate_fraction : float, default 0.5
+        With ``tilewise``, the share of a tile's replicates that must mark a feature OK.
+    tiles : Mapping[str, str] | None, default None
+        Experiment -> tile, overriding the ``T{tile}_R{replicate}`` name parsing.
+    cumulative_variance_explained : float, default 0.9
+        Cumulative variance the leading components of ``pca_reduced`` must reach.
+    seed : int, default 0
+        PCA ``random_state``.
+    ovwt : bool, default True
+        Write the distinguishability scores when the run has OvWT results.
+    scores : Sequence[str] | None, default None
+        OvWT score columns; ``None`` uses those every experiment has.
+    cp_features : bool, default True
+        Include the embeddings pipeline's CellProfiler track when the run has it.
+    operations : Sequence[str], default ()
+        pycytominer operations applied to ``median_aggregate`` before the PCA.
+    corr_threshold : float, default 0.9
+        Correlation cutoff for the ``correlation_threshold`` operation.
+    impact_score : bool, default False
+        Add a pre-PCA ``meta_impact_score`` column.
+    umap : int, default 0
+        Dimensions of an added UMAP; 0 adds none.
+    impact_metric, umap_metric : str, default "cosine_distance"
+        `fisseqborn.metrics` names for ``impact_score`` and ``umap``.
+    metadata : bool, default False
+        Sum each variant's integer ``meta_`` counts across experiments.
+    paired : Mapping[str, str] | None, default None
+        Value suffix -> companion suffix, taken from the experiment holding the median.
+    pca : int | None, default None
+        Ignored; accepted for compatibility (a truthy value warns).
+    features : {"intersection"} | None, default None
+        Ignored; accepted for compatibility.
+    cache : bool | str | PathLike, default False
+        Where remote files are copied; ``True`` for the user cache directory.
+    refresh : bool, default False
+        Copy remote files again instead of reusing cached ones.
+    variant_col : str, default "meta_aa_changes"
+        Variant label column.
+    batch_col : str, default "meta_experiment"
+        Column that holds each experiment's name.
+
+    Returns
+    -------
+    dict[str, pathlib.Path]
+        Written file paths, keyed ``"<dir>/<stem>"``.
+
+    Raises
+    ------
+    ValueError
+        If ``features`` is not ``"intersection"``, ``missing`` is unknown, ``tilewise``
+        is combined with ``min_batches``, or ``blocklist`` is set without
+        ``min_correlation``.
     """
     if pca:
         warnings.warn(
@@ -566,6 +660,20 @@ def full_rank_pca(
         ``(scores, components)``: ``variant_col`` and ``meta_pc_1 .. meta_pc_n`` per row;
         and per component ``meta_component_idx``, one loading column per feature,
         ``meta_variance_explained`` and ``meta_cumulative_variance_explained``.
+
+    Parameters
+    ----------
+    df : pl.DataFrame
+        One row per variant; every column not prefixed ``meta_`` is a feature.
+    variant_col : str
+        Variant label column, carried into ``scores``.
+    seed : int, default 0
+        PCA ``random_state``.
+
+    Raises
+    ------
+    ValueError
+        If every feature column is entirely null.
     """
     from sklearn.decomposition import PCA
 
@@ -787,7 +895,13 @@ def _parser() -> argparse.ArgumentParser:
 
 
 def main(argv: Sequence[str] | None = None) -> None:
-    """Entry point of the ``fisseqborn-global`` command."""
+    """Entry point of the ``fisseqborn-global`` command.
+
+    Parameters
+    ----------
+    argv : Sequence[str] | None, default None
+        Command-line arguments; ``None`` reads ``sys.argv``. Prints the written paths.
+    """
     parser = _parser()
     args = parser.parse_args(argv)
     logging.basicConfig(

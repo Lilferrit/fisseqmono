@@ -65,12 +65,14 @@ class VariantEffectMapAxes:
     Attributes
     ----------
     heatmaps : list[Axes]
+        Each row's heatmap.
     regions : list[list[Axes]]
         Each row's region bars, in track order; empty when there are no regions.
     means, marginals : list[Axes]
         The position-mean lines and per-amino-acid strips; empty when that panel is
         turned off.
     colorbar : Axes
+        The colorbar's axes.
     positions : list[tuple[int, int]]
         Each row's inclusive ``(first, last)`` position range.
     """
@@ -151,6 +153,7 @@ class VariantEffectMap(FigurePlot):
     Parameters
     ----------
     data : pl.DataFrame
+        One row per variant (or several per variant, see ``aggregate``).
     value : str
         Numeric column to color the cells by.
     variant_col : str, default "meta_aa_changes"
@@ -158,17 +161,17 @@ class VariantEffectMap(FigurePlot):
     aggregate : {"median", "mean", "min", "max", "first"} | None, default "median"
         How to combine several rows of one variant (e.g. one per batch). ``None`` makes
         duplicates an error.
-    positions : tuple[int, int] | None
+    positions : tuple[int, int] | None, default None
         Inclusive ``(first, last)`` position range. Default: the substituted positions'
         range.
-    positions_per_row : int | None
+    positions_per_row : int | None, default None
         Wrap the range into stacked rows (side-by-side columns in portrait) of this many
         positions. Default: one row.
     orientation : {"landscape", "portrait"}, default "landscape"
         ``"portrait"`` turns the map on its side: positions run down the page, amino
         acids across the top, the region bar on the left and the position means on the
         right.
-    gene : Gene | str | None
+    gene : Gene | str | None, default None
         Gene whose ``domains`` are the default ``regions`` (a name picks a built-in gene).
     regions : Mapping[str, tuple[int, int]] | RegionTrack | Sequence[RegionTrack] | None
         Protein regions drawn as bars above the heatmap (left of it in portrait), naming
@@ -177,9 +180,9 @@ class VariantEffectMap(FigurePlot):
         tiles, each with its own label and palette. Positions in several regions of a bar
         are striped in all their colors (their mean points split between the first two).
         Default: ``gene.domains``; with neither, no bar.
-    region_palette : mapping | str | list | None
+    region_palette : mapping | str | list | None, default None
         Colors of a ``regions`` mapping; a `RegionTrack` carries its own ``palette``.
-    mean_regions : str | int | None
+    mean_regions : str | int | None, default None
         The bar, by `RegionTrack` label or index, whose regions color the position-mean
         points. Default: the first.
     position_mean : bool, default True
@@ -188,15 +191,21 @@ class VariantEffectMap(FigurePlot):
         Draw each amino acid's values (jittered points, black line at the median) to the
         right of the heatmap (below it in portrait), over that row's positions.
     cmap, vmin, vmax, center, clip
-        Color scale. Missing limits come from the data, symmetric around ``center``
-        (default 0) and capped at ``clip``. Values beyond the limits get the end colors
-        and the colorbar shows an arrow.
+        Color scale (``cmap`` default ``"RdBu_r"``). Missing limits come from the data,
+        symmetric around ``center`` (default 0) and capped at ``clip``. Values beyond
+        the limits get the end colors and the colorbar shows an arrow.
     missing_color : color, default "0.6"
         Color of variants with no value.
     wild_type_marker : bool, default True
         Black dot on each position's wild-type (synonymous) cell.
-    cbar_label : str | None
-        Default: ``value``.
+    cbar_label : str | None, default None
+        Colorbar label; ``None`` uses ``value``.
+    title : str | None
+        Figure title; ``None`` for no title.
+    figsize : tuple[float, float] | None
+        Figure size in inches; ``None`` sizes the figure from the map's layout.
+    dpi : int | None
+        Figure resolution; ``None`` uses the configured default.
     """
 
     def __init__(
@@ -343,8 +352,6 @@ class VariantEffectMap(FigurePlot):
             )
         return labels.index(mean_regions)
 
-    # ----- layers ---------------------------------------------------------------------
-
     def highlight(
         self,
         where: pl.Expr,
@@ -368,12 +375,13 @@ class VariantEffectMap(FigurePlot):
         ----------
         where : pl.Expr
             Rows to mark.
-        label : str | None
+        label : str | None, default None
             Legend entry for the marks (one entry, even when colored by ``hue``), shown
             below the colorbar.
-        color : color
+        color : color, default "red"
             Marker color, without ``hue``.
-        marker : str
+        marker : str, default "o"
+            Matplotlib marker style.
         hue : str | None
             Categorical column to color the marks by instead of ``color``. A variant whose
             matching rows disagree takes its first non-null level.
@@ -383,6 +391,11 @@ class VariantEffectMap(FigurePlot):
             Color of marks whose ``hue`` level has no color in ``palette``.
         **scatter_kw
             Passed to ``ax.scatter``.
+
+        Returns
+        -------
+        VariantEffectMap
+            A copy with the highlight added; the original is unchanged.
         """
         _data.require_columns(self.data, hue)
         spec = _Highlight(
@@ -392,8 +405,6 @@ class VariantEffectMap(FigurePlot):
         new._highlights = [*self._highlights, spec]
         new._figure = None
         return new
-
-    # ----- data -----------------------------------------------------------------------
 
     def _substitutions(self, data: pl.DataFrame, *extra: pl.Expr) -> pl.DataFrame:
         """``wt, position, mut`` (plus ``extra``) of ``data``'s single substitutions."""
@@ -405,7 +416,13 @@ class VariantEffectMap(FigurePlot):
 
     def matrix(self) -> pd.DataFrame:
         """The drawn values: amino acids (`fisseq.AMINO_ACID_ORDER`) by every position in
-        range, NaN where a variant is missing."""
+        range, NaN where a variant is missing.
+
+        Returns
+        -------
+        pd.DataFrame
+            Rows indexed by ``mut``, columns by ``position``.
+        """
         first, last = self.positions
         aas = fisseq.AMINO_ACID_ORDER
         mat = np.full((len(aas), last - first + 1), np.nan)
@@ -421,7 +438,13 @@ class VariantEffectMap(FigurePlot):
 
     def wild_type(self) -> dict[int, str]:
         """Wild-type residue per position, read from the substitution labels (the most
-        common one if labels disagree)."""
+        common one if labels disagree).
+
+        Returns
+        -------
+        dict[int, str]
+            Position -> one-letter residue, for positions with a drawn variant.
+        """
         counts = (
             self.cells.group_by("position", "wt")
             .len()
@@ -431,7 +454,13 @@ class VariantEffectMap(FigurePlot):
         return dict(zip(counts["position"].to_list(), counts["wt"].to_list()))
 
     def position_means(self) -> pd.Series:
-        """Mean of each position's non-synonymous substitutions, NaN where it has none."""
+        """Mean of each position's non-synonymous substitutions, NaN where it has none.
+
+        Returns
+        -------
+        pd.Series
+            Indexed by every position in range (named ``position``).
+        """
         first, last = self.positions
         means = (
             self.cells.filter(pl.col("wt") != pl.col("mut"))
@@ -496,8 +525,6 @@ class VariantEffectMap(FigurePlot):
     def _cell_xy(self, positions: Any, rows: Any) -> tuple[Any, Any]:
         """Data coordinates of the cells at ``positions`` and amino-acid ``rows``."""
         return (rows, positions) if self._portrait else (positions, rows)
-
-    # ----- drawing --------------------------------------------------------------------
 
     def _draw_figure(self) -> tuple[Figure, VariantEffectMapAxes]:
         mat = self.matrix()
