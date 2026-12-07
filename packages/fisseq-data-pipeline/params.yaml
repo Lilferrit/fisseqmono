@@ -160,6 +160,9 @@ qc_downsample_classes: ["Synonymous", "Single Missense"]
 # only COMBAT_OVWT runs.
 # true = correct only each experiment's location, not its scale.
 combat_mean_only: false
+# true = COMBAT_FEATURES corrects only the non-synonymous variants; the synonymous ones
+# (the aggregates' z-score reference) are kept in combat/features.parquet uncorrected.
+combat_exclude_synonymous: false
 
 # ── OvWT distinguishability (OVWT_BATCHWISE) ────────────────────────────────
 # Per variant, k-fold cross-validated one-vs-wildtype scoring: every cell gets

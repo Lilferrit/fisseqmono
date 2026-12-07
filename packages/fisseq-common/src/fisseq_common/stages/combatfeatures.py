@@ -6,6 +6,10 @@ The inputs are the aggregate stage's outputs (``aggregates/<method>.parquet``: `
 experiment. Each experiment's methods are joined on the label (inner) into one wide table;
 every non-``meta_`` column is corrected in place; the output adds ``batch_column``.
 
+With ``exclude_synonymous`` only the non-control variants are corrected: the untagged
+synonymous variants (:func:`~fisseq_common.stages.filter.variant_classification`, the rows the
+aggregates are z-scored against) are kept in the output with their values unchanged.
+
 Entry point: ``python -m fisseq_common.stages.combatfeatures``.
 """
 
@@ -16,9 +20,10 @@ import pathlib
 import polars as pl
 
 from fisseq_common.combat import combat_frame, stack_batches
-from fisseq_common.schema import FEATURE_SELECTOR
+from fisseq_common.schema import CONTROL_COLUMN_NAME, FEATURE_SELECTOR
 
 from .config import CombatInput, read_batches, stage_main
+from .filter import variant_classification
 
 
 def _join_methods(frames: list[pl.DataFrame], label_column: str) -> pl.DataFrame:
@@ -37,7 +42,17 @@ def _join_methods(frames: list[pl.DataFrame], label_column: str) -> pl.DataFrame
 
 @dataclasses.dataclass
 class CombatFeaturesParams(CombatInput):
-    """Hydra structured configuration for COMBAT_FEATURES; all fields are :class:`CombatInput`'s."""
+    """
+    Hydra structured configuration for COMBAT_FEATURES (see :class:`CombatInput`).
+
+    Attributes
+    ----------
+    exclude_synonymous : bool
+        Correct only the non-synonymous variants; the untagged synonymous ones are kept in
+        the output uncorrected. Defaults to ``False`` (every variant is corrected).
+    """
+
+    exclude_synonymous: bool = False
 
 
 def run_combat_features(cfg: CombatFeaturesParams) -> None:
@@ -67,6 +82,13 @@ def run_combat_features(cfg: CombatFeaturesParams) -> None:
     }
     stacked = stack_batches(batches, batch_column=cfg.batch_column)
     features = stacked.select(FEATURE_SELECTOR).columns
+    synonymous = None
+    if cfg.exclude_synonymous:
+        marked = variant_classification(stacked.lazy(), cfg.label_column).collect()
+        is_control = pl.col(CONTROL_COLUMN_NAME)
+        synonymous = marked.filter(is_control).drop(CONTROL_COLUMN_NAME)
+        stacked = marked.filter(~is_control).drop(CONTROL_COLUMN_NAME)
+        logging.info("Leaving %d synonymous row(s) uncorrected", synonymous.height)
     logging.info(
         "Correcting %d feature(s) over %d row(s) from %d experiment(s)",
         len(features),
@@ -80,6 +102,10 @@ def run_combat_features(cfg: CombatFeaturesParams) -> None:
         batch_column=cfg.batch_column,
         mean_only=cfg.mean_only,
     )
+    if synonymous is not None:
+        corrected = pl.concat(
+            [corrected, synonymous.select(corrected.columns)], how="vertical_relaxed"
+        ).sort(cfg.label_column, cfg.batch_column, maintain_order=True)
     out_path = pathlib.Path(cfg.output_dir) / f"{prefix}features.parquet"
     logging.info("Writing %s (%d rows)", out_path, corrected.height)
     corrected.write_parquet(out_path)

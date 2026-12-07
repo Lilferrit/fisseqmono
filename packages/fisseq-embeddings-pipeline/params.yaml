@@ -144,6 +144,9 @@ run_combat: true             # COMBAT_FEATURES, COMBAT_OVWT (both tracks)
 # AGGREGATE_FEATURE_TYPE_CP_FEATURES' (feature_select_types_cp_features).
 # true = correct only each experiment's location, not its scale.
 combat_mean_only: false
+# true = COMBAT_FEATURES corrects only the non-synonymous variants; the synonymous ones
+# (the aggregates' z-score reference) are kept in combat/features.parquet uncorrected.
+combat_exclude_synonymous: false
 
 # ── Feature selection (bootstrap + aggregation + correlation) ───────────────
 # All aggregators that make sense as a reproducibility statistic. Their
