@@ -226,14 +226,20 @@ def test_tilewise_vote(pipeline_dir, tmp_path):
     median = pl.read_parquet(run(1.0)["feature_select/median_aggregate"])
     assert intensity not in median.columns
 
-    with pytest.raises(ValueError, match="min_batches"):
-        fb.write_global(
-            pipeline_dir,
-            tmp_path / "x",
-            tilewise=True,
-            min_batches=2,
-            min_correlation=0.5,
-        )
+    # min_batches counts tiles: OK in tile B alone is enough.
+    written = fb.write_global(
+        pipeline_dir,
+        tmp_path / "one_tile",
+        types=["median"],
+        min_correlation=0.7,
+        tilewise=True,
+        replicate_fraction=1.0,
+        min_batches=1,
+        tiles=tiles,
+        ovwt=False,
+    )
+    median = pl.read_parquet(written["feature_select/median_aggregate"])
+    assert intensity in median.columns
 
 
 def test_cli_tilewise(pipeline_dir, tmp_path):
@@ -253,19 +259,20 @@ def test_cli_tilewise(pipeline_dir, tmp_path):
     # Every tile here has one replicate, so the vote matches the experiment-wise one.
     vote = pl.read_parquet(out / "feature_select" / "blocklist.parquet")
     assert vote["n_tiles"].to_list() == [3] * vote.height
-    with pytest.raises(SystemExit):
-        global_aggregate.main(
-            [
-                str(pipeline_dir),
-                "--out",
-                str(out),
-                "--tilewise",
-                "--min-batches",
-                "2",
-                "--min-correlation",
-                "0.5",
-            ]
-        )
+    global_aggregate.main(
+        [
+            str(pipeline_dir),
+            "--out",
+            str(out),
+            "--tilewise",
+            "--min-batches",
+            "2",
+            "--min-correlation",
+            "0.5",
+        ]
+    )
+    vote = pl.read_parquet(out / "feature_select" / "blocklist.parquet")
+    assert vote["feature_ok"].to_list() == (vote["n_tiles_ok"] >= 2).to_list()
 
 
 def test_opt_in_extras(pipeline_dir, tmp_path):

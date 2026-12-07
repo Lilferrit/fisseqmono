@@ -168,8 +168,8 @@ def write_global(
        feature against it. With ``tilewise`` the vote is per tile (`Blocklists.tile_table`,
        saved as ``blocklist_tiles.parquet``): a feature is OK in a tile when at least
        ``replicate_fraction`` of its replicates mark it OK, and kept when it is OK in every
-       tile. Tiles are parsed from ``T{tile}_R{replicate}`` experiment names, or given by
-       ``tiles`` (experiment → tile); ``min_batches`` can't be combined with ``tilewise``.
+       tile, or in at least ``min_batches`` tiles. Tiles are parsed from
+       ``T{tile}_R{replicate}`` experiment names, or given by ``tiles`` (experiment → tile).
     2. **Pooling**: each experiment's aggregates of ``types`` (default: every method the
        run aggregated) and ``passthrough`` → `drop_blocked` (only features voted not OK are
        dropped) → `median_across_batches` (per variant, the median over the features every
@@ -218,8 +218,8 @@ def write_global(
     blocklist : bool, default True
         Run the blocklist vote (needs ``min_correlation``); ``False`` pools every feature.
     min_batches : int | None, default None
-        Experiments that must mark a feature OK; ``None`` requires every experiment that
-        reports it.
+        Experiments that must mark a feature OK (with ``tilewise``, tiles it must be OK
+        in); ``None`` requires every experiment (tile) that reports it.
     min_correlation : float | None, default None
         A feature is OK in an experiment when its ``median_r`` is at least this.
     missing : {"ignore", "fail"}, default "ignore"
@@ -276,9 +276,8 @@ def write_global(
     Raises
     ------
     ValueError
-        If ``features`` is not ``"intersection"``, ``missing`` is unknown, ``tilewise``
-        is combined with ``min_batches``, or ``blocklist`` is set without
-        ``min_correlation``.
+        If ``features`` is not ``"intersection"``, ``missing`` is unknown, or
+        ``blocklist`` is set without ``min_correlation``.
     """
     if pca:
         warnings.warn(
@@ -293,8 +292,6 @@ def write_global(
         )
     if missing not in ("ignore", "fail"):
         raise ValueError(f"missing must be 'ignore' or 'fail', got {missing!r}")
-    if tilewise and min_batches is not None:
-        raise ValueError("min_batches can't be combined with tilewise")
     if blocklist and min_correlation is None:
         raise ValueError(
             "the blocklist vote needs min_correlation: the pipelines report each feature's "
@@ -406,6 +403,7 @@ def _write_track(
                 "blocklist_tiles",
             )
             vote = blocklists.table(
+                min_batches,
                 missing=missing,
                 tilewise=True,
                 replicate_fraction=replicate_fraction,
@@ -783,8 +781,8 @@ def _parser() -> argparse.ArgumentParser:
     parser.add_argument(
         "--min-batches",
         type=int,
-        help="a feature must be OK in at least this many batches (default: every batch "
-        "that reports it)",
+        help="a feature must be OK in at least this many batches, or with --tilewise "
+        "tiles (default: every batch or tile that reports it)",
     )
     parser.add_argument(
         "--min-correlation",
@@ -803,7 +801,7 @@ def _parser() -> argparse.ArgumentParser:
         "--tilewise",
         action="store_true",
         help="vote per tile (batches named T<tile>_R<replicate>): a feature must be OK "
-        "in every tile",
+        "in every tile, or in --min-batches tiles",
     )
     parser.add_argument(
         "--replicate-fraction",
@@ -915,8 +913,6 @@ def main(argv: Sequence[str] | None = None) -> None:
         paired = _paired(args.paired)
     except argparse.ArgumentTypeError as err:
         parser.error(str(err))
-    if args.tilewise and args.min_batches is not None:
-        parser.error("--min-batches can't be combined with --tilewise")
     if args.blocklist and args.min_correlation is None:
         parser.error("--min-correlation is required unless --no-blocklist")
     exclude = [*args.exclude, *(re.compile(r) for r in args.exclude_regex)]

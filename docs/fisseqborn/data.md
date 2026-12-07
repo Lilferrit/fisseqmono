@@ -242,12 +242,12 @@ profiles = profiles.drop_nonfinite_rows()      # drop rows whose values are all 
   `feature_ok`.
 - `tilewise=True` (on `consensus` and `table`) votes per tile instead: a feature is OK in a tile
   when at least `replicate_fraction` (default 0.5, rounded up: 2 of 3 replicates) of the tile's
-  replicates mark it OK, and OK overall when it is OK in every tile. A batch's tile is parsed
+  replicates mark it OK, and OK overall when it is OK in every tile, or in at least
+  `min_batches` tiles. A batch's tile is parsed
   from its `T{tile}_R{replicate}` name (`T5_R2` → `T5`; other names are their own tile), or
   given by `tiles={batch: tile}`. The table's columns are then `feature`, `n_tiles`,
   `n_tiles_ok` and `feature_ok`; `tile_table(replicate_fraction, tiles=, missing=)` has the
-  per-tile rows (`tile`, `feature`, `n_batches`, `n_ok`, `feature_ok`). `min_batches` can't be
-  combined with `tilewise`.
+  per-tile rows (`tile`, `feature`, `n_batches`, `n_ok`, `feature_ok`).
 
 `feature_select()` runs `pycytominer.feature_select` over the profile values. It needs
 `fisseqborn[select]`. The default operations: drop near-zero-variance features,
@@ -415,7 +415,8 @@ Per track:
    `--missing fail` counts an experiment that doesn't report a feature against it.
    With `--tilewise` the vote is per tile (`T{tile}_R{replicate}` names): a feature is OK in a
    tile when at least `--replicate-fraction F` (default 0.5) of its replicates mark it OK, and
-   reproducible when it is OK in every tile (`Blocklists.table(tilewise=True)`).
+   reproducible when it is OK in every tile, or in at least `--min-batches N` tiles
+   (`Blocklists.table(tilewise=True)`).
 2. **Pool.** Each experiment's aggregates of `--types` (default: every method the run aggregated)
    and `--passthrough`, minus the features voted not OK, medianed per variant over the features
    every experiment has.
