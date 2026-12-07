@@ -29,9 +29,9 @@ class Blocklists(Dataset):
 
     With ``tilewise=True`` the vote goes per tile: a feature is OK in a tile when at least
     ``replicate_fraction`` of the tile's replicates mark it OK, and OK overall when it is OK
-    in every tile. An experiment's tile is parsed from its ``T{tile}_R{replicate}`` name
-    (``"T5_R2"`` is tile ``"T5"``; a name that doesn't parse is its own tile) unless
-    ``tiles`` maps it:
+    in at least ``min_batches`` tiles (default: every tile). An experiment's tile is parsed
+    from its ``T{tile}_R{replicate}`` name (``"T5_R2"`` is tile ``"T5"``; a name that
+    doesn't parse is its own tile) unless ``tiles`` maps it:
 
     >>> ok = fb.Blocklists.from_pipeline(run_dir).rethreshold(0.5).consensus(
     ...     tilewise=True, replicate_fraction=2 / 3
@@ -265,12 +265,13 @@ class Blocklists(Dataset):
         With ``tilewise`` the vote is per tile (`tile_table`, with ``replicate_fraction``
         and ``tiles``), and the columns are ``feature``, ``n_tiles`` (the tiles reporting
         it; with ``missing="fail"``, every tile loaded), ``n_tiles_ok`` and ``feature_ok``:
-        OK in all ``n_tiles``. ``min_batches`` can't be combined with it.
+        ``n_tiles_ok >= min_batches``, or without ``min_batches`` OK in all ``n_tiles``.
 
         Parameters
         ----------
         min_batches : int | None
-            Fewest batches that must mark a feature OK; every reporting batch by default.
+            Fewest batches that must mark a feature OK (with ``tilewise``, fewest tiles it
+            must be OK in); every reporting batch (tile) by default.
         missing : {"ignore", "fail"}
             ``"ignore"``: a feature absent from a batch's blocklist is judged on the batches
             that report it. ``"fail"``: it counts as not OK there.
@@ -289,15 +290,12 @@ class Blocklists(Dataset):
         Raises
         ------
         ValueError
-            If ``feature_ok`` is not set (see `rethreshold`), ``missing`` is not allowed, or
-            ``min_batches`` is combined with ``tilewise``.
+            If ``feature_ok`` is not set (see `rethreshold`) or ``missing`` is not allowed.
         """
         self._require_verdict()
         _check_missing(missing)
         if tilewise:
-            if min_batches is not None:
-                raise ValueError("min_batches can't be combined with tilewise")
-            return self._tile_vote(replicate_fraction, tiles, missing)
+            return self._tile_vote(replicate_fraction, tiles, missing, min_batches)
         lf = self._lf
         if missing == "ignore":
             return blocklist_vote(
@@ -323,6 +321,7 @@ class Blocklists(Dataset):
         replicate_fraction: float,
         tiles: Mapping[str, str] | None,
         missing: str,
+        min_batches: int | None,
     ) -> pl.DataFrame:
         per_tile = self.tile_table(replicate_fraction, tiles=tiles, missing=missing)
         counts = per_tile.group_by("feature").agg(
@@ -334,8 +333,9 @@ class Blocklists(Dataset):
             counts = counts.with_columns(
                 pl.lit(n_tiles, dtype=pl.UInt32).alias("n_tiles")
             )
+        required = pl.lit(min_batches) if min_batches is not None else pl.col("n_tiles")
         return counts.with_columns(
-            (pl.col("n_tiles_ok") == pl.col("n_tiles")).alias("feature_ok")
+            (pl.col("n_tiles_ok") >= required).alias("feature_ok")
         ).sort("feature")
 
     def consensus(
@@ -348,7 +348,8 @@ class Blocklists(Dataset):
         tiles: Mapping[str, str] | None = None,
     ) -> list[str]:
         """Features that are OK in every batch that reports them, or in at least
-        ``min_batches`` batches; with ``tilewise``, OK in every tile.
+        ``min_batches`` batches; with ``tilewise``, OK in every tile or in at least
+        ``min_batches`` tiles.
 
         With ``missing="fail"`` a feature absent from a batch's blocklist counts as not OK
         there. See `table`.

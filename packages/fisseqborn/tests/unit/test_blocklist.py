@@ -68,6 +68,14 @@ def test_a_feature_has_to_pass_every_tile():
     assert bl.consensus() == []
 
 
+def test_min_batches_counts_tiles_when_tilewise():
+    rows = [(f"T{t}_R1", "a", t != 3) for t in (1, 2, 3)]
+    bl = _blocklists(rows)
+    assert bl.table(2, tilewise=True).rows() == [("a", 3, 2, True)]
+    assert bl.consensus(3, tilewise=True) == []
+    assert bl.consensus(tilewise=True) == []
+
+
 def test_missing_replicates_and_tiles():
     bl = _blocklists(
         [
@@ -101,8 +109,6 @@ def test_tiles_are_parsed_or_mapped():
 
 def test_invalid_arguments():
     bl = _blocklists([("T1_R1", "a", True)])
-    with pytest.raises(ValueError, match="min_batches"):
-        bl.table(2, tilewise=True)
     for fraction in (0, 1.5):
         with pytest.raises(ValueError, match="replicate_fraction"):
             bl.tile_table(fraction)
