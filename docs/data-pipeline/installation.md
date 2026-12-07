@@ -43,12 +43,13 @@ shared modules from `packages/fisseq-common/nextflow/`. See
 
 ## Cluster / HPC
 
-The package ships a `nextflow.config` with default `params` values and
-commented-out profile stubs for `venv`, `conda`, `singularity`, and `sge` executors.
+The package's `nextflow.config` holds container settings and the `local` and `singularity`
+profiles only; executor and resource settings come from a config of your own.
 To run on a cluster:
 
-1. Write your own config (or copy and adapt `nextflow.config`).
-2. Uncomment and fill in a profile block — pick one `beforeScript` option to make
+1. Write a config with a profile for your executor (see
+   [Quickstart](quickstart.md#2-write-a-site-config)).
+2. To run without a container, add a `beforeScript` to that profile, picking one option to make
    the `fisseq_data_pipeline` and `fisseq_common` packages available on each compute node:
 
    ```groovy

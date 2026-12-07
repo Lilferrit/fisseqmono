@@ -72,7 +72,7 @@ two batches share. The two scores must be columns of the same frame, so join the
    .save("vis/ovwt_vs_missense_correlation_heatmap.png"))
 ```
 
-The matrix is no longer symmetric. Its diagonal isn't 1: it holds each batch's own correlation
+The matrix is not symmetric. Its diagonal isn't 1: it holds each batch's own correlation
 between the two scores. The axes are labeled with the two column names by default. Use
 `.set(xlabel=..., ylabel=...)` to rename them. `.pairs()` then has one row per *ordered* pair, with
 `batch_a` the row batch and `batch_b` the column batch.

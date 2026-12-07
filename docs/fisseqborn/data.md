@@ -61,8 +61,7 @@ In the embeddings pipeline the features are the `emb_NNNN` dimensions, so the ag
 are `emb_NNNN_<type>`. Its CellProfiler track writes only
 `feature_select_batchwise_cp_features/<batch>/aggregates/<type>.parquet` (also z-scored).
 
-There is no `global/` directory any more: the pipeline stopped running its global stages, so the
-aggregation across experiments happens here. See
+The pipelines write no `global/` directory: aggregation across experiments happens here. See
 [Aggregate across experiments](#aggregate-across-experiments).
 
 Batches load in natural order (`T2_R1` before `T10_R1`). Each row is tagged with its batch
@@ -251,7 +250,7 @@ profiles = profiles.drop_nonfinite_rows()      # drop rows whose values are all 
   combined with `tilewise`.
 
 `feature_select()` runs `pycytominer.feature_select` over the profile values. It needs
-`fisseqborn[select]`. The default operations are the ones the data pipeline used to run: drop near-zero-variance features,
+`fisseqborn[select]`. The default operations: drop near-zero-variance features,
 apply the blocklist, then drop one of every pair of features correlated above `corr_threshold`.
 
 ```python
@@ -381,9 +380,8 @@ They now raise a `DeprecationWarning`, because current runs don't have that dire
 ## Aggregate across experiments
 
 Apart from ComBat (above), neither pipeline aggregates across experiments. The `fisseqborn-global` command does it from the
-per-experiment outputs of either pipeline, with the methods of the embeddings pipeline's former
-global stages (GLOBAL_BLOCKLIST, GLOBAL_VARIANT_EMBEDDINGS, GLOBAL_VARIANT_DISTINGUISHABILITY and
-their CellProfiler-track twins; `fisseq_common.global_aggregation`).
+per-experiment outputs of either pipeline, using `fisseq_common.global_aggregation` (blocklist vote, variant embeddings, distinguishability
+scores; each per track).
 
 ```bash
 fisseqborn-global /path/to/pipeline_dir --out /path/to/global --min-correlation 0.5 \
@@ -437,7 +435,7 @@ from Python and returns the paths it wrote, keyed `<dir>/<stem>`. The pooling st
 `fisseq_common.global_aggregation`'s `blocklist_vote`, `drop_blocked`, `median_across_batches`
 and `ovwt_global_scores`, and the PCA is `fisseqborn.global_aggregate.full_rank_pca`.
 
-To aggregate a subset of experiments (the old pipeline's per-channel global stages), run the command
+To aggregate a subset of experiments (for example one channel), run the command
 once per group, leaving the others out with `--exclude`.
 
 ## From the notebooks

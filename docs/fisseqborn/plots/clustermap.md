@@ -562,16 +562,3 @@ from scipy.cluster.hierarchy import fcluster
 fcluster(cm.row_linkage(), t=3, criterion="maxclust")
 # cluster 9 on its own, 7 and 10 together, and the other nine clusters in a third group
 ```
-
-## Before fisseqborn
-
-The notebooks used to draw these figures with `sns.clustermap` and a hand-rolled helper. Here is
-the synonymous-variant clustermap from `notebooks/2026-09-11/synonymous-clustering`, now
-`ClusterMap(synonymous, row_colors="meta_cluster_idx", row_palette={...})`:
-
-![Synonymous clustermap](../images/clustermap-synonymous.png){ width="560" }
-
-And `fisseqstuff.vis.plot_cluster_summary` from `notebooks/2026-09-22/pca`, the layout that feature
-groups and `orientation="vertical"` replace:
-
-![Original cluster summary](../images/clustermap-summary-original.png)

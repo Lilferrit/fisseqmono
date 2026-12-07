@@ -56,7 +56,6 @@ the Hydra config and the entry point `python -m fisseq_common.stages.<stage>`, r
 shared Nextflow modules in `packages/fisseq-common/nextflow/modules/local/<stage>/main.nf`.
 The embeddings pipeline runs the same stages, process names, params and publish layout.
 
-There is a single pipeline mode — `main.nf` includes one workflow and runs it.
 Every output but ComBat's is per experiment. Other cross-experiment aggregation (combining
 blocklists, per-variant medians across experiments, re-centering OvWT AUROCs
 against synonymous variants) is done downstream by
@@ -294,13 +293,11 @@ Lowercase verb, optional scope, PR number in parentheses:
    variants legitimately hit this; the alternative is losing every other
    variant's results. fisseq-common's `test_variant_failure_is_isolated_not_fatal` asserts a
    failing variant is silently dropped while its peers succeed. (Singleton
-   strata inside a fold are *not* one of these cases any more — see gotcha 5.)
+   strata inside a fold are not one of these cases; see gotcha 5.)
 
 5. **`split_indices_stratified` is a two-way split that tolerates singleton
    strata.** It splits each outer fold's fit rows 80/20 into train and
-   eval (XGBoost's early-stopping set) — no third slot. It was an 80/10/10 train/test/val split whose
-   only caller used two of the three slots, silently discarding 10% of every
-   fold. Rows in a 1-member stratum can't be stratified, so they are assigned
+   eval (XGBoost's early-stopping set), with no third slot. Rows in a 1-member stratum can't be stratified, so they are assigned
    to the train half with a logged warning rather than raising (the production
    `least populated class in y has only 1 member` failure) or being thrown
    away. Test fixtures still want comfortably more than `n_folds` cells per
@@ -394,7 +391,7 @@ Lowercase verb, optional scope, PR number in parentheses:
     14). This is the complement of gotcha 11: `.join()` drops on the many side
     and starves on the empty side.
 
-18. **`output.parquet` is not "the selected features" any more.**
+18. **`output.parquet` is not simply "the selected features".**
     `params.feature_select_passthrough_types` puts non-`meta_` columns into
     `feature_select_batchwise/<batch>/output.parquet` that were never
     blocklisted or normalized — that
@@ -427,20 +424,8 @@ Before merging: `uv run pytest tests/unit`, `uv run ruff check .`,
 `uv run ruff format --check .`, `nextflow lint . ../fisseq-common/nextflow`, and
 `uv run --group docs mkdocs build --strict`.
 
-CI (the workspace's `.github/workflows/`; see the root `AGENTS.md`):
-- `pkg-<package>.yml` — that package's unit tests, alone in its own venv, on a PR that
-  changes it or `fisseq-common`; a manual run (`workflow_dispatch`) adds the integration
-  tests
-- `root.yml` — lint, `uv lock --check` and Nextflow lint on every PR; a manual run adds the
-  cross-package tests (`tests/`)
-- `docker-fisseq-data-pipeline.yml` (via the reusable `_docker.yml`) — builds this image
-  on a push to `main` that changes a file its Dockerfile copies (a `paths` filter; Nextflow
-  files, tests and docs never reach the image) and on every `v*` tag, never on PRs; pushes `:latest` + `:<short-sha>` from
-  `main` and `:<version>` from a tag
-- `docs.yml` — builds and deploys the one MkDocs site on push to `main`
-
-Release with `scripts/release.py X.Y.Z` (one version for the whole workspace), then tag
-`vX.Y.Z`.
+CI and releases: see the root `AGENTS.md`. This image's workflow is
+`docker-fisseq-data-pipeline.yml`.
 
 ---
 

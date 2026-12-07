@@ -27,8 +27,7 @@ parameter set, copy `params.yaml` and edit the copy.
 
 ## Declaring experiments
 
-`experiments:` is a list of maps, one per experiment. This replaces the former
-mandatory `<pipeline_dir>/configs/*.yaml` directory.
+`experiments:` is a list of maps, one per experiment.
 
 ```yaml
 experiments:
@@ -57,9 +56,8 @@ An entry may set **only** these keys:
 
 Any other key is **rejected with an error naming it**, rather than silently
 ignored. If you want to change a QC threshold or an OvWT hyperparameter, set it
-at the top level of `params.yaml` — it applies pipeline-wide. This is a
-deliberate simplification: per-experiment override of arbitrary parameters was
-removed for the release.
+at the top level of `params.yaml` — it applies pipeline-wide. There is no
+per-experiment override of arbitrary parameters.
 
 The workflow also fails fast on an empty `experiments:` list, a non-map entry, a
 missing or blank `batch_stem`, a missing or empty `input_paths`, and duplicate
@@ -67,8 +65,8 @@ missing or blank `batch_stem`, a missing or empty `input_paths`, and duplicate
 
 ## Cross-experiment aggregation
 
-Every stage runs per experiment, and nothing in the pipeline combines
-experiments. Cross-experiment aggregation — merging blocklists, per-variant
+Every stage runs per experiment except ComBat (see [Run gates](#run-gates)).
+Cross-experiment aggregation — merging blocklists, per-variant
 medians across experiments, AUROC re-centering against synonymous variants — is
 done downstream by [fisseqborn](../fisseqborn/index.md), which
 reads the published per-experiment outputs (see
@@ -171,7 +169,7 @@ See [Shared stages: ovwt](../common/stages.md#ovwt) for what these actually do.
 | `feature_select_passthrough_types` | `[]` | Aggregators computed and joined onto the final per-variant table but excluded from every selection step — no bootstrap, no blocklist, no normalization; published raw to `passthrough_aggregates/`. Intended for the p-value statistics (`KSnegLogP`, `AUROCnegLogP`). Must not overlap `feature_select_types`. |
 | `feature_select_bootstrap_reps` | `10` | Bootstrap replicates per feature type. |
 | `feature_select_downsample_wt` | `null` | Optional wildtype downsampling in the `AGGREGATE_*` processes: a float in (0,1) keeps that fraction, an int that many. |
-| `aggregate_feature_chunk_size` | `32` | Feature columns the `AGGREGATE_*` processes evaluate per Polars query. A memory dial: peak memory scales with `chunk_size × n_variant_labels` (× the control pool, for the reference-based aggregators), while runtime is essentially flat in it. Halve it if a task is OOM-killed (exit 137); raise it for runs using only `mean`/`median`/`std`/`MAD`. `null` disables chunking entirely (every feature in one query) — the pre-chunking shape, for small inputs only. See [Feature chunking](../common/stages.md#feature-chunking). |
+| `aggregate_feature_chunk_size` | `32` | Feature columns the `AGGREGATE_*` processes evaluate per Polars query. A memory dial: peak memory scales with `chunk_size × n_variant_labels` (× the control pool, for the reference-based aggregators), while runtime is essentially flat in it. Halve it if a task is OOM-killed (exit 137); raise it for runs using only `mean`/`median`/`std`/`MAD`. `null` disables chunking entirely (every feature in one query) (small inputs only). See [Feature chunking](../common/stages.md#feature-chunking). |
 
 !!! note "Each experiment needs at least two synonymous variants"
     The `feature_select_types` aggregates and `FINALIZE_FEATURE_SELECT_BATCHWISE`'s
@@ -180,11 +178,11 @@ See [Shared stages: ovwt](../common/stages.md#ovwt) for what these actually do.
     nulls every feature for that experiment; zero-variance features are null
     too.
 
-### Removed parameters
+### Ignored parameters
 
-`run_pca`, `pca_n_components`, `run_umap` and `umap_*` are gone: the pipeline does no
-dimensionality reduction (cross-experiment PCA is `fisseqborn-global`'s), and no pycytominer
-step. A run that still sets one logs a warning and ignores it.
+`run_pca`, `pca_n_components`, `run_umap` and `umap_*` have no effect: the pipeline does no
+dimensionality reduction (cross-experiment PCA is `fisseqborn-global`'s). A run that sets one
+logs a warning and ignores it.
 
 ## Passing list values on the CLI
 

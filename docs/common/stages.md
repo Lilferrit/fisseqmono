@@ -227,11 +227,9 @@ columns; what changes is the question they answer.
 | `auroc_folds` | Per-fold test AUROCs, each from that fold's own model; `null` where a fold's test slice holds one class. |
 | `auroc_median_fold` | Median of the non-null `auroc_folds`: the variant's distinguishability score. |
 
-Earlier versions also wrote `auroc_pooled` and `auroc_median_barcode`, and fitted a per-fold
-Platt calibrator so that scores from different fold models could share one ROC curve. Those
-scores didn't share a scale even so, and only `auroc_median_fold` gave reasonable results, so
-the others, the calibrator and the per-cell `cell_scores.parquet` were removed (see
-[report 15](../diff-reports/15-ovwt-median-fold-only.md)).
+Scores from different fold models are not on one scale, so the stage reports only the
+per-fold AUROCs and their median: no pooled AUROC, per-barcode median, per-fold calibrator or
+per-cell scores (see [report 15](../diff-reports/15-ovwt-median-fold-only.md)).
 
 ### Wildtype downsampling
 

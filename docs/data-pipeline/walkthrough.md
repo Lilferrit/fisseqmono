@@ -17,9 +17,7 @@ See [Installation](installation.md) for details, including cluster/HPC setup.
 ## 2. Declare your experiments
 
 Experiments are declared as a list under `experiments:` in `params.yaml`. Each
-entry names its raw CellProfiler feature matrix (or matrices) via `input_paths`;
-there is no mode where the pipeline scans a directory of pre-staged Parquet
-files. See [Configuration](configuration.md#declaring-experiments) for the full
+entry names its raw CellProfiler feature matrix (or matrices) via `input_paths`. See [Configuration](configuration.md#declaring-experiments) for the full
 schema and [CLI Reference: Input](cli/input.md) for what INPUT does with them.
 
 ```yaml
@@ -30,8 +28,6 @@ experiments:
   - batch_stem: batch2
     input_paths: [/path/to/batch2_raw.parquet]
 ```
-
-`<pipeline_dir>` is just the output root — it needs no pre-existing contents.
 
 ## 3. Run the pipeline
 
@@ -58,7 +54,8 @@ This chains every stage described in [Architecture](architecture.md):
    per-feature-type aggregates are z-scored against the experiment's synonymous
    variants, so each experiment needs at least two of them.
 
-Every stage runs per experiment. Combining experiments (cross-experiment
+Every stage runs per experiment except ComBat (`params.run_combat`, which writes `combat/`).
+Other combining (cross-experiment
 medians, AUROC re-centering against synonymous variants) is done downstream by
 [fisseqborn](../fisseqborn/index.md) — see
 [Architecture: Cross-experiment aggregation](architecture.md#cross-experiment-aggregation).

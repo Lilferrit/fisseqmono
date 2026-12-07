@@ -102,9 +102,7 @@ The CellProfiler track runs the same shared modules on the CellProfiler columns
 1. **A package of the fisseqmono workspace**, next to `fisseq-data-pipeline`, and a
    consumer of `starcall-workflow`'s outputs, following the same Python (Hydra + polars)
    conventions. Orchestration is Nextflow DSL2.
-2. **Every stage downstream of the cell table is fisseq-common's.** This pipeline once
-   vendored the pieces of `fisseq-data-pipeline` it needed, then shared them through thin
-   wrapper modules with its own process names, parameters and outputs. Now both pipelines
+2. **Every stage downstream of the cell table is fisseq-common's.** Both pipelines
    run the same entry points (`python -m fisseq_common.stages.<stage>`) from the same
    Nextflow modules, under the same process names, with the same parameters and publish
    layout. This package keeps only the cellDINO-specific stages (`PLAN_EXPERIMENTS`,
@@ -123,18 +121,16 @@ The CellProfiler track runs the same shared modules on the CellProfiler columns
    in fisseq-data-pipeline. `NORMALIZE` fits a per-dimension `Normalizer` on the wildtype
    cells; the per-method aggregates are then z-scored against the experiment's synonymous
    variants (`normalize_to_synonymous`), which needs at least two synonymous variants per
-   experiment. (This pipeline used to fit the cell-level z-score on untagged synonymous
-   variants instead.)
+   experiment.
 6. **No PCA or UMAP in the pipeline.** Cross-experiment PCA is `fisseqborn-global`'s.
 7. **The normalizer is fit once per experiment** (`NORMALIZE`) and applied by each
    consumer when it rebuilds the normalized cells, rather than refit inside each stage.
-8. **No cross-experiment stages but ComBat.** The pipeline's former global stages
-   (GLOBAL_BLOCKLIST, GLOBAL_VARIANT_EMBEDDINGS, GLOBAL_VARIANT_DISTINGUISHABILITY and the
-   two CellProfiler-track ones) moved to fisseqborn (`fisseqborn-global`,
+8. **No cross-experiment stages but ComBat.** Pooling across experiments (blocklist vote,
+   variant embeddings, distinguish-ability) is fisseqborn's (`fisseqborn-global`,
    `fisseq_common.global_aggregation`), which pools either pipeline's runs with the same
    methods.
 9. **Cross-experiment distinguish-ability pooling is two steps, not one**
-   (now in fisseqborn): each experiment's
+   (in fisseqborn): each experiment's
    `auroc_median_fold` is first z-scored against that same experiment's
    own synonymous variants, *then* the z-scored values are medianed across
    experiments -- rather than medianing raw AUROC directly.
@@ -240,18 +236,16 @@ The CellProfiler track runs the same shared modules on the CellProfiler columns
     across replicates, of the Pearson *r* between the variant-to-variant pattern it reports
     from one random half of an experiment's cells and from the other half. The pipeline applies
     no threshold: fisseqborn keeps a dimension when that median is at least its
-    `--min-correlation`. This was first added to improve the embeddings the cross-experiment
-    PCA consumes.
+    `--min-correlation`.
 
     **The CellProfiler track is deliberately excluded.** Its columns are hand-engineered and
     already curated, and its aggregates are meant to stay directly comparable to the
     published CellProfiler analysis.
 
-19. **One implementation, no divergences.** The embeddings pipeline used to run its own
-    variant of this chain (synonymous controls at cell level, one multi-method aggregate
-    table, its own blocklist-applying stage and a separate passthrough view). It now runs the data pipeline's, with that pipeline's
-    outputs: one `aggregates/<method>.parquet` per method and `output.parquet`. What made
-    the old divergences necessary is now in the shared stages: split files name cells by
+19. **One implementation, no divergences.** The embeddings pipeline runs the data
+    pipeline's feature-selection chain, with that pipeline's
+    outputs: one `aggregates/<method>.parquet` per method and `output.parquet`. The shared
+    stages handle what a cell-embedding table needs: split files name cells by
     key (`row_keys(join_keys)`), not by row position, since no stage materializes a
     normalized cell table; an undefined correlation is stored as null, so `BLOCKLIST`'s
     median skips it; and `FINALIZE_FEATURE_SELECT` joins the passthrough columns last, after
@@ -431,8 +425,7 @@ training/linear-eval/kNN-eval scripts. This section records what's
 actually verified against the real `facebookresearch/dinov2` source
 (`vendor/dinov2/VENDORED_FROM.md` has the exact commit).
 
-**Cell-DINO is real, not a fictional stand-in** -- the public `dinov2`
-repo ships `docs/README_CELL_DINO.md`, `docs/README_CHANNEL_ADAPTIVE_DINO.md`,
+The public `dinov2` repo ships `docs/README_CELL_DINO.md`, `docs/README_CHANNEL_ADAPTIVE_DINO.md`,
 `LICENSE_CELL_DINO_CODE`, and a `channel_adaptive` constructor flag on
 `DinoVisionTransformer`.
 
@@ -474,13 +467,13 @@ embeddings directly: reshape `(B, C, H, W) -> (B*C, 1, H, W)`, call
 `model(x)`, reshape back to `(B, C, D)`, then mean/max-pool over the
 channel dimension.
 
-One thing worth recording: the model's own `channel_adaptive=True`
+The model's own `channel_adaptive=True`
 constructor flag (what the real repo calls "bag of channels") only changes
 behavior inside `get_intermediate_layers()` -- used by the paper's own
 *linear-probe* eval scripts, which concatenate several transformer
 blocks' tokens and avgpool patch tokens, not just the final CLS token.
 That's a heavier protocol built for training a linear classifier, not for
-producing one fixed-length embedding per cell. Since this pipeline only
+producing one fixed-length embedding per cell. This pipeline only
 wants a single per-cell embedding for downstream median-pooling/
 distinguishability scoring, the simpler plain-`forward()` CLS-token path
 is used instead, and `channel_adaptive=True` is passed at construction
@@ -500,7 +493,7 @@ needed for inference is vendored into
 
 ### 5. Real checkpoints aren't all the same shape
 
-Real Cell-DINO checkpoints come in genuinely different families --
+Real Cell-DINO checkpoints come in different families --
 `README_CELL_DINO.md` describes a plain, fixed-channel-count model,
 `README_CHANNEL_ADAPTIVE_DINO.md` describes the bag-of-channels one. Two
 real checkpoints have been verified against this pipeline's loader:
@@ -515,8 +508,7 @@ real checkpoints have been verified against this pipeline's loader:
 | `block_chunks` | 4 | 4 |
 | LayerScale | present | present |
 
-None of this is guessable from the filename or from `dinov2`'s public
-per-variant docs alone. `load_cell_dino()` doesn't hardcode either shape:
+`load_cell_dino()` doesn't hardcode either shape:
 it inspects the (prefix-stripped) checkpoint state dict itself and derives:
 
 - `in_chans` and a cross-checked `patch_size` from `patch_embed.proj.
@@ -587,10 +579,7 @@ bag-of-channels model, `channel_pool` only ever pools over the selected
 channels, and for a fixed-channel-count model, `len(cfg.channels)` must
 equal that model's `in_chans` exactly.
 
-Which real checkpoint (the `vit_small`/patch-8/5-channel one or the
-`vit_large`/patch-16/bag-of-channels one) is the right choice for a given
-deployment is a product decision, not a code question --
 `EmbedCellsConfig.checkpoint_path` and `params.yaml`'s
 `cell_dino_checkpoint` are deliberately required-with-no-default, since a
 checkpoint path is inherently deployment-specific and `weights/` is
-gitignored.
+gitignored, so the choice of checkpoint is the deployment's.
