@@ -20,7 +20,17 @@ def _mode(values: np.ndarray) -> int:
 
 
 def add_legend_entry(ax: Axes, handle: Any, label: str) -> None:
-    """Append ``handle`` to the axes' legend, keeping any existing (e.g. seaborn) entries."""
+    """Append ``handle`` to the axes' legend, keeping any existing (e.g. seaborn) entries.
+
+    Parameters
+    ----------
+    ax : Axes
+        Axes whose legend is rebuilt (and created if it has none).
+    handle : Any
+        Matplotlib artist for the new entry; skipped if the legend already holds it.
+    label : str
+        Text of the new entry.
+    """
     old = ax.get_legend()
     if old is None:
         handles, labels = ax.get_legend_handles_labels()
@@ -40,7 +50,8 @@ class EmbeddingPlot(Plot):
 
     Parameters
     ----------
-    data : pl.DataFrame
+    data : pl.DataFrame or Dataset
+        One row per point.
     x, y : str
         Embedding coordinate columns, e.g. ``"meta_notebook_umap_1"`` / ``"..._2"``.
     hue : str | None
@@ -65,8 +76,16 @@ class EmbeddingPlot(Plot):
         Hexbin grid size.
     colorbar_label : str | None
         Defaults to the ``hue`` column name.
+    title, figsize, dpi
+        See `Plot`.
     **kw
         Passed to the underlying ``sns.scatterplot`` / ``ax.scatter`` / ``ax.hexbin``.
+
+    Raises
+    ------
+    ValueError
+        If ``x``, ``y`` or ``hue`` is not a column of ``data``, or ``kind`` is not an
+        allowed value.
     """
 
     default_figsize = (8.0, 8.0)
@@ -118,8 +137,6 @@ class EmbeddingPlot(Plot):
         self.colorbar_label = colorbar_label
         self.kw = kw
 
-    # ----- layers ---------------------------------------------------------------------
-
     def highlight(
         self,
         where: pl.Expr,
@@ -146,6 +163,7 @@ class EmbeddingPlot(Plot):
         color : color
             Point color, without ``hue``.
         marker : str
+            Matplotlib marker of the overlay points.
         hue : str | None
             Categorical column to color the points by instead of ``color``. By default the
             colors are the base plot's palette when it has a color for every highlighted
@@ -158,6 +176,11 @@ class EmbeddingPlot(Plot):
             Color of points whose ``hue`` level has no color in ``palette``.
         **scatter_kw
             Passed to ``ax.scatter``.
+
+        Returns
+        -------
+        Self
+            A new plot with the overlay added.
         """
         zorder = 3 + len(self._layers)  # later highlights draw on top of earlier ones
 
@@ -201,8 +224,6 @@ class EmbeddingPlot(Plot):
                 add_legend_entry(ax, handle, label)
 
         return self._with_layer(layer)
-
-    # ----- drawing --------------------------------------------------------------------
 
     def _norm(self, values: np.ndarray) -> tuple[Normalize, str]:
         """Color normalization and colorbar ``extend`` for numeric values."""

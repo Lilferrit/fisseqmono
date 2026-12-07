@@ -24,7 +24,23 @@ _CODONS = {
 
 
 def translate(cds: str) -> str:
-    """Translate a coding sequence to one-letter amino acids (``*`` for a stop)."""
+    """Translate a coding sequence to one-letter amino acids (``*`` for a stop).
+
+    Parameters
+    ----------
+    cds : str
+        Coding sequence of A/C/G/T (case-insensitive) whose length is a multiple of 3.
+
+    Returns
+    -------
+    str
+        One letter per codon.
+
+    Raises
+    ------
+    ValueError
+        If ``cds`` has other characters or a length that is not a multiple of 3.
+    """
     cds = cds.upper()
     if len(cds) % 3 or set(cds) - set("ACGT"):
         raise ValueError(
@@ -89,7 +105,23 @@ class Gene:
         return translate(self.reference_sequence).removesuffix("*")
 
     def require(self, field: str) -> Any:
-        """The value of ``field``; a ``ValueError`` naming the gene when it is unset."""
+        """The value of attribute ``field``, failing if it is unset.
+
+        Parameters
+        ----------
+        field : str
+            Name of a `Gene` attribute, e.g. ``"domains"``.
+
+        Returns
+        -------
+        Any
+            The attribute's value.
+
+        Raises
+        ------
+        ValueError
+            If the attribute is ``None``; the message names the gene.
+        """
         value = getattr(self, field)
         if value is None:
             raise ValueError(
@@ -162,7 +194,23 @@ BUILTIN: dict[str, Gene] = {"LMNA": LMNA}
 
 
 def resolve(gene: "Gene | str") -> Gene:
-    """``gene`` itself, or the built-in gene of that name."""
+    """``gene`` itself, or the built-in gene of that name.
+
+    Parameters
+    ----------
+    gene : Gene | str
+        A `Gene`, or the name of one in `BUILTIN`.
+
+    Returns
+    -------
+    Gene
+        The gene.
+
+    Raises
+    ------
+    ValueError
+        If ``gene`` is a name that is not registered.
+    """
     if isinstance(gene, Gene):
         return gene
     try:
@@ -176,7 +224,18 @@ def resolve(gene: "Gene | str") -> Gene:
 
 def register(gene: Gene) -> Gene:
     """Make ``gene`` available to `resolve` by name, and its domain names a known axis
-    order for plots (`fisseq.ORDERS`)."""
+    order for plots (`fisseq.ORDERS`).
+
+    Parameters
+    ----------
+    gene : Gene
+        The gene to register; replaces a built-in of the same name.
+
+    Returns
+    -------
+    Gene
+        ``gene``, unchanged. Mutates the module-level `BUILTIN` and `fisseq.ORDERS`.
+    """
     from . import fisseq
 
     BUILTIN[gene.name] = gene

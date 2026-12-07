@@ -60,8 +60,6 @@ PATHOGENIC_PERCENTILE, BENIGN_PERCENTILE = 5.0, 95.0
 _UNMIX_FLOOR, _UNMIX_DISCARD, _UNMIX_NO_SIGNAL = 0.01, 0.99, 0.1
 
 
-# ----- Tavtigian constant ------------------------------------------------------------
-
 _FRACS = np.array(
     [1 / 8, 1 / 4, 1 / 2, 1.0]
 )  # supporting, moderate, strong, very strong
@@ -119,9 +117,6 @@ def point_thresholds(prior: float) -> tuple[np.ndarray, int]:
     """``log LR+`` thresholds for 1..8 pathogenic points (benign: their negatives)."""
     c = tavtigian_constant(prior)
     return np.log(float(c)) * np.asarray(POINT_VALUES) / len(POINT_VALUES), c
-
-
-# ----- prior --------------------------------------------------------------------------
 
 
 def label_shift_prior(
@@ -213,8 +208,6 @@ def fit_log_densities(
         f_p = (f_pop - (1 - prior) * np.exp(log_fb)) / prior
         return np.log(np.maximum(f_p, f_pop * 1e-10)), log_fb
 
-
-# ----- point ranges -------------------------------------------------------------------
 
 Ranges = dict[int, list[list[float]]]
 
@@ -379,9 +372,6 @@ def _sandwiched(path_like: Sequence[bool]) -> bool:
     return False
 
 
-# ----- bootstrap ----------------------------------------------------------------------
-
-
 @dataclasses.dataclass
 class _Boot:
     fits: dict[int, tuple[_mixture.Mixture | None, float]]
@@ -449,9 +439,6 @@ def _bootstrap(
         )
         fits[k] = (mixture.rescaled(center, spread) if mixture else None, val_ll)
     return _Boot(fits, held)
-
-
-# ----- calibration --------------------------------------------------------------------
 
 
 def _check_groups(member: np.ndarray, notes: list[str]) -> tuple[np.ndarray, list[str]]:
@@ -602,6 +589,31 @@ def fit_calibration(
     member : bool array, shape (n, 4)
         Membership in the pathogenic, benign, gnomAD and synonymous groups (`GROUPS`
         order). A variant may belong to several.
+    direction : {"auto", "lower_pathogenic", "higher_pathogenic", "both"}
+        Which end of the score is pathogenic; see `Dataset.excalibr`.
+    benign_method : {"avg", "benign", "synonymous"}
+        Benign reference; falls back to the available group when one is missing.
+    n_components : {"auto", 2, 3}
+        Skew-normal components per mixture.
+    n_bootstrap : int
+        Bootstrap iterations.
+    n_restarts : int
+        EM restarts per iteration.
+    prior : float | None
+        Fixed prior probability of pathogenicity in ``(0, 1)``; estimated when ``None``.
+    strict_constraint : bool
+        Enforce the mixture density constraint over the whole score range.
+    out_of_bag : bool
+        Compute out-of-bag points for control variants.
+    seed : int
+        Root seed; each bootstrap draws from its own spawned stream, so the result does not
+        depend on ``n_jobs``.
+    n_jobs : int | None
+        Parallel workers (joblib; -1 is every core).
+    extra_warnings : Sequence[str]
+        Notes from the caller, logged and stored in ``Calibration.warnings``.
+    em_kw : dict | None
+        Extra arguments for `_mixture.fit_em`, overriding the defaults set here.
 
     Returns
     -------
@@ -609,6 +621,13 @@ def fit_calibration(
     oob_points : array, shape (n,)
         Out-of-bag points for each control variant (NaN for variants in no group, with
         too few out-of-bag fits, or with ``out_of_bag=False``).
+
+    Raises
+    ------
+    ValueError
+        If ``member`` has the wrong shape, an argument is outside its allowed values,
+        no score is finite, the gnomAD sample or every control group is too small, all
+        control scores are identical, or no bootstrap fit gives a usable prior.
     """
     scores = np.asarray(scores, dtype=float)
     member = np.asarray(member, dtype=bool)

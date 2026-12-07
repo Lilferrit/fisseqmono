@@ -27,7 +27,8 @@ class CorrelationPlot(Plot):
 
     Parameters
     ----------
-    data : pl.DataFrame
+    data : pl.DataFrame or Dataset
+        One row per point.
     x, y : str
         Numeric columns.
     hue, hue_order, palette
@@ -40,6 +41,7 @@ class CorrelationPlot(Plot):
         rows where both values are finite. Pearson and Spearman (and their squares) also
         show the p-value of the correlation test.
     stat_loc : {"lower right", "lower left", "upper right", "upper left"}
+        Corner of the axes for the statistic's text box.
     fit : {None, "linear", "lowess"}
         Draw a dashed black fit line through all points.
     identity : bool
@@ -50,8 +52,16 @@ class CorrelationPlot(Plot):
         Annotate how many points fall above / below the ``y = x`` line.
     fit_kw : mapping | None
         Extra kwargs for `seaborn.regplot`.
+    title, figsize, dpi
+        See `Plot`.
     **kw
         Passed to `seaborn.scatterplot` / `seaborn.kdeplot`.
+
+    Raises
+    ------
+    ValueError
+        If ``x``, ``y`` or ``hue`` is not a column of ``data``, or ``kind``, ``fit`` or
+        ``stat_loc`` is not an allowed value.
     """
 
     def __init__(
@@ -106,8 +116,16 @@ class CorrelationPlot(Plot):
 
     def correlation(self) -> tuple[float, float, int]:
         """``(value, p_value, n)`` for this plot's ``stat`` (Pearson if ``stat=None``).
+
         The p-value is that of the Pearson / Spearman test (for their squares too), and
-        NaN for other metrics."""
+        NaN for other metrics. ``n`` counts the rows where both columns are finite; with
+        fewer than 3 the value and p-value are NaN.
+
+        Returns
+        -------
+        tuple[float, float, int]
+            The statistic, its p-value and ``n``.
+        """
         df = self._finite()
         xs = df.get_column(self.x).cast(pl.Float64).to_numpy()
         ys = df.get_column(self.y).cast(pl.Float64).to_numpy()

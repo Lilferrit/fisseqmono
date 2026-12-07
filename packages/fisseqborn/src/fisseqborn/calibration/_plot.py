@@ -61,6 +61,15 @@ class CalibrationPlot(Plot):
         Colors per group (defaults: P/LP red, B/LB blue, gnomAD grey, synonymous green).
     prefix : str
         Prefix of the calibration columns.
+    title, figsize, dpi
+        See `Plot`.
+
+    Raises
+    ------
+    ValueError
+        If no calibration is available, no score column is known, ``score`` or the groups
+        column is missing from ``data``, ``groups`` has an unknown name, or ``kind`` is not
+        allowed.
     """
 
     default_figsize = (7.0, 4.0)

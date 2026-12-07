@@ -92,7 +92,18 @@ def batch_palette(batches: Iterable[str]) -> dict[str, tuple[float, float, float
     """Palette for ``T{tile}_R{replicate}`` experiment names.
 
     Batches from the same tile share a hue (tiles are spread apart on the color wheel);
-    lower replicates are lighter, higher replicates darker.
+    lower replicates are darker, higher replicates lighter. Names that are not
+    ``T<n>_R<m>`` each form their own tile, as replicate ``R0``.
+
+    Parameters
+    ----------
+    batches : Iterable[str]
+        Experiment names; duplicates are ignored.
+
+    Returns
+    -------
+    dict[str, tuple[float, float, float]]
+        RGB color (0 to 1) per batch; empty without batches.
     """
     batches = list(dict.fromkeys(batches))
     parsed = {b: _parse_batch_name(b) for b in batches}

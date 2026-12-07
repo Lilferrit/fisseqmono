@@ -22,7 +22,8 @@ class BoxPlot(Plot):
 
     Parameters
     ----------
-    data : pl.DataFrame
+    data : pl.DataFrame or Dataset
+        One row per observation.
     x, y : str
         Categorical grouping column and numeric value column.
     hue : str | None
@@ -41,8 +42,16 @@ class BoxPlot(Plot):
         Append ``(n = N)`` to each x tick label.
     point_kw : mapping | None
         Extra kwargs for the point overlay.
+    title, figsize, dpi
+        See `Plot`.
     **box_kw
         Passed to `seaborn.boxplot`.
+
+    Raises
+    ------
+    ValueError
+        If ``x``, ``y`` or ``hue`` is not a column of ``data``, or ``points`` is not an
+        allowed value.
     """
 
     default_figsize = (6.0, 6.0)
@@ -82,8 +91,6 @@ class BoxPlot(Plot):
         self.point_kw = dict(point_kw or {})
         self.box_kw = box_kw
 
-    # ----- layers ---------------------------------------------------------------------
-
     def annotate_pairs(
         self,
         pairs: Literal["all"] | Sequence[tuple[Any, Any]] = "all",
@@ -104,8 +111,19 @@ class BoxPlot(Plot):
             hue levels within each ``x`` level. Otherwise a list of pairs in the
             `statannotations` format: ``(x_a, x_b)``, or with hue
             ``((x, hue_a), (x, hue_b))``. Pairs involving an empty group are skipped.
-        test, text_format, loc, **configure_kw
-            Passed to ``Annotator.configure``.
+        test : str
+            Statistical test name known to `statannotations`.
+        text_format : str
+            How p-values are shown, e.g. ``"star"`` or ``"simple"``.
+        loc : {"inside", "outside"}
+            Place the brackets inside or above the axes.
+        **configure_kw
+            Further arguments for ``Annotator.configure``.
+
+        Returns
+        -------
+        Self
+            A new plot with the annotations added.
         """
 
         def layer(plot: BoxPlot, ax: Axes) -> None:
@@ -130,8 +148,6 @@ class BoxPlot(Plot):
             annotator.apply_and_annotate()
 
         return self._with_layer(layer)
-
-    # ----- drawing --------------------------------------------------------------------
 
     def _valid(self) -> pl.DataFrame:
         """Rows with a usable (non-null, non-NaN) ``y``."""

@@ -25,7 +25,16 @@ from . import _data
 
 @dataclasses.dataclass
 class Config:
-    """Package-wide defaults; modify ``fisseqborn.config`` to change them."""
+    """Package-wide defaults; modify ``fisseqborn.config`` to change them.
+
+    Attributes
+    ----------
+    dpi : int
+        Figure resolution, used when a plot has no ``dpi`` of its own.
+    figsize : tuple of float
+        ``(width, height)`` in inches, used when a plot has neither a ``figsize`` nor a
+        `Plot.default_figsize`.
+    """
 
     dpi: int = 150
     figsize: tuple[float, float] = (5.0, 5.0)
@@ -37,7 +46,25 @@ Layer = Callable[[Any, Axes], None]
 
 
 class Plot(ABC):
-    """An axes-level plot: draws onto a single `Axes`."""
+    """An axes-level plot: draws onto a single `Axes`.
+
+    Parameters
+    ----------
+    data : pl.DataFrame or Dataset
+        The data to plot; a `Dataset` is collected.
+    title : str, optional
+        Axes title.
+    figsize : tuple of float, optional
+        ``(width, height)`` in inches of a figure created by `plot`; defaults to
+        `default_figsize`, then ``config.figsize``.
+    dpi : int, optional
+        Resolution of a figure created by `plot`; defaults to ``config.dpi``.
+
+    Raises
+    ------
+    TypeError
+        If ``data`` is neither a polars DataFrame nor a `Dataset`.
+    """
 
     #: Figure size used when the subclass has a better default than ``config.figsize``.
     default_figsize: tuple[float, float] | None = None
@@ -57,8 +84,6 @@ class Plot(ABC):
         self._layers: list[Layer] = []
         self._figure: Figure | None = None
 
-    # ----- chaining -------------------------------------------------------------------
-
     def _with_layer(self, layer: Layer) -> Self:
         new = copy.copy(self)
         new._layers = [*self._layers, layer]
@@ -73,8 +98,24 @@ class Plot(ABC):
         diagonal: bool = False,
         **line_kw: Any,
     ) -> Self:
-        """Add dashed black reference lines: vertical at ``x``, horizontal at ``y`` and/or
-        the ``y = x`` diagonal. ``line_kw`` overrides the line style."""
+        """Add dashed black reference lines.
+
+        Parameters
+        ----------
+        x : float, optional
+            Draw a vertical line at this x.
+        y : float, optional
+            Draw a horizontal line at this y.
+        diagonal : bool
+            Draw the ``y = x`` diagonal.
+        **line_kw
+            Matplotlib line properties overriding the dashed black default.
+
+        Returns
+        -------
+        Self
+            A new plot with the lines added.
+        """
         kw = {"linestyle": "--", "color": "black", "linewidth": 1, **line_kw}
 
         def layer(_plot: Plot, ax: Axes) -> None:
@@ -88,11 +129,35 @@ class Plot(ABC):
         return self._with_layer(layer)
 
     def set(self, **ax_kwargs: Any) -> Self:
-        """Apply ``ax.set(**ax_kwargs)`` after drawing, e.g. ``.set(ylim=(0, 1), xlabel="...")``."""
+        """Apply ``ax.set(**ax_kwargs)`` after drawing, e.g. ``.set(ylim=(0, 1), xlabel="...")``.
+
+        Parameters
+        ----------
+        **ax_kwargs
+            Properties passed to `Axes.set`.
+
+        Returns
+        -------
+        Self
+            A new plot with the call added.
+        """
         return self._with_layer(lambda _plot, ax: ax.set(**ax_kwargs))
 
     def legend(self, *, outside: bool = False, **legend_kw: Any) -> Self:
-        """Restyle the legend. ``outside=True`` places it to the right of the axes."""
+        """Restyle the legend; has no effect on an axes without one.
+
+        Parameters
+        ----------
+        outside : bool
+            Place the legend to the right of the axes, outside the plot area.
+        **legend_kw
+            Arguments for `Axes.legend`; they override the ``outside`` placement.
+
+        Returns
+        -------
+        Self
+            A new plot with the restyling added.
+        """
         if outside:
             legend_kw = {
                 "loc": "center left",
@@ -106,14 +171,23 @@ class Plot(ABC):
 
         return self._with_layer(layer)
 
-    # ----- rendering ------------------------------------------------------------------
-
     @abstractmethod
     def _draw(self, ax: Axes) -> None:
         """Draw the plot's main content onto ``ax``."""
 
     def plot(self, ax: Axes | None = None) -> tuple[Figure, Axes]:
-        """Draw the plot (and all layers). Creates a new figure unless ``ax`` is given."""
+        """Draw the plot and all its layers.
+
+        Parameters
+        ----------
+        ax : Axes, optional
+            Axes to draw onto; a new figure is created (and tight-laid-out) when omitted.
+
+        Returns
+        -------
+        tuple of Figure and Axes
+            The figure and the axes drawn on.
+        """
         created = ax is None
         if ax is None:
             fig, ax = plt.subplots(
@@ -133,7 +207,20 @@ class Plot(ABC):
         return fig, ax
 
     def save(self, path: str | PathLike, **savefig_kw: Any) -> Self:
-        """Save the figure (drawing it first if needed), creating parent directories."""
+        """Save the figure (drawing it first if needed), creating parent directories.
+
+        Parameters
+        ----------
+        path : str or PathLike
+            Output file; the format follows its extension.
+        **savefig_kw
+            Arguments for `Figure.savefig`; ``bbox_inches="tight"`` unless overridden.
+
+        Returns
+        -------
+        Self
+            This plot, so calls can be chained.
+        """
         if self._figure is None:
             self.plot()
         assert self._figure is not None
@@ -152,7 +239,8 @@ class Plot(ABC):
 class FigurePlot(Plot):
     """A figure-level plot (e.g. a seaborn ``ClusterGrid``) that owns its whole figure.
 
-    Layers are applied to the axes returned by `_main_ax`.
+    Layers are applied to the axes returned by `_main_ax`. `plot` cannot draw onto an
+    existing `Axes` and returns the figure with the plot's handle object (not an `Axes`).
     """
 
     @abstractmethod
