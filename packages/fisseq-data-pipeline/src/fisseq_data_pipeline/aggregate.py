@@ -152,11 +152,6 @@ def main(cfg: DictConfig) -> None:
     Aggregate cell-level features, z-score normalize to synonymous baseline,
     and attach per-variant metadata.
 
-    Parameters
-    ----------
-    cfg : DictConfig
-        Hydra config for :class:`AggregateConfig`.
-
     ``input_file`` is interpreted as a glob pattern via
     :func:`.utils.load_batches`; each matching file becomes one batch, with
     ``meta_batch`` set to the filename stem. A concrete (non-glob) path is
@@ -185,6 +180,11 @@ def main(cfg: DictConfig) -> None:
             output_dir=./out \\
             'input_file=data/batches/*.parquet' \\
             aggregator=KS
+
+    Parameters
+    ----------
+    cfg : DictConfig
+        Hydra config for :class:`AggregateConfig`.
     """
     agg_cfg: AggregateConfig = OmegaConf.to_object(cfg)
 

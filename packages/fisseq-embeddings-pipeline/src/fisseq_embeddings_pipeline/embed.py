@@ -17,7 +17,7 @@ Real Cell-DINO checkpoints differ in shape, so it recovers ``in_chans``, ``img_s
 ``block_chunks`` and LayerScale from the checkpoint's own state dict. :func:`embed_batch`
 branches on the loaded model's ``patch_embed.in_chans``: ``1`` (bag-of-channels) embeds each
 channel separately and pools them (``channel_pool``); anything else is fed the channels
-jointly in one forward pass. See docs/architecture.md for the two checkpoints this was
+jointly in one forward pass. See docs/embeddings-pipeline/architecture.md for the two checkpoints this was
 verified against.
 """
 
