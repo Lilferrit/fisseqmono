@@ -106,7 +106,6 @@ workflow EmbeddingsPipeline {
     // Only the join key; the other two QC outputs are report files.
     qc_passed = qc.map { stem, filtered, _barcode_counts, _variants -> tuple(stem, filtered) }
 
-    // ── cellDINO track ───────────────────────────────────────────────────
     // One EMBED_CELLS task per well (its cell dataset), so a task killed partway loses
     // one well and -resume reruns only that one. Each carries its experiment's well count,
     // so groupKey can release an experiment's wells to CONCAT_EMBEDDINGS as soon as the

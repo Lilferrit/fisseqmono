@@ -49,6 +49,11 @@ SHARD_PATTERNS = ("*.tar", "*.tar.gz")
 def shard_urls(celldataset: str | pathlib.Path) -> List[str]:
     """Every shard of a well's cell dataset, in name order.
 
+    Parameters
+    ----------
+    celldataset : str or pathlib.Path
+        The well's dataset directory.
+
     Raises
     ------
     ValueError
@@ -68,7 +73,15 @@ def shard_urls(celldataset: str | pathlib.Path) -> List[str]:
 
 def check_meta(meta: Mapping[str, Any], where: str) -> None:
     """Raise a ValueError naming ``where`` unless ``meta`` has every
-    :data:`REQUIRED_META_FIELDS` field."""
+    :data:`REQUIRED_META_FIELDS` field.
+
+    Parameters
+    ----------
+    meta : Mapping[str, Any]
+        A sample's json.
+    where : str
+        Sample or shard identifier used in the error message.
+    """
     missing = [field for field in REQUIRED_META_FIELDS if field not in meta]
     if missing:
         raise ValueError(
@@ -82,6 +95,11 @@ def first_sample_meta(celldataset: str | pathlib.Path) -> Dict[str, Any]:
 
     BUILD_CELL_TABLE reads the well's name here: the cell table CSV doesn't
     carry it.
+
+    Parameters
+    ----------
+    celldataset : str or pathlib.Path
+        The well's dataset directory.
 
     Raises
     ------
@@ -100,7 +118,23 @@ def first_sample_meta(celldataset: str | pathlib.Path) -> Dict[str, Any]:
 
 
 def cell_mask(mask: np.ndarray, mask_channels: List[str], where: str) -> np.ndarray:
-    """The :data:`CELL_MASK` plane of a sample's ``mask.npy``, ``(H, W)``."""
+    """The :data:`CELL_MASK` plane of a sample's ``mask.npy``, ``(H, W)``.
+
+    Parameters
+    ----------
+    mask : np.ndarray
+        ``(len(mask_channels), H, W)``.
+    mask_channels : list[str]
+        Plane names, in ``mask``'s order.
+    where : str
+        Sample identifier used in error messages.
+
+    Raises
+    ------
+    ValueError
+        If ``mask_channels`` has no :data:`CELL_MASK` entry or ``mask``'s shape
+        disagrees with it.
+    """
     if CELL_MASK not in mask_channels:
         raise ValueError(
             f"{where}: mask_channels {mask_channels} has no {CELL_MASK!r} mask"
@@ -117,6 +151,14 @@ def sample_tuple(
     sample: Mapping[str, Any], crop_size: int
 ) -> Tuple[str, np.ndarray, np.ndarray, Dict[str, Any]]:
     """A decoded sample as ``(key, image, cell mask, json)``.
+
+    Parameters
+    ----------
+    sample : Mapping[str, Any]
+        A WebDataset sample decoded to ``__key__``, :data:`IMAGE_KEY`,
+        :data:`MASK_KEY` and :data:`META_KEY` entries.
+    crop_size : int
+        Expected side of the image, in pixels.
 
     Raises
     ------
@@ -150,6 +192,16 @@ def write_cell_dataset(
     its key is ``{well}_{cell_index}``, as starcall's. Shards are
     ``<directory>/<directory name>-000000.tar``, ``-000001.tar``, ...,
     ``maxcount`` samples each (``None``: one shard).
+
+    Parameters
+    ----------
+    directory : str or pathlib.Path
+        Created if missing.
+    samples : Iterable[Mapping[str, Any]]
+        Each with ``image``, ``mask`` and ``meta``; ``meta`` needs ``well`` and
+        ``cell_index``.
+    maxcount : int or None
+        Samples per shard; ``None`` writes one shard.
 
     Returns
     -------

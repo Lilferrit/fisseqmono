@@ -44,9 +44,7 @@ class ConcatEmbeddingsConfig(AppConfig):
     """
     Hydra structured configuration for CONCAT_EMBEDDINGS.
 
-    Extends AppConfig (output_dir, output_root, log_level, random_seed);
-    this stage's own logic doesn't consume random_seed itself, but every
-    stage config inherits it uniformly.
+    ``random_seed`` (inherited from AppConfig) is unused by this stage.
 
     Attributes
     ----------
@@ -75,6 +73,11 @@ def _natural_key(path: pathlib.Path) -> List[object]:
 def well_tables(inputs_dir: str) -> List[pathlib.Path]:
     """Every ``*.parquet`` in ``inputs_dir``, in natural name order.
 
+    Parameters
+    ----------
+    inputs_dir : str
+        Directory of per-well EMBED_CELLS tables.
+
     Raises
     ------
     ValueError
@@ -88,7 +91,13 @@ def well_tables(inputs_dir: str) -> List[pathlib.Path]:
 
 def stack_wells(paths: List[pathlib.Path]) -> pl.LazyFrame:
     """The wells' EMBED_CELLS tables stacked: ``CELL_KEY_SCHEMA``, then the
-    ``emb_*`` columns."""
+    ``emb_*`` columns.
+
+    Parameters
+    ----------
+    paths : list[pathlib.Path]
+        Per-well tables, in the order their rows are stacked.
+    """
     stacked = pl.concat([pl.scan_parquet(p) for p in paths], how="diagonal_relaxed")
     return stacked.select(*CELL_KEY_SCHEMA, cs.starts_with("emb_"))
 
@@ -96,7 +105,15 @@ def stack_wells(paths: List[pathlib.Path]) -> pl.LazyFrame:
 def concat_embeddings(paths: List[pathlib.Path], metadata: str) -> pl.LazyFrame:
     """The wells' tables stacked (:func:`stack_wells`) with each cell's
     ``meta_*`` columns joined on from ``metadata``: ``CELL_METADATA_SCHEMA``
-    first, then the ``emb_*`` columns, in EMBED_CELLS' own row order."""
+    first, then the ``emb_*`` columns, in EMBED_CELLS' own row order.
+
+    Parameters
+    ----------
+    paths : list[pathlib.Path]
+        Per-well tables, as for :func:`stack_wells`.
+    metadata : str
+        Path to BUILD_CELL_METADATA's ``metadata.parquet``.
+    """
     meta = pl.scan_parquet(metadata).select(*CELL_METADATA_SCHEMA)
     return (
         stack_wells(paths)
@@ -116,7 +133,15 @@ _cs.store(name="concat_embeddings_main", node=ConcatEmbeddingsConfig)
 @hydra.main(version_base=None, config_path=None, config_name="concat_embeddings_main")
 def main(cfg: DictConfig) -> None:
     """
-    Hydra entry point: stack one experiment's per-well embeddings.
+    Stack one experiment's per-well embeddings into ``embeddings.parquet`` in ``output_dir``.
+
+    Logs a warning for embedded cells with no cell table row and for cell table rows with
+    no embedding.
+
+    Parameters
+    ----------
+    cfg : DictConfig
+        Hydra config for :class:`ConcatEmbeddingsConfig`.
 
     Configuration
     -------------

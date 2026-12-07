@@ -1,9 +1,7 @@
-// CONCAT_EMBEDDINGS. Stacks one experiment's per-well EMBED_CELLS tables
-// into its embeddings.parquet, the cellDINO track's cell table, and joins each
-// cell's meta_* columns on from BUILD_CELL_METADATA. The workflow
-// hands it an experiment's wells only once every one of them has embedded:
-// an experiment with a failed well never gets here, so it never publishes a
-// partial table.
+// CONCAT_EMBEDDINGS. Stacks one experiment's per-well EMBED_CELLS tables into its
+// embeddings.parquet and joins each cell's meta_* columns on from BUILD_CELL_METADATA. The
+// workflow hands it an experiment's wells only once every one has embedded, so an experiment
+// with a failed well never publishes a partial table.
 
 include { threadEnv } from '../../../../fisseq-common/nextflow/modules/local/functions'
 

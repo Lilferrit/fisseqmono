@@ -1,53 +1,24 @@
 """EMBED_CELLS.
 
-Hydra entry point (`python -m fisseq_embeddings_pipeline.embed`), backing
-the pipeline's only GPU-bound stage. Streams every cell of one well's
-cell dataset (the WebDataset starcall-workflow writes per well -- see
-``cell_dataset.py``) through a pretrained Cell-DINO
-checkpoint (Meta's dinov2) and writes one row per cell to ``output``. The
-pipeline runs it once per well, so a task killed partway loses one well,
-not the experiment; CONCAT_EMBEDDINGS (``concat_embeddings.py``) stacks
-the wells into the experiment's embeddings.parquet. Not gated by
-QC_FILTER: this GPU pass runs once per experiment regardless of how many
-times QC thresholds get retuned afterward.
+Hydra entry point (``python -m fisseq_embeddings_pipeline.embed``) and the pipeline's only
+GPU-bound stage. Streams every cell of one well's cell dataset (see ``cell_dataset.py``)
+through a pretrained Cell-DINO checkpoint (Meta's dinov2) and writes one row per cell. It
+runs once per well, so a killed task loses one well, not the experiment, and is not gated
+by QC_FILTER.
 
-Each row is keyed by the cell's ``meta_batch`` (``batch_stem``),
-``meta_well`` (the sample json's ``well``) and ``meta_cell_index`` (its
-``table_row``, the cell's row in the well's cell table) and holds nothing
-else but the ``emb_*`` dimensions: CONCAT_EMBEDDINGS joins the cell's other
-``meta_*`` columns on from BUILD_CELL_METADATA, so they come from the cell
-table alone.
+Each row is keyed by ``meta_batch`` (``batch_stem``), ``meta_well`` (the sample json's
+``well``) and ``meta_cell_index`` (its ``table_row``) and holds only ``emb_*`` columns;
+CONCAT_EMBEDDINGS joins the other ``meta_*`` columns on from the cell table.
 
-`load_cell_dino()` builds the backbone via dinov2's architecture factory
-functions directly (`vision_transformer.vit_large(...)`, dict-dispatched by
-`cfg.arch`) and ports `dinov2.utils.utils.load_pretrained_weights()`'s real
-checkpoint-loading logic: index by checkpoint key ("teacher") if present,
-strip `module.`/`backbone.` prefixes, then a non-strict `load_state_dict`.
-The vendored model (`.vendor.dinov2`) is not installed as the `dinov2`
-package -- see `vendor/dinov2/VENDORED_FROM.md`.
-
-Real Cell-DINO checkpoints are not all shaped the same way, so
-`load_cell_dino()` doesn't hardcode a single architecture: it inspects the
-checkpoint's own state dict to recover `in_chans` (bag-of-channels,
-`in_chans=1`, vs. a fixed-channel-count backbone that ingests several
-stacked channels jointly), `img_size` (from `pos_embed`'s patch count --
-decoupled from `cfg.crop_size`, since `interpolate_pos_encoding`
-reconciles any difference at inference time), `block_chunks` (chunked vs.
-flat transformer-block keys), and whether LayerScale is present, rather
-than assuming one fixed shape. `embed_batch()` branches on the loaded
-model's actual `patch_embed.in_chans`: `1` gets the per-channel
-split-and-pool treatment (`cfg.channel_pool`), anything else is fed to the
-model jointly in one forward pass, requiring the crop's channel count to
-match exactly. See docs/architecture.md for a comparison of the two real
-checkpoints this was verified against.
-
-`EmbedCellsConfig.channels` selects and orders which of the crop's channel
-indices actually get fed to the model (a crop may carry more channels than
-the model should see, e.g. multiple imaging cycles); `apply_mask` controls
-whether the shared per-cell segmentation mask gets applied before
-embedding. Both are consulted inside `embed_batch()`, before the
-bag-of-channels-vs-joint branch above.
-
+:func:`load_cell_dino` builds the backbone from the vendored dinov2 architecture factories
+(``.vendor.dinov2``, not installed as the ``dinov2`` package; see
+``vendor/dinov2/VENDORED_FROM.md``) and ports ``dinov2.utils.utils.load_pretrained_weights``.
+Real Cell-DINO checkpoints differ in shape, so it recovers ``in_chans``, ``img_size``,
+``block_chunks`` and LayerScale from the checkpoint's own state dict. :func:`embed_batch`
+branches on the loaded model's ``patch_embed.in_chans``: ``1`` (bag-of-channels) embeds each
+channel separately and pools them (``channel_pool``); anything else is fed the channels
+jointly in one forward pass. See docs/architecture.md for the two checkpoints this was
+verified against.
 """
 
 import dataclasses
@@ -84,9 +55,7 @@ from .vendor.dinov2.models.vision_transformer import (
     vit_small,
 )
 
-# Named architectures this pipeline supports -- matches dinov2's own
-# vits.__dict__[arch] dispatch pattern (dinov2/models/__init__.py's
-# build_model, not vendored -- see vendor/dinov2/VENDORED_FROM.md).
+# Named architectures, dispatched by name as dinov2's own build_model does.
 _ARCHS: Dict[str, Callable[..., torch.nn.Module]] = {
     "vit_small": vit_small,
     "vit_base": vit_base,
@@ -94,8 +63,7 @@ _ARCHS: Dict[str, Callable[..., torch.nn.Module]] = {
     "vit_giant2": vit_giant2,
 }
 
-# The checkpoint key real Cell-DINO/dinov2 teacher checkpoints are stored
-# under (verified against dinov2.utils.utils.load_pretrained_weights).
+# Key under which dinov2 teacher checkpoints store the backbone.
 _CHECKPOINT_KEY = "teacher"
 
 
@@ -104,10 +72,7 @@ class EmbedCellsConfig(AppConfig):
     """
     Hydra structured configuration for EMBED_CELLS.
 
-    Extends AppConfig (output_dir, output_root, log_level, random_seed);
-    EMBED_CELLS's own logic doesn't consume random_seed itself (inference
-    is deterministic given a fixed checkpoint), but every stage config
-    inherits it uniformly.
+    ``random_seed`` (inherited from AppConfig) is unused: inference is deterministic.
 
     Attributes
     ----------
@@ -123,15 +88,10 @@ class EmbedCellsConfig(AppConfig):
         ``"embeddings.parquet"``; the pipeline names each well's
         ``embeddings_<well>.parquet``.
     checkpoint_path : str
-        Path to the Cell-DINO checkpoint (``.pth``). The real, verified-
-        compatible checkpoint this repo has on disk is
-        ``weights/channel_adaptive_dino_vitl16_pretrain_cells-ef7c17ff.pth``
-        -- a bag-of-channels ``vit_large``/patch-16 checkpoint matching
-        this config's own defaults exactly (see docs/architecture.md's
-        "Real checkpoint" section). Not defaulted here, or in
-        ``params.yaml``: a checkpoint path is inherently deployment-specific
-        and ``weights/`` is gitignored, so a hardcoded default would
-        silently be wrong -- or simply absent -- in any other checkout.
+        Path to the Cell-DINO checkpoint (``.pth``). Has no default because the path is
+        deployment-specific (``weights/`` is gitignored). The verified checkpoint is
+        ``weights/channel_adaptive_dino_vitl16_pretrain_cells-ef7c17ff.pth``, a
+        bag-of-channels ``vit_large``/patch-16 model matching this config's defaults.
     arch : str
         Backbone architecture, one of ``vit_small``/``vit_base``/
         ``vit_large``/``vit_giant2``. Defaults to ``"vit_large"``
@@ -139,30 +99,19 @@ class EmbedCellsConfig(AppConfig):
     patch_size : int
         ViT patch size. Defaults to ``16``.
     crop_size : int
-        Expected crop size -- must match the shards' ``window``.
-        Defaults to ``224``. See :func:`load_cell_dino`'s docstring: this
-        is only a fallback for model construction (used when the
-        checkpoint's own ``pos_embed`` can't be inspected), not something
-        that constrains what crop size can actually be embedded.
+        Expected crop size; must match the shards' ``crop_size``. Only a fallback for model
+        construction when the checkpoint's ``pos_embed`` can't be inspected; it does not
+        constrain what size can be embedded. Defaults to ``224``.
     channels : list[int]
-        Which of the crop's channel indices to feed into the model, in
-        this order -- lets a crop carry more channels (e.g. multiple
-        imaging cycles; the sample json's ``channels`` names them) than the
-        model should actually see, or reorders/subsets them. Defaults to
-        ``[0, 1, 2, 3]`` (the first imaging cycle's four phenotyping
-        channels, per starcall-workflow's own 4-channel
-        default -- see docs/configuration.md).
+        Indices of the crop's channels to feed the model, in this order; lets a crop carry
+        more channels (e.g. several imaging cycles) than the model should see. Defaults to
+        ``[0, 1, 2, 3]``.
     apply_mask : bool
-        Whether background pixels are zeroed before embedding, on every
-        selected channel, with the sample's ``cell`` mask (one per cell,
-        shared by every channel: the ``cell`` plane of its ``mask.npy`` --
-        see :func:`~fisseq_embeddings_pipeline.cell_dataset.sample_tuple`).
-        Defaults to ``True``.
+        Whether pixels outside the sample's ``cell`` mask are zeroed, on every selected
+        channel, before embedding. Defaults to ``True``.
     channel_pool : str
-        How per-channel CLS embeddings are pooled into one per-cell
-        embedding: ``"mean"`` or ``"max"``. Only consulted when the loaded
-        model is bag-of-channels (``patch_embed.in_chans == 1`` -- see
-        :func:`embed_batch`); ignored for a fixed-channel-count backbone.
+        ``"mean"`` or ``"max"``: how per-channel CLS embeddings are pooled into one per-cell
+        embedding. Only used for a bag-of-channels model (``patch_embed.in_chans == 1``).
         Defaults to ``"mean"``.
     device : str
         torch device string. Defaults to ``"cuda"``.
@@ -190,14 +139,10 @@ class EmbedCellsConfig(AppConfig):
 def load_embedding_dataloader(cfg: EmbedCellsConfig) -> "torch.utils.data.DataLoader":
     """Stream ``(key, crop, mask, meta)`` batches from this run's shards.
 
-    ``webdataset.WebDataset(...).decode()`` is the standard reader side of
-    starcall's cell dataset; each sample becomes ``(key, image, cell mask,
-    json)`` (:func:`~fisseq_embeddings_pipeline.cell_dataset.sample_tuple`,
-    which also checks its crop size against ``crop_size``); batching via ``.batched()``/``DataLoader(batch_size=None)``
-    keeps shard-order batches (webdataset's usual pattern) rather than a
-    random-access ``Dataset``, which a tar-shard format doesn't support
-    efficiently. The mask is always fetched -- whether it's applied is
-    decided in :func:`embed_batch` via ``cfg.apply_mask``, not here.
+    Batches follow shard order; each sample is decoded by
+    :func:`~fisseq_embeddings_pipeline.cell_dataset.sample_tuple`, which checks its crop size
+    against ``crop_size``. The mask is always fetched; :func:`embed_batch` decides whether
+    to apply it.
 
     Parameters
     ----------
@@ -212,7 +157,6 @@ def load_embedding_dataloader(cfg: EmbedCellsConfig) -> "torch.utils.data.DataLo
         ``list[str]``, ``crops``/``masks`` are stacked ``torch.Tensor``
         (``(B, C, H, W)`` ``uint16`` or float / ``(B, H, W)`` ``uint8``),
         ``metas`` is a ``list[dict]`` (each sample's json).
-
     """
     urls = shard_urls(cfg.celldataset)
     dataset = (
@@ -226,31 +170,22 @@ def load_embedding_dataloader(cfg: EmbedCellsConfig) -> "torch.utils.data.DataLo
     )
 
 
-# Matches a chunked-block state-dict key, e.g. "blocks.1.3.norm1.weight"
-# (dinov2's block_chunks>0 layout -- see vendor's DinoVisionTransformer.
-# __init__: self.blocks is a ModuleList of BlockChunk, so the first digit
-# group is the chunk index and the second is the position *within* the
-# original (unchunked) block sequence).
+# Chunked-block key ("blocks.1.3.norm1.weight"): chunk index, then position within the
+# original block sequence.
 _CHUNKED_BLOCK_KEY = re.compile(r"^blocks\.(\d+)\.(\d+)\.")
-# Matches a flat (block_chunks=0) state-dict key, e.g. "blocks.3.norm1.weight".
+# Flat (block_chunks=0) block key ("blocks.3.norm1.weight").
 _FLAT_BLOCK_KEY = re.compile(r"^blocks\.(\d+)\.")
-# LayerScale (vendor/dinov2/layers/block.py) only registers these params
-# when a block was built with a truthy init_values -- their presence in a
-# checkpoint is how we know to pass a (placeholder, checkpoint-overwritten)
-# nonzero init_values ourselves, instead of silently dropping every
-# block's learned residual scale to nn.Identity().
+# LayerScale params exist only when a block was built with a truthy init_values, so their
+# presence tells us to pass a placeholder nonzero init_values (the checkpoint overwrites it).
 _LAYERSCALE_KEY_SUFFIXES = (".ls1.gamma", ".ls2.gamma")
 
 
 def _infer_patch_embed_shape(
     state: dict, fallback_patch_size: int
 ) -> "tuple[int, Optional[int]]":
-    """Recover ``(in_chans, patch_size)`` from ``patch_embed.proj.weight``'s
-    shape (``(embed_dim, in_chans, patch_size, patch_size)``), the most
-    direct source of truth for what the checkpoint actually expects --
-    cheaper and more reliable than trusting a config field to have been
-    set correctly. Returns ``patch_size=None`` (skip the cross-check) if
-    the key is missing rather than guessing.
+    """Recover ``(in_chans, patch_size)`` from ``patch_embed.proj.weight``'s shape.
+
+    Returns ``patch_size=None`` (skip the cross-check) if the key is missing.
     """
     weight = state.get("patch_embed.proj.weight")
     if weight is None:
@@ -263,14 +198,11 @@ def _infer_patch_embed_shape(
 
 
 def _infer_img_size(state: dict, patch_size: int, fallback_crop_size: int) -> int:
-    """Recover the square ``img_size`` the checkpoint's ``pos_embed`` was
-    trained at from its patch-token count. This is *not* the same as
-    ``cfg.crop_size`` (the real per-experiment crop window) -- it only
-    needs to reproduce ``pos_embed``'s exact shape so ``load_state_dict``
-    doesn't raise; ``interpolate_pos_encoding`` (vendor/dinov2's own
-    forward path) reconciles any difference against the real input size at
-    inference time, so passing the checkpoint's native size here doesn't
-    constrain what crop size can actually be embedded later.
+    """Recover the square ``img_size`` ``pos_embed`` was trained at from its patch count.
+
+    ``load_state_dict`` needs this to match ``pos_embed``'s shape; ``interpolate_pos_encoding``
+    reconciles it with the real crop size at inference, so it is independent of
+    ``cfg.crop_size``.
     """
     pos_embed = state.get("pos_embed")
     if pos_embed is None:
@@ -291,12 +223,9 @@ def _infer_img_size(state: dict, patch_size: int, fallback_crop_size: int) -> in
 
 
 def _infer_block_chunks(state: dict) -> int:
-    """Recover ``block_chunks`` from whether block keys are chunked
-    (``blocks.<chunk>.<pos>....``) or flat (``blocks.<pos>....``) -- the
-    distinct chunk-index count *is* ``block_chunks`` (see
-    ``DinoVisionTransformer.__init__``'s own chunking loop). Defaults to
-    ``1`` (matching that class's own default) if no block keys are found
-    at all, since that's the shape a from-scratch construction would take.
+    """Recover ``block_chunks``: the distinct chunk-index count, or ``0`` for flat keys.
+
+    Defaults to ``1`` (dinov2's own default) if no block keys are found.
     """
     chunk_ids = {int(m.group(1)) for k in state if (m := _CHUNKED_BLOCK_KEY.match(k))}
     if chunk_ids:
@@ -308,42 +237,18 @@ def _infer_block_chunks(state: dict) -> int:
 def load_cell_dino(cfg: EmbedCellsConfig) -> torch.nn.Module:
     """Build a DINOv2 ViT matching the checkpoint's own architecture and load it.
 
-    Construction goes through the named architecture factory
-    (``vits.__dict__[cfg.arch]``-equivalent dict dispatch, see ``_ARCHS``)
-    rather than ``dinov2.eval.setup``/``build_model_from_cfg``, which needs
-    a full training-style cfg this pipeline doesn't have.
-
-    Everything ``_ARCHS[cfg.arch]`` can't fix (``embed_dim``/``depth``/
-    ``num_heads``/``mlp_ratio``) is inferred from the checkpoint's own
-    state dict instead of assumed -- ``in_chans`` (bag-of-channels
-    ``in_chans=1`` vs. a fixed-channel-count backbone), ``img_size`` (from
-    ``pos_embed``'s patch count), ``block_chunks`` (chunked vs. flat block
-    keys), and whether LayerScale is present -- rather than hardcoding one
-    fixed shape as the only supported case. See docs/architecture.md for a
-    comparison of the two real checkpoints this was verified against, one
-    of which is *not* bag-of-channels at all.
-
-    Checkpoint loading otherwise still ports ``dinov2.utils.utils.
-    load_pretrained_weights``'s real logic: index into the checkpoint dict
-    by ``"teacher"`` if present, strip ``module.``/``backbone.`` prefixes
-    from every key (real checkpoints commonly carry these from the
-    training-time multicrop/DDP wrapper), then a **non-strict**
-    ``load_state_dict`` -- a backbone-only checkpoint legitimately won't
-    have ``head``/EMA-only keys (which show up as harmless
-    ``unexpected_keys``, only logged). ``missing_keys`` is different: since
-    this pipeline's own ``head`` is always ``nn.Identity()`` (no
-    parameters to ever be missing), any non-empty ``missing_keys`` here
-    means the constructed architecture didn't actually match the
-    checkpoint -- silently leaving real backbone weights at their random
-    initialization, exactly the kind of quiet correctness bug the
-    inference above exists to prevent -- so that case raises instead of
-    logging.
+    The backbone comes from ``_ARCHS[cfg.arch]``; ``in_chans``, ``img_size``,
+    ``block_chunks`` and LayerScale are inferred from the checkpoint's state dict rather
+    than assumed. The checkpoint is indexed by ``"teacher"`` if present, has ``module.`` and
+    ``backbone.`` prefixes stripped, and is loaded non-strictly: ``unexpected_keys`` (e.g. a
+    head) are only logged, but any ``missing_keys`` raise, since this pipeline's head is
+    ``nn.Identity()`` and a missing key means backbone weights silently stayed random.
 
     Parameters
     ----------
     cfg : EmbedCellsConfig
-        Supplies ``arch``, ``patch_size``, ``crop_size``, ``checkpoint_path``,
-        ``device``.
+        Supplies ``arch``, ``patch_size``, ``crop_size`` (fallback only),
+        ``checkpoint_path`` and ``device``.
 
     Returns
     -------
@@ -424,44 +329,23 @@ def embed_batch(
     """
     Embed a batch of multi-channel cell crops.
 
-    First selects/reorders ``cfg.channels`` out of the crop's full channel
-    axis (a crop may carry more channels than the model should see -- e.g.
-    multiple imaging cycles), then
-    optionally applies the shared cell mask to all of them
-    (``cfg.apply_mask``), then branches on the loaded model's
-    *actual* ``patch_embed.in_chans`` (not a config flag) --
-    ``load_cell_dino()`` sets this from whatever the checkpoint's own
-    ``patch_embed.proj.weight`` says, since not every real Cell-DINO
-    checkpoint is bag-of-channels:
+    Selects ``cfg.channels`` from the crop, optionally applies the cell mask to all of them
+    (``cfg.apply_mask``), then branches on the model's actual ``patch_embed.in_chans``:
 
-    - ``in_chans == 1`` (bag-of-channels/channel-adaptive -- the mode
-      ``weights/channel_adaptive_dino_vitl16_pretrain_cells-ef7c17ff.pth``
-      actually is): the (now channel-selected) crop is split into ``C``
-      single-channel images, each run through the *same* shared-weight
-      backbone, and the resulting per-channel CLS tokens are pooled
-      (``cfg.channel_pool``) into one embedding per cell.
-    - any other ``in_chans``: the checkpoint expects exactly that many
-      stacked channels jointly (one plain forward pass, no split, no
-      pooling) -- ``len(cfg.channels)`` must match exactly.
+    - ``1`` (bag-of-channels): each channel is run as a single-channel image through the
+      shared backbone and the per-channel CLS tokens are pooled with ``cfg.channel_pool``.
+    - otherwise: one joint forward pass; ``len(cfg.channels)`` must equal ``in_chans``.
 
     Parameters
     ----------
     model : torch.nn.Module
-        As built by :func:`load_cell_dino` (or an equivalent, e.g. a
-        shrunk test model) -- its ``patch_embed.in_chans`` selects the mode
-        above.
+        As built by :func:`load_cell_dino` (or an equivalent test model).
     crops : torch.Tensor
-        Shape ``(B, C, crop_size, crop_size)`` -- ``C`` may exceed
-        ``len(cfg.channels)``, since channel selection happens here, not
-        upstream. Any real dtype (typically ``uint16`` straight off the
-        dataloader) -- cast to ``float32`` before the forward pass.
+        Shape ``(B, C, crop_size, crop_size)``; ``C`` may exceed ``len(cfg.channels)``. Any
+        real dtype; cast to ``float32`` before the forward pass.
     masks : torch.Tensor
-        Shape ``(B, crop_size, crop_size)``, ``uint8`` label mask --
-        nonzero where a pixel belongs to the target cell. This pipeline's
-        data model has exactly one shared mask per cell (not one per
-        channel), so this same tensor is what ``cfg.apply_mask`` applies to
-        every selected channel. Only read at all when ``cfg.apply_mask`` is
-        ``True``.
+        Shape ``(B, crop_size, crop_size)``, ``uint8``, nonzero inside the cell. One mask
+        per cell, shared by every channel; only read when ``cfg.apply_mask`` is ``True``.
     cfg : EmbedCellsConfig
         Supplies ``channels``, ``apply_mask``, and (bag-of-channels mode
         only) ``channel_pool``.
@@ -487,13 +371,11 @@ def embed_batch(
 
     device = next(model.parameters()).device
     crops = crops.to(device=device, dtype=torch.float32)
-    crops = crops[:, cfg.channels, :, :]  # select/reorder the configured channels
+    crops = crops[:, cfg.channels, :, :]
 
     if cfg.apply_mask:
         masks = masks.to(device=device)
-        # zero every pixel not belonging to this cell, on every selected
-        # channel -- one shared mask per cell, broadcast over the channel
-        # axis, since there is no per-channel mask to choose between
+        # One shared mask per cell, broadcast over the channel axis.
         crops = crops * (masks > 0).unsqueeze(1)  # (B, 1, H, W)
 
     b, c, h, w = crops.shape
@@ -507,7 +389,7 @@ def embed_batch(
             )
         return model(crops)  # (B, D) CLS embeddings, one joint forward pass
 
-    per_channel = crops.reshape(b * c, 1, h, w)  # bag: each channel is its own "image"
+    per_channel = crops.reshape(b * c, 1, h, w)  # each channel is its own image
     tokens = model(per_channel)  # (B*C, D) CLS embeddings
     tokens = tokens.reshape(b, c, -1)
     if cfg.channel_pool == "mean":
@@ -524,22 +406,17 @@ _cs.store(name="embed_main", node=EmbedCellsConfig)
 @hydra.main(version_base=None, config_path=None, config_name="embed_main")
 def main(cfg: DictConfig) -> None:
     """
-    Hydra entry point: embed every cell in a Cell Dataset via Cell-DINO.
+    Embed every cell of one well's cell dataset with Cell-DINO and write the table.
 
-    Steps
-    -----
-    1. Create ``output_dir``.
-    2. Build the dataloader (:func:`load_embedding_dataloader`) and model
-       (:func:`load_cell_dino`).
-    3. For each batch, embed via :func:`embed_batch` and accumulate one row
-       per cell: its key (:data:`~fisseq_embeddings_pipeline.utils.cell_table.CELL_KEY_SCHEMA`:
-       ``meta_batch``, the json's ``well`` and ``table_row``) plus zero-padded
-       ``emb_0000``..``emb_{D-1}`` columns (``EMBEDDING_SELECTOR``,
-       ``fisseq_common.schema``, matches these). A sample with no
-       ``table_row`` (starcall found no cell table row for it) has no key to
-       join on and is skipped, with a warning. A tqdm progress bar on stderr
-       counts cells embedded.
-    4. Write ``output``.
+    Writes ``output`` to ``output_dir``: ``CELL_KEY_SCHEMA`` columns (``meta_batch``, the
+    json's ``well`` and ``table_row``) plus zero-padded ``emb_0000``..``emb_{D-1}``
+    columns. A sample with no ``table_row`` (starcall found no cell table row for it) has no
+    key to join on and is skipped with a warning. Progress is shown with tqdm on stderr.
+
+    Parameters
+    ----------
+    cfg : DictConfig
+        Hydra config for :class:`EmbedCellsConfig`.
 
     Configuration
     -------------

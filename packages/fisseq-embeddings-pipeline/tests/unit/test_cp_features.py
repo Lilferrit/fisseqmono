@@ -27,10 +27,6 @@ from fisseq_embeddings_pipeline.cp_features import (
     main,
 )
 
-# ---------------------------------------------------------------------------
-# Fixture helpers
-# ---------------------------------------------------------------------------
-
 
 def _cfg(cell_table_dir: Path, **overrides) -> CpFeaturesConfig:
     defaults = dict(
@@ -67,11 +63,6 @@ def _row(
     }
     row.update(cp_features)
     return row
-
-
-# ---------------------------------------------------------------------------
-# build_cp_features() -- flat select
-# ---------------------------------------------------------------------------
 
 
 def test_build_cp_features_selects_and_renames_columns(tmp_path: Path):
@@ -146,11 +137,6 @@ def test_build_cp_features_warns_when_no_cp_columns_present(
 
     assert result.height == 1
     assert "No CellProfiler feature columns" in caplog.text
-
-
-# ---------------------------------------------------------------------------
-# main() -- CLI end-to-end
-# ---------------------------------------------------------------------------
 
 
 def test_main_runs_end_to_end_via_cli(tmp_path: Path):
