@@ -1,0 +1,4216 @@
+
+<!doctype html>
+<html lang="en" class="no-js">
+  <head>
+    
+      <meta charset="utf-8">
+      <meta name="viewport" content="width=device-width,initial-scale=1">
+      
+        <meta name="description" content="fisseq-common, fisseq-data-pipeline, fisseq-embeddings-pipeline, fisseqborn and fisseq-structview">
+      
+      
+      
+      
+        <link rel="prev" href="../quickstart/">
+      
+      
+        <link rel="next" href="../nextflow/">
+      
+      
+        
+      
+      
+      <link rel="icon" href="../../assets/images/favicon.png">
+      <meta name="generator" content="mkdocs-1.6.1, mkdocs-material-9.7.7">
+    
+    
+      
+        <title>Architecture - FISSEQ</title>
+      
+    
+    
+      <link rel="stylesheet" href="../../assets/stylesheets/main.ec1eaa64.min.css">
+      
+        
+        <link rel="stylesheet" href="../../assets/stylesheets/palette.ab4e12ef.min.css">
+      
+      
+
+
+    
+    
+      
+    
+    
+      
+        
+        
+        <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+        <link rel="stylesheet" href="https://fonts.googleapis.com/css?family=Roboto:300,300i,400,400i,700,700i%7CRoboto+Mono:400,400i,700,700i&display=fallback">
+        <style>:root{--md-text-font:"Roboto";--md-code-font:"Roboto Mono"}</style>
+      
+    
+    
+      <link rel="stylesheet" href="../../assets/_mkdocstrings.css">
+    
+      <link rel="stylesheet" href="../../data-pipeline/stylesheets/extra.css">
+    
+    <script>__md_scope=new URL("../..",location),__md_hash=e=>[...e].reduce(((e,_)=>(e<<5)-e+_.charCodeAt(0)),0),__md_get=(e,_=localStorage,t=__md_scope)=>JSON.parse(_.getItem(t.pathname+"."+e)),__md_set=(e,_,t=localStorage,a=__md_scope)=>{try{t.setItem(a.pathname+"."+e,JSON.stringify(_))}catch(e){}}</script>
+    
+      
+
+    
+    
+  </head>
+  
+  
+    
+    
+      
+    
+    
+    
+    
+    <body dir="ltr" data-md-color-scheme="default" data-md-color-primary="indigo" data-md-color-accent="indigo">
+  
+    
+    <input class="md-toggle" data-md-toggle="drawer" type="checkbox" id="__drawer" autocomplete="off">
+    <input class="md-toggle" data-md-toggle="search" type="checkbox" id="__search" autocomplete="off">
+    <label class="md-overlay" for="__drawer"></label>
+    <div data-md-component="skip">
+      
+        
+        <a href="#architecture" class="md-skip">
+          Skip to content
+        </a>
+      
+    </div>
+    <div data-md-component="announce">
+      
+    </div>
+    
+    
+      
+
+<header class="md-header" data-md-component="header">
+  <nav class="md-header__inner md-grid" aria-label="Header">
+    <a href="../.." title="FISSEQ" class="md-header__button md-logo" aria-label="FISSEQ" data-md-component="logo">
+      
+  
+  <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24"><path d="M12 8a3 3 0 0 0 3-3 3 3 0 0 0-3-3 3 3 0 0 0-3 3 3 3 0 0 0 3 3m0 3.54C9.64 9.35 6.5 8 3 8v11c3.5 0 6.64 1.35 9 3.54 2.36-2.19 5.5-3.54 9-3.54V8c-3.5 0-6.64 1.35-9 3.54"/></svg>
+
+    </a>
+    <label class="md-header__button md-icon" for="__drawer">
+      
+      <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24"><path d="M3 6h18v2H3zm0 5h18v2H3zm0 5h18v2H3z"/></svg>
+    </label>
+    <div class="md-header__title" data-md-component="header-title">
+      <div class="md-header__ellipsis">
+        <div class="md-header__topic">
+          <span class="md-ellipsis">
+            FISSEQ
+          </span>
+        </div>
+        <div class="md-header__topic" data-md-component="header-topic">
+          <span class="md-ellipsis">
+            
+              Architecture
+            
+          </span>
+        </div>
+      </div>
+    </div>
+    
+      
+        <form class="md-header__option" data-md-component="palette">
+  
+    
+    
+    
+    <input class="md-option" data-md-color-media="(prefers-color-scheme: light)" data-md-color-scheme="default" data-md-color-primary="indigo" data-md-color-accent="indigo"  aria-label="Switch to dark mode"  type="radio" name="__palette" id="__palette_0">
+    
+      <label class="md-header__button md-icon" title="Switch to dark mode" for="__palette_1" hidden>
+        <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24"><path d="M12 8a4 4 0 0 0-4 4 4 4 0 0 0 4 4 4 4 0 0 0 4-4 4 4 0 0 0-4-4m0 10a6 6 0 0 1-6-6 6 6 0 0 1 6-6 6 6 0 0 1 6 6 6 6 0 0 1-6 6m8-9.31V4h-4.69L12 .69 8.69 4H4v4.69L.69 12 4 15.31V20h4.69L12 23.31 15.31 20H20v-4.69L23.31 12z"/></svg>
+      </label>
+    
+  
+    
+    
+    
+    <input class="md-option" data-md-color-media="(prefers-color-scheme: dark)" data-md-color-scheme="slate" data-md-color-primary="indigo" data-md-color-accent="indigo"  aria-label="Switch to light mode"  type="radio" name="__palette" id="__palette_1">
+    
+      <label class="md-header__button md-icon" title="Switch to light mode" for="__palette_0" hidden>
+        <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24"><path d="M12 18c-.89 0-1.74-.2-2.5-.55C11.56 16.5 13 14.42 13 12s-1.44-4.5-3.5-5.45C10.26 6.2 11.11 6 12 6a6 6 0 0 1 6 6 6 6 0 0 1-6 6m8-9.31V4h-4.69L12 .69 8.69 4H4v4.69L.69 12 4 15.31V20h4.69L12 23.31 15.31 20H20v-4.69L23.31 12z"/></svg>
+      </label>
+    
+  
+</form>
+      
+    
+    
+      <script>var palette=__md_get("__palette");if(palette&&palette.color){if("(prefers-color-scheme)"===palette.color.media){var media=matchMedia("(prefers-color-scheme: light)"),input=document.querySelector(media.matches?"[data-md-color-media='(prefers-color-scheme: light)']":"[data-md-color-media='(prefers-color-scheme: dark)']");palette.color.media=input.getAttribute("data-md-color-media"),palette.color.scheme=input.getAttribute("data-md-color-scheme"),palette.color.primary=input.getAttribute("data-md-color-primary"),palette.color.accent=input.getAttribute("data-md-color-accent")}for(var[key,value]of Object.entries(palette.color))document.body.setAttribute("data-md-color-"+key,value)}</script>
+    
+    
+    
+      
+      
+        <label class="md-header__button md-icon" for="__search">
+          
+          <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24"><path d="M9.5 3A6.5 6.5 0 0 1 16 9.5c0 1.61-.59 3.09-1.56 4.23l.27.27h.79l5 5-1.5 1.5-5-5v-.79l-.27-.27A6.52 6.52 0 0 1 9.5 16 6.5 6.5 0 0 1 3 9.5 6.5 6.5 0 0 1 9.5 3m0 2C7 5 5 7 5 9.5S7 14 9.5 14 14 12 14 9.5 12 5 9.5 5"/></svg>
+        </label>
+        <div class="md-search" data-md-component="search" role="dialog">
+  <label class="md-search__overlay" for="__search"></label>
+  <div class="md-search__inner" role="search">
+    <form class="md-search__form" name="search">
+      <input type="text" class="md-search__input" name="query" aria-label="Search" placeholder="Search" autocapitalize="off" autocorrect="off" autocomplete="off" spellcheck="false" data-md-component="search-query" required>
+      <label class="md-search__icon md-icon" for="__search">
+        
+        <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24"><path d="M9.5 3A6.5 6.5 0 0 1 16 9.5c0 1.61-.59 3.09-1.56 4.23l.27.27h.79l5 5-1.5 1.5-5-5v-.79l-.27-.27A6.52 6.52 0 0 1 9.5 16 6.5 6.5 0 0 1 3 9.5 6.5 6.5 0 0 1 9.5 3m0 2C7 5 5 7 5 9.5S7 14 9.5 14 14 12 14 9.5 12 5 9.5 5"/></svg>
+        
+        <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24"><path d="M20 11v2H8l5.5 5.5-1.42 1.42L4.16 12l7.92-7.92L13.5 5.5 8 11z"/></svg>
+      </label>
+      <nav class="md-search__options" aria-label="Search">
+        
+        <button type="reset" class="md-search__icon md-icon" title="Clear" aria-label="Clear" tabindex="-1">
+          
+          <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24"><path d="M19 6.41 17.59 5 12 10.59 6.41 5 5 6.41 10.59 12 5 17.59 6.41 19 12 13.41 17.59 19 19 17.59 13.41 12z"/></svg>
+        </button>
+      </nav>
+      
+    </form>
+    <div class="md-search__output">
+      <div class="md-search__scrollwrap" tabindex="0" data-md-scrollfix>
+        <div class="md-search-result" data-md-component="search-result">
+          <div class="md-search-result__meta">
+            Initializing search
+          </div>
+          <ol class="md-search-result__list" role="presentation"></ol>
+        </div>
+      </div>
+    </div>
+  </div>
+</div>
+      
+    
+    
+      <div class="md-header__source">
+        <a href="https://github.com/Lilferrit/fisseqmono" title="Go to repository" class="md-source" data-md-component="source">
+  <div class="md-source__icon md-icon">
+    
+    <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 448 512"><!--! Font Awesome Free 7.1.0 by @fontawesome - https://fontawesome.com License - https://fontawesome.com/license/free (Icons: CC BY 4.0, Fonts: SIL OFL 1.1, Code: MIT License) Copyright 2025 Fonticons, Inc.--><path d="M439.6 236.1 244 40.5c-5.4-5.5-12.8-8.5-20.4-8.5s-15 3-20.4 8.4L162.5 81l51.5 51.5c27.1-9.1 52.7 16.8 43.4 43.7l49.7 49.7c34.2-11.8 61.2 31 35.5 56.7-26.5 26.5-70.2-2.9-56-37.3L240.3 199v121.9c25.3 12.5 22.3 41.8 9.1 55-6.4 6.4-15.2 10.1-24.3 10.1s-17.8-3.6-24.3-10.1c-17.6-17.6-11.1-46.9 11.2-56v-123c-20.8-8.5-24.6-30.7-18.6-45L142.6 101 8.5 235.1C3 240.6 0 247.9 0 255.5s3 15 8.5 20.4l195.6 195.7c5.4 5.4 12.7 8.4 20.4 8.4s15-3 20.4-8.4l194.7-194.7c5.4-5.4 8.4-12.8 8.4-20.4s-3-15-8.4-20.4"/></svg>
+  </div>
+  <div class="md-source__repository">
+    Lilferrit/fisseqmono
+  </div>
+</a>
+      </div>
+    
+  </nav>
+  
+</header>
+    
+    <div class="md-container" data-md-component="container">
+      
+      
+        
+          
+            
+<nav class="md-tabs" aria-label="Tabs" data-md-component="tabs">
+  <div class="md-grid">
+    <ul class="md-tabs__list">
+      
+        
+  
+  
+  
+  
+    <li class="md-tabs__item">
+      <a href="../.." class="md-tabs__link">
+        
+  
+  
+    
+  
+  Home
+
+      </a>
+    </li>
+  
+
+      
+        
+  
+  
+  
+  
+    
+    
+      <li class="md-tabs__item">
+        <a href="../../common/" class="md-tabs__link">
+          
+  
+  
+  fisseq-common
+
+        </a>
+      </li>
+    
+  
+
+      
+        
+  
+  
+  
+  
+    
+    
+      <li class="md-tabs__item">
+        <a href="../../data-pipeline/" class="md-tabs__link">
+          
+  
+  
+  Data pipeline
+
+        </a>
+      </li>
+    
+  
+
+      
+        
+  
+  
+  
+    
+  
+  
+    
+    
+      <li class="md-tabs__item md-tabs__item--active">
+        <a href="../" class="md-tabs__link">
+          
+  
+  
+  Embeddings pipeline
+
+        </a>
+      </li>
+    
+  
+
+      
+        
+  
+  
+  
+  
+    
+    
+      <li class="md-tabs__item">
+        <a href="../../fisseqborn/" class="md-tabs__link">
+          
+  
+  
+  fisseqborn
+
+        </a>
+      </li>
+    
+  
+
+      
+        
+  
+  
+  
+  
+    <li class="md-tabs__item">
+      <a href="../../structview/" class="md-tabs__link">
+        
+  
+  
+    
+  
+  fisseq-structview
+
+      </a>
+    </li>
+  
+
+      
+        
+  
+  
+  
+  
+    
+    
+      <li class="md-tabs__item">
+        <a href="../../diff-reports/" class="md-tabs__link">
+          
+  
+  
+  Diff reports
+
+        </a>
+      </li>
+    
+  
+
+      
+    </ul>
+  </div>
+</nav>
+          
+        
+      
+      <main class="md-main" data-md-component="main">
+        <div class="md-main__inner md-grid">
+          
+            
+              
+              <div class="md-sidebar md-sidebar--primary" data-md-component="sidebar" data-md-type="navigation" >
+                <div class="md-sidebar__scrollwrap">
+                  <div class="md-sidebar__inner">
+                    
+
+
+  
+
+
+<nav class="md-nav md-nav--primary md-nav--lifted" aria-label="Navigation" data-md-level="0">
+  <label class="md-nav__title" for="__drawer">
+    <a href="../.." title="FISSEQ" class="md-nav__button md-logo" aria-label="FISSEQ" data-md-component="logo">
+      
+  
+  <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24"><path d="M12 8a3 3 0 0 0 3-3 3 3 0 0 0-3-3 3 3 0 0 0-3 3 3 3 0 0 0 3 3m0 3.54C9.64 9.35 6.5 8 3 8v11c3.5 0 6.64 1.35 9 3.54 2.36-2.19 5.5-3.54 9-3.54V8c-3.5 0-6.64 1.35-9 3.54"/></svg>
+
+    </a>
+    FISSEQ
+  </label>
+  
+    <div class="md-nav__source">
+      <a href="https://github.com/Lilferrit/fisseqmono" title="Go to repository" class="md-source" data-md-component="source">
+  <div class="md-source__icon md-icon">
+    
+    <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 448 512"><!--! Font Awesome Free 7.1.0 by @fontawesome - https://fontawesome.com License - https://fontawesome.com/license/free (Icons: CC BY 4.0, Fonts: SIL OFL 1.1, Code: MIT License) Copyright 2025 Fonticons, Inc.--><path d="M439.6 236.1 244 40.5c-5.4-5.5-12.8-8.5-20.4-8.5s-15 3-20.4 8.4L162.5 81l51.5 51.5c27.1-9.1 52.7 16.8 43.4 43.7l49.7 49.7c34.2-11.8 61.2 31 35.5 56.7-26.5 26.5-70.2-2.9-56-37.3L240.3 199v121.9c25.3 12.5 22.3 41.8 9.1 55-6.4 6.4-15.2 10.1-24.3 10.1s-17.8-3.6-24.3-10.1c-17.6-17.6-11.1-46.9 11.2-56v-123c-20.8-8.5-24.6-30.7-18.6-45L142.6 101 8.5 235.1C3 240.6 0 247.9 0 255.5s3 15 8.5 20.4l195.6 195.7c5.4 5.4 12.7 8.4 20.4 8.4s15-3 20.4-8.4l194.7-194.7c5.4-5.4 8.4-12.8 8.4-20.4s-3-15-8.4-20.4"/></svg>
+  </div>
+  <div class="md-source__repository">
+    Lilferrit/fisseqmono
+  </div>
+</a>
+    </div>
+  
+  <ul class="md-nav__list" data-md-scrollfix>
+    
+      
+      
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../.." class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Home
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+    
+      
+      
+  
+  
+  
+  
+    
+    
+    
+    
+      
+      
+        
+      
+    
+    
+    <li class="md-nav__item md-nav__item--nested">
+      
+        
+        
+        <input class="md-nav__toggle md-toggle " type="checkbox" id="__nav_2" >
+        
+          
+          <label class="md-nav__link" for="__nav_2" id="__nav_2_label" tabindex="0">
+            
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    fisseq-common
+  
+
+    
+  </span>
+  
+  
+
+            <span class="md-nav__icon md-icon"></span>
+          </label>
+        
+        <nav class="md-nav" data-md-level="1" aria-labelledby="__nav_2_label" aria-expanded="false">
+          <label class="md-nav__title" for="__nav_2">
+            <span class="md-nav__icon md-icon"></span>
+            
+  
+    fisseq-common
+  
+
+          </label>
+          <ul class="md-nav__list" data-md-scrollfix>
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../../common/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Overview
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../../common/stages/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Shared stages
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../../common/nextflow/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Shared Nextflow modules
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../../common/api/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    API Reference
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+          </ul>
+        </nav>
+      
+    </li>
+  
+
+    
+      
+      
+  
+  
+  
+  
+    
+    
+    
+    
+      
+      
+        
+      
+    
+    
+    <li class="md-nav__item md-nav__item--nested">
+      
+        
+        
+        <input class="md-nav__toggle md-toggle " type="checkbox" id="__nav_3" >
+        
+          
+          <label class="md-nav__link" for="__nav_3" id="__nav_3_label" tabindex="0">
+            
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Data pipeline
+  
+
+    
+  </span>
+  
+  
+
+            <span class="md-nav__icon md-icon"></span>
+          </label>
+        
+        <nav class="md-nav" data-md-level="1" aria-labelledby="__nav_3_label" aria-expanded="false">
+          <label class="md-nav__title" for="__nav_3">
+            <span class="md-nav__icon md-icon"></span>
+            
+  
+    Data pipeline
+  
+
+          </label>
+          <ul class="md-nav__list" data-md-scrollfix>
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../../data-pipeline/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Home
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../../data-pipeline/quickstart/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Quickstart
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../../data-pipeline/architecture/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Architecture
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../../data-pipeline/installation/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Installation
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../../data-pipeline/nextflow/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Nextflow Workflow
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../../data-pipeline/configuration/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Configuration
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    
+    
+    
+    
+      
+      
+        
+      
+    
+    
+    <li class="md-nav__item md-nav__item--nested">
+      
+        
+        
+        <input class="md-nav__toggle md-toggle " type="checkbox" id="__nav_3_7" >
+        
+          
+          <label class="md-nav__link" for="__nav_3_7" id="__nav_3_7_label" tabindex="0">
+            
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    CLI Reference
+  
+
+    
+  </span>
+  
+  
+
+            <span class="md-nav__icon md-icon"></span>
+          </label>
+        
+        <nav class="md-nav" data-md-level="2" aria-labelledby="__nav_3_7_label" aria-expanded="false">
+          <label class="md-nav__title" for="__nav_3_7">
+            <span class="md-nav__icon md-icon"></span>
+            
+  
+    CLI Reference
+  
+
+          </label>
+          <ul class="md-nav__list" data-md-scrollfix>
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../../data-pipeline/cli/input/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Input
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../../data-pipeline/cli/aggregate/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Standalone aggregate
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+          </ul>
+        </nav>
+      
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    
+    
+    
+    
+      
+      
+        
+      
+    
+    
+    <li class="md-nav__item md-nav__item--nested">
+      
+        
+        
+        <input class="md-nav__toggle md-toggle " type="checkbox" id="__nav_3_8" >
+        
+          
+          <label class="md-nav__link" for="__nav_3_8" id="__nav_3_8_label" tabindex="0">
+            
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    API Reference
+  
+
+    
+  </span>
+  
+  
+
+            <span class="md-nav__icon md-icon"></span>
+          </label>
+        
+        <nav class="md-nav" data-md-level="2" aria-labelledby="__nav_3_8_label" aria-expanded="false">
+          <label class="md-nav__title" for="__nav_3_8">
+            <span class="md-nav__icon md-icon"></span>
+            
+  
+    API Reference
+  
+
+          </label>
+          <ul class="md-nav__list" data-md-scrollfix>
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../../data-pipeline/api/input/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    input
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../../data-pipeline/api/aggregate/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    aggregate
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../../data-pipeline/api/config/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    config
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+          </ul>
+        </nav>
+      
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../../data-pipeline/walkthrough/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Walkthrough
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+          </ul>
+        </nav>
+      
+    </li>
+  
+
+    
+      
+      
+  
+  
+    
+  
+  
+  
+    
+    
+    
+    
+      
+        
+        
+      
+      
+        
+      
+    
+    
+    <li class="md-nav__item md-nav__item--active md-nav__item--section md-nav__item--nested">
+      
+        
+        
+        <input class="md-nav__toggle md-toggle " type="checkbox" id="__nav_4" checked>
+        
+          
+          <label class="md-nav__link" for="__nav_4" id="__nav_4_label" tabindex="">
+            
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Embeddings pipeline
+  
+
+    
+  </span>
+  
+  
+
+            <span class="md-nav__icon md-icon"></span>
+          </label>
+        
+        <nav class="md-nav" data-md-level="1" aria-labelledby="__nav_4_label" aria-expanded="true">
+          <label class="md-nav__title" for="__nav_4">
+            <span class="md-nav__icon md-icon"></span>
+            
+  
+    Embeddings pipeline
+  
+
+          </label>
+          <ul class="md-nav__list" data-md-scrollfix>
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Home
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../installation/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Installation
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../quickstart/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Quickstart
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+    
+  
+  
+  
+    <li class="md-nav__item md-nav__item--active">
+      
+      <input class="md-nav__toggle md-toggle" type="checkbox" id="__toc">
+      
+      
+        
+      
+      
+        <label class="md-nav__link md-nav__link--active" for="__toc">
+          
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Architecture
+  
+
+    
+  </span>
+  
+  
+
+          <span class="md-nav__icon md-icon"></span>
+        </label>
+      
+      <a href="./" class="md-nav__link md-nav__link--active">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Architecture
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+      
+        
+
+<nav class="md-nav md-nav--secondary" aria-label="Table of contents">
+  
+  
+  
+    
+  
+  
+    <label class="md-nav__title" for="__toc">
+      <span class="md-nav__icon md-icon"></span>
+      Table of contents
+    </label>
+    <ul class="md-nav__list" data-md-component="toc" data-md-scrollfix>
+      
+        <li class="md-nav__item">
+  <a href="#overview" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        Overview
+      
+    </span>
+  </a>
+  
+    <nav class="md-nav" aria-label="Overview">
+      <ul class="md-nav__list">
+        
+          <li class="md-nav__item">
+  <a href="#cellprofiler-feature-track-optional-second-track" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        CellProfiler-feature track (optional second track)
+      
+    </span>
+  </a>
+  
+</li>
+        
+      </ul>
+    </nav>
+  
+</li>
+      
+        <li class="md-nav__item">
+  <a href="#terminology-map" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        Terminology map
+      
+    </span>
+  </a>
+  
+</li>
+      
+        <li class="md-nav__item">
+  <a href="#architecture-decisions" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        Architecture decisions
+      
+    </span>
+  </a>
+  
+</li>
+      
+        <li class="md-nav__item">
+  <a href="#repository-layout" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        Repository layout
+      
+    </span>
+  </a>
+  
+</li>
+      
+        <li class="md-nav__item">
+  <a href="#shared-and-vendored-code" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        Shared and vendored code
+      
+    </span>
+  </a>
+  
+</li>
+      
+        <li class="md-nav__item">
+  <a href="#data-contracts" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        Data contracts
+      
+    </span>
+  </a>
+  
+    <nav class="md-nav" aria-label="Data contracts">
+      <ul class="md-nav__list">
+        
+          <li class="md-nav__item">
+  <a href="#cell-table-and-cell-dataset-starcall-workflow-output" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        Cell table and cell dataset (starcall-workflow output)
+      
+    </span>
+  </a>
+  
+</li>
+        
+          <li class="md-nav__item">
+  <a href="#cellprofiler-feature-columns-build_cp_features-input" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        CellProfiler feature columns (BUILD_CP_FEATURES input)
+      
+    </span>
+  </a>
+  
+</li>
+        
+      </ul>
+    </nav>
+  
+</li>
+      
+        <li class="md-nav__item">
+  <a href="#embed_cells-cell-dino-inference-internals" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        EMBED_CELLS / Cell-DINO inference internals
+      
+    </span>
+  </a>
+  
+    <nav class="md-nav" aria-label="EMBED_CELLS / Cell-DINO inference internals">
+      <ul class="md-nav__list">
+        
+          <li class="md-nav__item">
+  <a href="#1-model-construction" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        1. Model construction
+      
+    </span>
+  </a>
+  
+</li>
+        
+          <li class="md-nav__item">
+  <a href="#2-checkpoint-loading" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        2. Checkpoint loading
+      
+    </span>
+  </a>
+  
+</li>
+        
+          <li class="md-nav__item">
+  <a href="#3-pooling-forward-path" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        3. Pooling / forward path
+      
+    </span>
+  </a>
+  
+</li>
+        
+          <li class="md-nav__item">
+  <a href="#4-vendoring-dinov2-not-installing-it" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        4. Vendoring dinov2, not installing it
+      
+    </span>
+  </a>
+  
+</li>
+        
+          <li class="md-nav__item">
+  <a href="#5-real-checkpoints-arent-all-the-same-shape" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        5. Real checkpoints aren't all the same shape
+      
+    </span>
+  </a>
+  
+</li>
+        
+          <li class="md-nav__item">
+  <a href="#5a-aggregators" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        5a. Aggregators
+      
+    </span>
+  </a>
+  
+</li>
+        
+          <li class="md-nav__item">
+  <a href="#6-configurable-input-channels-and-per-channel-masking" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        6. Configurable input channels and per-channel masking
+      
+    </span>
+  </a>
+  
+</li>
+        
+      </ul>
+    </nav>
+  
+</li>
+      
+    </ul>
+  
+</nav>
+      
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../nextflow/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Nextflow Workflow
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../configuration/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Configuration
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    
+    
+    
+    
+      
+      
+        
+          
+          
+        
+      
+    
+    
+    <li class="md-nav__item md-nav__item--section md-nav__item--nested">
+      
+        
+        
+        <input class="md-nav__toggle md-toggle " type="checkbox" id="__nav_4_7" >
+        
+          
+          <label class="md-nav__link" for="__nav_4_7" id="__nav_4_7_label" tabindex="">
+            
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Stage Reference
+  
+
+    
+  </span>
+  
+  
+
+            <span class="md-nav__icon md-icon"></span>
+          </label>
+        
+        <nav class="md-nav" data-md-level="2" aria-labelledby="__nav_4_7_label" aria-expanded="false">
+          <label class="md-nav__title" for="__nav_4_7">
+            <span class="md-nav__icon md-icon"></span>
+            
+  
+    Stage Reference
+  
+
+          </label>
+          <ul class="md-nav__list" data-md-scrollfix>
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../cli/build_cell_table/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Cell Table (BUILD_CELL_TABLE)
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../cli/cell_metadata/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Cell Metadata (BUILD_CELL_METADATA)
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../cli/embed/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Cell Embeddings (EMBED_CELLS)
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../cli/concat_embeddings/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Concat Embeddings (CONCAT_EMBEDDINGS)
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../cli/cp_features/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    CellProfiler Feature Dataset (BUILD_CP_FEATURES)
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+          </ul>
+        </nav>
+      
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    
+    
+    
+    
+      
+      
+        
+          
+          
+        
+      
+    
+    
+    <li class="md-nav__item md-nav__item--section md-nav__item--nested">
+      
+        
+        
+        <input class="md-nav__toggle md-toggle " type="checkbox" id="__nav_4_8" >
+        
+          
+          <label class="md-nav__link" for="__nav_4_8" id="__nav_4_8_label" tabindex="">
+            
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    API Reference
+  
+
+    
+  </span>
+  
+  
+
+            <span class="md-nav__icon md-icon"></span>
+          </label>
+        
+        <nav class="md-nav" data-md-level="2" aria-labelledby="__nav_4_8_label" aria-expanded="false">
+          <label class="md-nav__title" for="__nav_4_8">
+            <span class="md-nav__icon md-icon"></span>
+            
+  
+    API Reference
+  
+
+          </label>
+          <ul class="md-nav__list" data-md-scrollfix>
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../api/cell_dataset/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    cell_dataset
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../api/build_cell_table/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    build_cell_table
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../api/cell_metadata/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    cell_metadata
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../api/embed/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    embed
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../api/concat_embeddings/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    concat_embeddings
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../api/cp_features/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    cp_features
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../api/config/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    config
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../api/utils/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    utils
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+          </ul>
+        </nav>
+      
+    </li>
+  
+
+              
+            
+          </ul>
+        </nav>
+      
+    </li>
+  
+
+    
+      
+      
+  
+  
+  
+  
+    
+    
+    
+    
+      
+      
+        
+      
+    
+    
+    <li class="md-nav__item md-nav__item--nested">
+      
+        
+        
+        <input class="md-nav__toggle md-toggle " type="checkbox" id="__nav_5" >
+        
+          
+          <label class="md-nav__link" for="__nav_5" id="__nav_5_label" tabindex="0">
+            
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    fisseqborn
+  
+
+    
+  </span>
+  
+  
+
+            <span class="md-nav__icon md-icon"></span>
+          </label>
+        
+        <nav class="md-nav" data-md-level="1" aria-labelledby="__nav_5_label" aria-expanded="false">
+          <label class="md-nav__title" for="__nav_5">
+            <span class="md-nav__icon md-icon"></span>
+            
+  
+    fisseqborn
+  
+
+          </label>
+          <ul class="md-nav__list" data-md-scrollfix>
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../../fisseqborn/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Home
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    
+    
+    
+    
+      
+      
+        
+      
+    
+    
+    <li class="md-nav__item md-nav__item--nested">
+      
+        
+        
+        <input class="md-nav__toggle md-toggle " type="checkbox" id="__nav_5_2" >
+        
+          
+          <label class="md-nav__link" for="__nav_5_2" id="__nav_5_2_label" tabindex="0">
+            
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    User guide
+  
+
+    
+  </span>
+  
+  
+
+            <span class="md-nav__icon md-icon"></span>
+          </label>
+        
+        <nav class="md-nav" data-md-level="2" aria-labelledby="__nav_5_2_label" aria-expanded="false">
+          <label class="md-nav__title" for="__nav_5_2">
+            <span class="md-nav__icon md-icon"></span>
+            
+  
+    User guide
+  
+
+          </label>
+          <ul class="md-nav__list" data-md-scrollfix>
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../../fisseqborn/concepts/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Concepts
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../../fisseqborn/theme/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    The fisseq theme
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../../fisseqborn/data/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Loading pipeline outputs
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../../fisseqborn/calibration/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Evidence calibration (ExCALIBR)
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+          </ul>
+        </nav>
+      
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    
+    
+    
+    
+      
+      
+        
+      
+    
+    
+    <li class="md-nav__item md-nav__item--nested">
+      
+        
+        
+        <input class="md-nav__toggle md-toggle " type="checkbox" id="__nav_5_3" >
+        
+          
+          <label class="md-nav__link" for="__nav_5_3" id="__nav_5_3_label" tabindex="0">
+            
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Plots
+  
+
+    
+  </span>
+  
+  
+
+            <span class="md-nav__icon md-icon"></span>
+          </label>
+        
+        <nav class="md-nav" data-md-level="2" aria-labelledby="__nav_5_3_label" aria-expanded="false">
+          <label class="md-nav__title" for="__nav_5_3">
+            <span class="md-nav__icon md-icon"></span>
+            
+  
+    Plots
+  
+
+          </label>
+          <ul class="md-nav__list" data-md-scrollfix>
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../../fisseqborn/plots/box/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Boxplots
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../../fisseqborn/plots/embedding/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Embeddings (UMAP / PCA)
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../../fisseqborn/plots/correlation/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Correlation scatter
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../../fisseqborn/plots/roc/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    ROC curves
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../../fisseqborn/plots/heatmap/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Heatmaps
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../../fisseqborn/plots/clustermap/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Clustermaps
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../../fisseqborn/plots/variant-map/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Variant effect maps
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../../fisseqborn/plots/explained-variance/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Explained variance
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../../fisseqborn/plots/pairplot/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Pair plots
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../../fisseqborn/plots/volcano/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Volcano plots
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../../fisseqborn/plots/calibration/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Calibration
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+          </ul>
+        </nav>
+      
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../../fisseqborn/api/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    API reference
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+          </ul>
+        </nav>
+      
+    </li>
+  
+
+    
+      
+      
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../../structview/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    fisseq-structview
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+    
+      
+      
+  
+  
+  
+  
+    
+    
+    
+    
+      
+      
+        
+      
+    
+    
+    <li class="md-nav__item md-nav__item--nested">
+      
+        
+        
+        <input class="md-nav__toggle md-toggle " type="checkbox" id="__nav_7" >
+        
+          
+          <label class="md-nav__link" for="__nav_7" id="__nav_7_label" tabindex="0">
+            
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Diff reports
+  
+
+    
+  </span>
+  
+  
+
+            <span class="md-nav__icon md-icon"></span>
+          </label>
+        
+        <nav class="md-nav" data-md-level="1" aria-labelledby="__nav_7_label" aria-expanded="false">
+          <label class="md-nav__title" for="__nav_7">
+            <span class="md-nav__icon md-icon"></span>
+            
+  
+    Diff reports
+  
+
+          </label>
+          <ul class="md-nav__list" data-md-scrollfix>
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../../diff-reports/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    About
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../../diff-reports/01-metadata-counts/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    01 Metadata counts
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../../diff-reports/02-normalize/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    02 Normalize
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../../diff-reports/03-feature-selection/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    03 Feature selection
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../../diff-reports/04-fisseqborn-global/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    04 fisseqborn global
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../../diff-reports/05-row-order/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    05 Row order
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../../diff-reports/06-no-pycytominer/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    06 No pycytominer
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../../diff-reports/07-unified-pipelines/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    07 Unify the embeddings pipeline
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../../diff-reports/08-well-shards/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    08 Per-well shards
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../../diff-reports/09-cell-table-parity/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    09 Cell table parity
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../../diff-reports/10-published-shards/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    10 Published shards
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../../diff-reports/11-per-well-embedding/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    11 Per-well embedding
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../../diff-reports/14-combat-variant-covariate-restored/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    14 ComBat variant covariate restored
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../../diff-reports/15-ovwt-median-fold-only/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    15 OvWT median-fold only
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../../diff-reports/16-blocklist-median-only/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    16 Blocklists report median_r only
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../../diff-reports/17-cell-dataset-inputs/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    17 Cell dataset inputs
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+          </ul>
+        </nav>
+      
+    </li>
+  
+
+    
+  </ul>
+</nav>
+                  </div>
+                </div>
+              </div>
+            
+            
+              
+              <div class="md-sidebar md-sidebar--secondary" data-md-component="sidebar" data-md-type="toc" >
+                <div class="md-sidebar__scrollwrap">
+                  <div class="md-sidebar__inner">
+                    
+
+<nav class="md-nav md-nav--secondary" aria-label="Table of contents">
+  
+  
+  
+    
+  
+  
+    <label class="md-nav__title" for="__toc">
+      <span class="md-nav__icon md-icon"></span>
+      Table of contents
+    </label>
+    <ul class="md-nav__list" data-md-component="toc" data-md-scrollfix>
+      
+        <li class="md-nav__item">
+  <a href="#overview" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        Overview
+      
+    </span>
+  </a>
+  
+    <nav class="md-nav" aria-label="Overview">
+      <ul class="md-nav__list">
+        
+          <li class="md-nav__item">
+  <a href="#cellprofiler-feature-track-optional-second-track" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        CellProfiler-feature track (optional second track)
+      
+    </span>
+  </a>
+  
+</li>
+        
+      </ul>
+    </nav>
+  
+</li>
+      
+        <li class="md-nav__item">
+  <a href="#terminology-map" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        Terminology map
+      
+    </span>
+  </a>
+  
+</li>
+      
+        <li class="md-nav__item">
+  <a href="#architecture-decisions" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        Architecture decisions
+      
+    </span>
+  </a>
+  
+</li>
+      
+        <li class="md-nav__item">
+  <a href="#repository-layout" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        Repository layout
+      
+    </span>
+  </a>
+  
+</li>
+      
+        <li class="md-nav__item">
+  <a href="#shared-and-vendored-code" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        Shared and vendored code
+      
+    </span>
+  </a>
+  
+</li>
+      
+        <li class="md-nav__item">
+  <a href="#data-contracts" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        Data contracts
+      
+    </span>
+  </a>
+  
+    <nav class="md-nav" aria-label="Data contracts">
+      <ul class="md-nav__list">
+        
+          <li class="md-nav__item">
+  <a href="#cell-table-and-cell-dataset-starcall-workflow-output" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        Cell table and cell dataset (starcall-workflow output)
+      
+    </span>
+  </a>
+  
+</li>
+        
+          <li class="md-nav__item">
+  <a href="#cellprofiler-feature-columns-build_cp_features-input" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        CellProfiler feature columns (BUILD_CP_FEATURES input)
+      
+    </span>
+  </a>
+  
+</li>
+        
+      </ul>
+    </nav>
+  
+</li>
+      
+        <li class="md-nav__item">
+  <a href="#embed_cells-cell-dino-inference-internals" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        EMBED_CELLS / Cell-DINO inference internals
+      
+    </span>
+  </a>
+  
+    <nav class="md-nav" aria-label="EMBED_CELLS / Cell-DINO inference internals">
+      <ul class="md-nav__list">
+        
+          <li class="md-nav__item">
+  <a href="#1-model-construction" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        1. Model construction
+      
+    </span>
+  </a>
+  
+</li>
+        
+          <li class="md-nav__item">
+  <a href="#2-checkpoint-loading" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        2. Checkpoint loading
+      
+    </span>
+  </a>
+  
+</li>
+        
+          <li class="md-nav__item">
+  <a href="#3-pooling-forward-path" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        3. Pooling / forward path
+      
+    </span>
+  </a>
+  
+</li>
+        
+          <li class="md-nav__item">
+  <a href="#4-vendoring-dinov2-not-installing-it" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        4. Vendoring dinov2, not installing it
+      
+    </span>
+  </a>
+  
+</li>
+        
+          <li class="md-nav__item">
+  <a href="#5-real-checkpoints-arent-all-the-same-shape" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        5. Real checkpoints aren't all the same shape
+      
+    </span>
+  </a>
+  
+</li>
+        
+          <li class="md-nav__item">
+  <a href="#5a-aggregators" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        5a. Aggregators
+      
+    </span>
+  </a>
+  
+</li>
+        
+          <li class="md-nav__item">
+  <a href="#6-configurable-input-channels-and-per-channel-masking" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        6. Configurable input channels and per-channel masking
+      
+    </span>
+  </a>
+  
+</li>
+        
+      </ul>
+    </nav>
+  
+</li>
+      
+    </ul>
+  
+</nav>
+                  </div>
+                </div>
+              </div>
+            
+          
+          
+            <div class="md-content" data-md-component="content">
+              
+              <article class="md-content__inner md-typeset">
+                
+                  
+
+
+  
+  
+
+
+<h1 id="architecture">Architecture<a class="headerlink" href="#architecture" title="Permanent link">&para;</a></h1>
+<h2 id="overview">Overview<a class="headerlink" href="#overview" title="Permanent link">&para;</a></h2>
+<p>Each FISSEQ/VIS-seq experiment produces a population of segmented,
+barcoded cells. starcall-workflow writes, per well, a cell table (one row per
+cell: genotype, barcode, edit distance and CellProfiler measurements) and a
+cell dataset (one fluorescence crop and mask per cell). Instead of analysing
+the hand-engineered CellProfiler features (the <code>fisseq-data-pipeline</code> path),
+this pipeline embeds each cell's crop with a pretrained <strong>Cell-DINO</strong> vision
+transformer and runs the same downstream variant-vs-wildtype analysis on the
+learned embedding space instead of a curated feature space.</p>
+<p>Downstream of the embeddings, the analysis <em>is</em> fisseq-data-pipeline's: the same shared
+stages (<code>fisseq_common.stages</code>), Nextflow modules, process names, parameters and publish
+layout (see <a href="../../common/stages/">Shared stages</a>). What this pipeline adds is everything
+upstream of a cell table: reading starcall's per-well outputs and the Cell-DINO
+embeddings. It doesn't run starcall-workflow; it reads what a finished starcall run wrote.</p>
+<p>High-level shape:</p>
+<div class="highlight"><pre><span></span><code><a id="__codelineno-0-1" name="__codelineno-0-1" href="#__codelineno-0-1"></a>Per experiment (runs independently)
+<a id="__codelineno-0-2" name="__codelineno-0-2" href="#__codelineno-0-2"></a>  PLAN_EXPERIMENTS ─┬─► EMBED_CELLS (one task per well, ──► CONCAT_EMBEDDINGS ─────────┐
+<a id="__codelineno-0-3" name="__codelineno-0-3" href="#__codelineno-0-3"></a>   (wells: celltable │   from the well's celldataset)       (stacks the wells, joins     │
+<a id="__codelineno-0-4" name="__codelineno-0-4" href="#__codelineno-0-4"></a>    + celldataset)   │                                        metadata.parquet)    ▲     │
+<a id="__codelineno-0-5" name="__codelineno-0-5" href="#__codelineno-0-5"></a>                     └─► BUILD_CELL_TABLE ──► BUILD_CELL_METADATA ─────────────────┘     │
+<a id="__codelineno-0-6" name="__codelineno-0-6" href="#__codelineno-0-6"></a>                          (cell_table.parquet)  (metadata.parquet) ─► QC_FILTER ─────────┤
+<a id="__codelineno-0-7" name="__codelineno-0-7" href="#__codelineno-0-7"></a>                                                                                         ▼
+<a id="__codelineno-0-8" name="__codelineno-0-8" href="#__codelineno-0-8"></a>                                                                                    NORMALIZE
+<a id="__codelineno-0-9" name="__codelineno-0-9" href="#__codelineno-0-9"></a>                                                                     (QC-passed keys + WT-fitted z-score)
+<a id="__codelineno-0-10" name="__codelineno-0-10" href="#__codelineno-0-10"></a>                                                                   ┌────────────────────┴─────────┐
+<a id="__codelineno-0-11" name="__codelineno-0-11" href="#__codelineno-0-11"></a>                                                                   ▼                              ▼
+<a id="__codelineno-0-12" name="__codelineno-0-12" href="#__codelineno-0-12"></a>                                                  Bootstrap feature selection             OVWT_BATCHWISE
+<a id="__codelineno-0-13" name="__codelineno-0-13" href="#__codelineno-0-13"></a>                                                  (per-method aggregates z-scored         (distinguishability
+<a id="__codelineno-0-14" name="__codelineno-0-14" href="#__codelineno-0-14"></a>                                                  to the synonymous variants; split       scores)
+<a id="__codelineno-0-15" name="__codelineno-0-15" href="#__codelineno-0-15"></a>                                                  halves -&gt; correlation -&gt; blocklist
+<a id="__codelineno-0-16" name="__codelineno-0-16" href="#__codelineno-0-16"></a>                                                  -&gt; FINALIZE_FEATURE_SELECT)
+</code></pre></div>
+<p>Every output is per experiment except ComBat's (<code>run_combat</code>: COMBAT_FEATURES and COMBAT_OVWT
+per track, one table each stacked across experiments in <code>combat/</code> and <code>combat_cp_features/</code>).
+The other cross-experiment steps (the blocklist vote, variant-wise
+median pooling, PCA, and pooled distinguish-ability scores) are done by <code>fisseqborn-global</code>
+in the fisseqborn package, from these published outputs; see decision 8.</p>
+<p>Each experiment's <code>wells:</code> list names, per well, starcall's cell table CSV
+(<code>celltable</code>) and cell dataset (<code>celldataset</code>); see
+<a href="#cell-table-and-cell-dataset-starcall-workflow-output">Data contracts</a>.
+<code>BUILD_CELL_TABLE</code> reads every well's CSV into the experiment's
+<code>cell_table.parquet</code>, the only table the metadata and CellProfiler stages read.
+<code>EMBED_CELLS</code> runs once per well, straight from the plan, in parallel with
+<code>BUILD_CELL_TABLE</code>, so a GPU task killed partway loses one well rather than the
+experiment (and <code>-resume</code> reruns only that one). It writes only each cell's key
+and embedding. <code>CONCAT_EMBEDDINGS</code> stacks an experiment's wells into its
+<code>embeddings.parquet</code> once every one has embedded and inner-joins
+<code>metadata.parquet</code> on the key, so every <code>meta_*</code> value comes from the cell
+table (decision 21).</p>
+<h3 id="cellprofiler-feature-track-optional-second-track">CellProfiler-feature track (optional second track)<a class="headerlink" href="#cellprofiler-feature-track-optional-second-track" title="Permanent link">&para;</a></h3>
+<p>A second, parallel track processes the same experiments' hand-engineered
+CellProfiler measurements alongside the cellDINO-embedding track above --
+the whole point being the two are directly comparable, run against the
+same cells. QC filtering isn't duplicated: this track's own filter stage
+joins against <code>QC_FILTER</code>'s existing output instead of running QC a
+second time. That shared <code>QC_FILTER</code> hangs off <code>BUILD_CELL_METADATA</code>, not
+off either track, so neither track can take the other down -- see
+decision 17.</p>
+<div class="highlight"><pre><span></span><code><a id="__codelineno-1-1" name="__codelineno-1-1" href="#__codelineno-1-1"></a>Per experiment, cp_features: true only
+<a id="__codelineno-1-2" name="__codelineno-1-2" href="#__codelineno-1-2"></a>  BUILD_CELL_TABLE ──────────────► BUILD_CP_FEATURES ─┐
+<a id="__codelineno-1-3" name="__codelineno-1-3" href="#__codelineno-1-3"></a>    (same cell_table.parquet)                         ├─► NORMALIZE_CP_FEATURES
+<a id="__codelineno-1-4" name="__codelineno-1-4" href="#__codelineno-1-4"></a>         └─► BUILD_CELL_METADATA ─► QC_FILTER ────────┘          │
+<a id="__codelineno-1-5" name="__codelineno-1-5" href="#__codelineno-1-5"></a>              (shared with the embeddings track --   ┌──────────┴──────────────┐
+<a id="__codelineno-1-6" name="__codelineno-1-6" href="#__codelineno-1-6"></a>               not rerun)                            ▼                         ▼
+<a id="__codelineno-1-7" name="__codelineno-1-7" href="#__codelineno-1-7"></a>                                  AGGREGATE_FEATURE_TYPE_CP_FEATURES   OVWT_BATCHWISE_CP_FEATURES
+</code></pre></div>
+<p>The CellProfiler track runs the same shared modules on the CellProfiler columns
+(<code>feature_selector=features</code>), without the bootstrap feature selection.</p>
+<h2 id="terminology-map">Terminology map<a class="headerlink" href="#terminology-map" title="Permanent link">&para;</a></h2>
+<table>
+<thead>
+<tr>
+<th>Term</th>
+<th>This pipeline's stage</th>
+<th>Code</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td>Cell table</td>
+<td>starcall's per-well <code>{well}_grid.cellprofiler_{pipeline}.cells_full.csv</code> (<code>celltable</code>); <code>BUILD_CELL_TABLE</code> reads every well's into one <code>cell_table.parquet</code></td>
+<td><code>build_cell_table.py</code>, the only stage that reads the CSVs -- see <a href="#cell-table-and-cell-dataset-starcall-workflow-output">Data contracts</a></td>
+</tr>
+<tr>
+<td>Cell dataset</td>
+<td>starcall's per-well WebDataset of cell crops, <code>{well}_cell_crops_{pipeline}_{crop_size}/</code> (<code>celldataset</code>)</td>
+<td><code>cell_dataset.py</code>, the one place the sample format is spelled out; read by <code>EMBED_CELLS</code> (and <code>BUILD_CELL_TABLE</code>, for the well's name)</td>
+</tr>
+<tr>
+<td><code>table_row</code></td>
+<td>a cell dataset sample's json field: the cell's 0-based row in its well's cell table</td>
+<td>becomes <code>meta_cell_index</code>, the key the embeddings join the cell table on</td>
+</tr>
+<tr>
+<td>Cell Metadata</td>
+<td><code>BUILD_CELL_METADATA</code></td>
+<td><code>cell_metadata.py</code>: <code>meta_batch</code> plus <code>cell_table.parquet</code>'s key and QC <code>meta_*</code> columns</td>
+</tr>
+<tr>
+<td>Cell Embeddings</td>
+<td><code>EMBED_CELLS</code> (one task per well), then <code>CONCAT_EMBEDDINGS</code></td>
+<td><code>embed.py</code>, wrapping Meta's <code>dinov2</code> Cell-DINO; <code>concat_embeddings.py</code> stacks the wells and joins <code>metadata.parquet</code></td>
+</tr>
+<tr>
+<td>QC_FILTER</td>
+<td><code>QC_FILTER</code> (shared)</td>
+<td><code>fisseq_common.stages.qcfilter</code></td>
+</tr>
+<tr>
+<td>NORMALIZE</td>
+<td><code>NORMALIZE</code> (shared)</td>
+<td><code>fisseq_common.stages.filter</code>: QC-passed keys + a normalizer fit on the wildtype cells</td>
+</tr>
+<tr>
+<td>OVWT_BATCHWISE</td>
+<td><code>OVWT_BATCHWISE</code> (shared)</td>
+<td><code>fisseq_common.stages.ovwt</code></td>
+</tr>
+<tr>
+<td>Bootstrap feature selection</td>
+<td><code>AGGREGATE_FEATURE_TYPE_BATCHWISE</code>, <code>AGGREGATE_FEATURE_TYPE_PASSTHROUGH</code>, <code>GENERATE_SPLIT_BATCHWISE</code>, <code>AGGREGATE_HALF_BATCHWISE</code>, <code>CORRELATE_FEATURES_BATCHWISE</code>, <code>BLOCKLIST_BATCHWISE</code>, <code>COMBINE_BLOCKLISTS_BATCHWISE</code>, <code>FINALIZE_FEATURE_SELECT_BATCHWISE</code> (shared)</td>
+<td><code>fisseq_common.stages.{aggregate,generatesplit,correlatefeatures,blocklist,combineblocklists,finalize}</code></td>
+</tr>
+<tr>
+<td>CellProfiler Feature Dataset</td>
+<td><code>BUILD_CP_FEATURES</code></td>
+<td><code>cp_features.py</code>: the same six <code>meta_*</code> columns plus every non-<code>meta_</code> column of <code>cell_table.parquet</code> -- the CellProfiler columns, under their own names</td>
+</tr>
+<tr>
+<td>CellProfiler track</td>
+<td><code>NORMALIZE_CP_FEATURES</code>, <code>AGGREGATE_FEATURE_TYPE_CP_FEATURES</code>, <code>OVWT_BATCHWISE_CP_FEATURES</code> (shared)</td>
+<td>the same modules, <code>feature_selector=features</code></td>
+</tr>
+</tbody>
+</table>
+<h2 id="architecture-decisions">Architecture decisions<a class="headerlink" href="#architecture-decisions" title="Permanent link">&para;</a></h2>
+<ol>
+<li><strong>A package of the fisseqmono workspace</strong>, next to <code>fisseq-data-pipeline</code>, and a
+   consumer of <code>starcall-workflow</code>'s outputs, following the same Python (Hydra + polars)
+   conventions. Orchestration is Nextflow DSL2.</li>
+<li><strong>Every stage downstream of the cell table is fisseq-common's.</strong> Both pipelines
+   run the same entry points (<code>python -m fisseq_common.stages.&lt;stage&gt;</code>) from the same
+   Nextflow modules, under the same process names, with the same parameters and publish
+   layout. This package keeps only the cellDINO-specific stages (<code>PLAN_EXPERIMENTS</code>,
+   <code>BUILD_CELL_TABLE</code>, <code>BUILD_CELL_METADATA</code>, <code>EMBED_CELLS</code>, <code>CONCAT_EMBEDDINGS</code>,
+   <code>BUILD_CP_FEATURES</code>) and its workflow; its <code>conf/modules.config</code> sets what differs:
+   <code>join_keys</code>, <code>feature_selector</code> and the publish paths.</li>
+<li><strong>Cell-DINO</strong> = Meta's <code>dinov2</code> repo, run in <strong>Bag of Channels</strong> mode by
+   default (though not every real checkpoint is bag-of-channels -- see
+   <a href="#embed_cells-cell-dino-inference-internals">below</a>).</li>
+<li><strong>OvWT distinguish-ability metric</strong>: one binary XGBoost classifier per
+   variant vs. wildtype, run on embedding columns instead of CellProfiler
+   feature columns -- <em>k</em>-fold cross-validated, giving each variant one test
+   AUROC per fold and their median (<code>auroc_median_fold</code>) -- the shared
+   <a href="../../common/stages/#ovwt">OvWT stage</a>.</li>
+<li><strong>Cells are z-scored against wildtype, aggregates against the synonymous variants</strong>, as
+   in fisseq-data-pipeline. <code>NORMALIZE</code> fits a per-dimension <code>Normalizer</code> on the wildtype
+   cells; the per-method aggregates are then z-scored against the experiment's synonymous
+   variants (<code>normalize_to_synonymous</code>), which needs at least two synonymous variants per
+   experiment.</li>
+<li><strong>No PCA or UMAP in the pipeline.</strong> Cross-experiment PCA is <code>fisseqborn-global</code>'s.</li>
+<li><strong>The normalizer is fit once per experiment</strong> (<code>NORMALIZE</code>) and applied by each
+   consumer when it rebuilds the normalized cells, rather than refit inside each stage.</li>
+<li><strong>No cross-experiment stages but ComBat.</strong> Pooling across experiments (blocklist vote,
+   variant embeddings, distinguish-ability) is fisseqborn's (<code>fisseqborn-global</code>,
+   <code>fisseq_common.global_aggregation</code>), which pools either pipeline's runs with the same
+   methods.</li>
+<li><strong>Cross-experiment distinguish-ability pooling is two steps, not one</strong>
+   (in fisseqborn): each experiment's
+   <code>auroc_median_fold</code> is first z-scored against that same experiment's
+   own synonymous variants, <em>then</em> the z-scored values are medianed across
+   experiments -- rather than medianing raw AUROC directly.</li>
+<li><strong>No pipeline stage copies another stage's data wholesale -- outputs
+    reference each other by join key instead</strong>, the same pattern
+    <code>QC_FILTER</code> already uses. <code>NORMALIZE</code> publishes only the
+    QC-passed keys and the fitted <code>Normalizer</code> stats; every
+    downstream consumer joins back to <code>CONCAT_EMBEDDINGS</code>' single
+    <code>embeddings.parquet</code> and applies the normalizer itself.</li>
+<li><strong>One <code>random_seed</code> field, defined once on the shared <code>AppConfig</code>
+    base, reused by every stage that needs randomness</strong> -- not a separate
+    <code>random_state</code>/seed field owned by each stage's own config. A single
+    pipeline-level <code>--random_seed</code> override therefore reproduces an
+    entire run's stochastic stages (<code>OVWT_BATCHWISE</code>'s CV/XGBoost/
+    train-eval split, <code>GENERATE_SPLIT_BATCHWISE</code>'s halves, the wildtype and pseudo-variant
+    downsampling) at once.</li>
+<li><strong>Default pipeline parameters live in a YAML file (<code>params.yaml</code>,
+    package root), not in a profile</strong>. Profiles carry executor/deployment
+    settings only; see <a href="../configuration/">Configuration</a>.</li>
+<li><strong>The pipeline runs containerized by default</strong>: one Docker image
+    bundles the Python package, its dependencies and (for <code>EMBED_CELLS</code>) the
+    CUDA/torch stack. Docker is the default; <code>-profile apptainer</code> runs the
+    same image through Apptainer, and <code>-profile local</code> opts out entirely
+    (what the test suite and CI use) -- see
+    <a href="../nextflow/#profiles-and-containers">Nextflow Workflow</a>.</li>
+<li><strong>The CellProfiler-feature track is the same shared modules, not a fork.</strong>
+    <code>NORMALIZE_CP_FEATURES</code>, <code>AGGREGATE_FEATURE_TYPE_CP_FEATURES</code> and
+    <code>OVWT_BATCHWISE_CP_FEATURES</code> are the shared <code>FILTER</code>, <code>AGGREGATE</code> and <code>OVWT_BATCHWISE</code>
+    modules, run on <code>cp_features.parquet</code> with <code>feature_selector=features</code> and published
+    under <code>*_cp_features</code> directories.</li>
+<li><strong>QC filtering is computed once, reused by both tracks.</strong> Both tracks
+    score the same cells, and QC filtering (edit distance / barcode
+    counts / variant barcode counts) only ever looks at <code>meta_*</code> columns
+    -- never the feature space -- so <code>NORMALIZE_CP_FEATURES</code> joins directly
+    against <code>QC_FILTER</code>'s existing <code>filtered_cells.parquet</code> rather than
+    running a second <code>QC_FILTER</code> process. See decision 17 for where that
+    single <code>QC_FILTER</code> sits in the graph.</li>
+<li><strong>The pipeline reads starcall-workflow's per-well outputs; it doesn't run
+    starcall.</strong> starcall cuts the cell crops itself (its <code>make_cell_webdataset</code>
+    rule, one cell dataset per well) and writes the well's cell table
+    (<code>cells_full.csv</code>), so an experiment is just those two paths per well, and
+    the image carries no starcall code or environment. Two stages read them,
+    each one kind: <code>BUILD_CELL_TABLE</code> is the only stage that reads the cell
+    table CSVs, and <code>EMBED_CELLS</code> the only one that reads crops.
+    <code>BUILD_CELL_TABLE</code> reads each CSV with
+    <code>fisseq_common.starcall.scan_starcall_csv</code> (only the columns it needs, at
+    stated dtypes), renames the genotype columns (named per experiment:
+    <code>barcode_col_name</code>/<code>aa_changes_col_name</code>/<code>edit_distance_col_name</code>) to
+    <code>meta_barcode</code>/<code>meta_aa_changes</code>/<code>meta_edit_distance</code>, relabels <code>wt_label</code>
+    as <code>WT</code>, adds <code>meta_variant_class</code> and, with <code>cp_features</code>, keeps the
+    CellProfiler columns <code>feature_pattern</code> matches under their own names. So
+    nothing downstream needs the column-name overrides, and
+    <code>BUILD_CELL_METADATA</code> and <code>BUILD_CP_FEATURES</code> read only
+    <code>cell_table.parquet</code>. The sample format lives in one module,
+    <code>cell_dataset.py</code>, so a change to it on starcall's side is a change there.</li>
+<li>
+<p><strong><code>QC_FILTER</code> hangs off its own metadata stage, so the two tracks
+    fail independently.</strong> Since decision 15 has the CellProfiler track reuse
+    the cellDINO track's QC output, QC must not depend on anything
+    image-reading: an embedding failure would otherwise take down both
+    tracks at once, which on a cluster (where every module carries
+    <code>errorStrategy 'ignore'</code>) shows up only as silently missing outputs.
+    <code>BUILD_CELL_METADATA</code> (<code>cell_metadata.py</code>) projects <code>BUILD_CELL_TABLE</code>'s
+    <code>cell_table.parquet</code> down to the six <code>meta_*</code> columns QC reads, and
+    feeds QC directly. The trunk both tracks share, <code>BUILD_CELL_TABLE</code> -&gt;
+    <code>BUILD_CELL_METADATA</code> -&gt; <code>QC_FILTER</code>, reads no image; off it hang two
+    independent chains, each consuming the same QC output but neither
+    depending on the other. This
+    matches <code>fisseq-data-pipeline</code>'s own shape, where <code>INPUT</code> -&gt; <code>QC_FILTER</code>
+    is likewise the shared trunk and QC the fan-out point.
+    The projection can't be folded into <code>QC_FILTER</code> itself: the cell
+    table has no <code>meta_batch</code>, the first of the pipeline's <code>join_keys</code>,
+    and <code>qcfilter.py</code>'s <code>filter_columns</code> keeps CellProfiler-looking
+    columns alongside the <code>meta_*</code> ones, so a <code>cp_features: true</code>
+    experiment's CellProfiler columns would be carried into
+    <code>filtered_cells.parquet</code>. The projection
+    (<code>utils.cell_table.cell_metadata_exprs</code>) is shared with
+    <code>BUILD_CP_FEATURES</code> instead, and <code>CONCAT_EMBEDDINGS</code> joins
+    <code>BUILD_CELL_METADATA</code>'s output onto the embeddings, so the three tables
+    can't drift on those columns.</p>
+<p>Missing genotype values are <code>null</code>, never the string <code>"nan"</code>: every
+stage takes its <code>meta_*</code> columns from one polars read of the cell
+table, so a cell's <code>meta_*</code> values are identical wherever they appear.
+Nothing joins on the genotype columns (<code>join_keys</code> is batch/well/
+cell_index); they only affect how unmatched cells are labeled, and
+those are cells QC exists to drop.</p>
+<p>Consequence: QC sees every row of <code>cell_table.parquet</code> rather than
+only the cells that were embedded, so <code>filtered_cells.parquet</code> can
+cover strictly more cells than <code>embeddings.parquet</code>. Every consumer
+inner-joins it back on <code>join_keys</code>, so the extra rows drop where they
+don't apply -- and QC thresholds don't shift with whether the
+embedding pass succeeded. The integration suite pins the decoupling
+by failing <code>EMBED_CELLS</code> outright
+(<code>test_cp_track_survives_embedding_failure</code>).</p>
+</li>
+<li>
+<p><strong>Bootstrap feature selection, on the cellDINO track only.</strong> The data pipeline's
+    chain: <code>AGGREGATE_FEATURE_TYPE_BATCHWISE</code> per method, <code>GENERATE_SPLIT_BATCHWISE</code> per
+    bootstrap replicate, <code>AGGREGATE_HALF_BATCHWISE</code> per (replicate, half, method),
+    <code>CORRELATE_FEATURES_BATCHWISE</code> per (replicate, method), <code>BLOCKLIST_BATCHWISE</code> per method
+    as the single synchronization point across replicates, <code>COMBINE_BLOCKLISTS_BATCHWISE</code>
+    and <code>FINALIZE_FEATURE_SELECT_BATCHWISE</code>. Each dimension's blocklist entry is the median,
+    across replicates, of the Pearson <em>r</em> between the variant-to-variant pattern it reports
+    from one random half of an experiment's cells and from the other half. The pipeline applies
+    no threshold: fisseqborn keeps a dimension when that median is at least its
+    <code>--min-correlation</code>.</p>
+<p><strong>The CellProfiler track is deliberately excluded.</strong> Its columns are hand-engineered and
+already curated, and its aggregates are meant to stay directly comparable to the
+published CellProfiler analysis.</p>
+</li>
+<li>
+<p><strong>One implementation, no divergences.</strong> The embeddings pipeline runs the data
+    pipeline's feature-selection chain, with that pipeline's
+    outputs: one <code>aggregates/&lt;method&gt;.parquet</code> per method and <code>output.parquet</code>. The shared
+    stages handle what a cell-embedding table needs: split files name cells by
+    key (<code>row_keys(join_keys)</code>), not by row position, since no stage materializes a
+    normalized cell table; an undefined correlation is stored as null, so <code>BLOCKLIST</code>'s
+    median skips it; and <code>FINALIZE_FEATURE_SELECT</code> joins the passthrough columns last, after
+    the synonymous z-score and the impact score. Cross-experiment pooling (fisseqborn) reads
+    the per-method aggregates and the per-experiment blocklists, not <code>output.parquet</code>, so a
+    <code>--min-batches</code> vote isn't reduced to "reproducible in every experiment".</p>
+</li>
+<li>
+<p><strong>Every published table has a reproducible row order.</strong> Polars' <code>group_by</code>, its joins
+    and <code>value_counts</code> are free to return rows in an implementation-defined order under
+    multithreaded execution. The shared stages sort: <code>QC_FILTER</code> on <code>sort_output_by</code>, the
+    filter stage and every consumer on <code>row_keys(join_keys)</code>, the aggregates by label, and
+    <code>get_aggregate_meta_data</code>'s <code>*_counts</code> lists by value. A rerun at the same <code>random_seed</code>
+    reproduces the same splits, blocklist and scores.</p>
+</li>
+<li><strong>A cell is its row in its well's cell table; the embeddings carry only that
+    key.</strong> <code>join_keys</code> is (<code>meta_batch</code>, <code>meta_well</code>, <code>meta_cell_index</code>).
+    <code>meta_cell_index</code> is the cell's 0-based row in its well's <code>cells_full.csv</code>,
+    which is what each cell dataset sample's json calls <code>table_row</code>;
+    <code>meta_well</code> is the sample json's <code>well</code> (<code>BUILD_CELL_TABLE</code> reads it off the
+    well's first sample, since the CSV doesn't carry it); <code>meta_batch</code> is the
+    experiment's <code>batch_stem</code>, which no starcall output carries.
+    <code>EMBED_CELLS</code> writes each cell's three key columns and its <code>emb_*</code>
+    dimensions, nothing else, so it reads no table of <code>BUILD_CELL_TABLE</code>'s and
+    starts as soon as the plan is ready. <code>CONCAT_EMBEDDINGS</code> inner-joins
+    <code>BUILD_CELL_METADATA</code>'s <code>metadata.parquet</code> on the key, so every <code>meta_*</code>
+    value in <code>embeddings.parquet</code> comes from the CSV, exactly as QC's do, and
+    <code>embeddings.parquet</code> is the six <code>CELL_METADATA_SCHEMA</code> columns, then
+    <code>emb_*</code>. The join is inner: an embedded cell with no table row, or a table
+    row starcall cut no crop for, is left out, and both counts are logged.
+    <code>BUILD_CELL_TABLE</code> warns when a cell dataset's samples name (json <code>table</code>)
+    a different CSV than the one its <code>wells:</code> entry pairs it with, and fails
+    when two cell datasets are the same well.</li>
+</ol>
+<h2 id="repository-layout">Repository layout<a class="headerlink" href="#repository-layout" title="Permanent link">&para;</a></h2>
+<div class="highlight"><pre><span></span><code><a id="__codelineno-2-1" name="__codelineno-2-1" href="#__codelineno-2-1"></a>packages/fisseq-embeddings-pipeline/
+<a id="__codelineno-2-2" name="__codelineno-2-2" href="#__codelineno-2-2"></a>  params.yaml                     # every default pipeline parameter
+<a id="__codelineno-2-3" name="__codelineno-2-3" href="#__codelineno-2-3"></a>  nextflow.config                 # container/profile settings only (docker default,
+<a id="__codelineno-2-4" name="__codelineno-2-4" href="#__codelineno-2-4"></a>                                   # apptainer, local); no executor settings
+<a id="__codelineno-2-5" name="__codelineno-2-5" href="#__codelineno-2-5"></a>  main.nf                         # entry point: runs EmbeddingsPipeline
+<a id="__codelineno-2-6" name="__codelineno-2-6" href="#__codelineno-2-6"></a>  workflows/
+<a id="__codelineno-2-7" name="__codelineno-2-7" href="#__codelineno-2-7"></a>    embeddings.nf                 # the whole DAG: channel wiring, both tracks,
+<a id="__codelineno-2-8" name="__codelineno-2-8" href="#__codelineno-2-8"></a>                                   # the feature-selection fan-out
+<a id="__codelineno-2-9" name="__codelineno-2-9" href="#__codelineno-2-9"></a>  conf/modules.config             # ext.args / ext.seed / publishDir of each shared module
+<a id="__codelineno-2-10" name="__codelineno-2-10" href="#__codelineno-2-10"></a>  modules/local/                  # this pipeline's own processes; the shared ones (and
+<a id="__codelineno-2-11" name="__codelineno-2-11" href="#__codelineno-2-11"></a>                                   # functions.nf) are in packages/fisseq-common/nextflow/
+<a id="__codelineno-2-12" name="__codelineno-2-12" href="#__codelineno-2-12"></a>    plan_experiments/             # PLAN_EXPERIMENTS: runs config/experiments.py
+<a id="__codelineno-2-13" name="__codelineno-2-13" href="#__codelineno-2-13"></a>    build_cell_table/             # BUILD_CELL_TABLE (one task per experiment)
+<a id="__codelineno-2-14" name="__codelineno-2-14" href="#__codelineno-2-14"></a>    build_cell_metadata/          # BUILD_CELL_METADATA
+<a id="__codelineno-2-15" name="__codelineno-2-15" href="#__codelineno-2-15"></a>    embed_cells/                  # EMBED_CELLS (one task per well)
+<a id="__codelineno-2-16" name="__codelineno-2-16" href="#__codelineno-2-16"></a>    concat_embeddings/            # CONCAT_EMBEDDINGS (an experiment's wells stacked)
+<a id="__codelineno-2-17" name="__codelineno-2-17" href="#__codelineno-2-17"></a>    build_cp_features/            # BUILD_CP_FEATURES
+<a id="__codelineno-2-18" name="__codelineno-2-18" href="#__codelineno-2-18"></a>  Dockerfile                      # this package's image (torch/Cell-DINO/polars)
+<a id="__codelineno-2-19" name="__codelineno-2-19" href="#__codelineno-2-19"></a>  src/fisseq_embeddings_pipeline/
+<a id="__codelineno-2-20" name="__codelineno-2-20" href="#__codelineno-2-20"></a>    config/
+<a id="__codelineno-2-21" name="__codelineno-2-21" href="#__codelineno-2-21"></a>      __init__.py                 # re-exports fisseq_common.stages.config's base classes
+<a id="__codelineno-2-22" name="__codelineno-2-22" href="#__codelineno-2-22"></a>      experiments.py              # params validation + per-experiment routing
+<a id="__codelineno-2-23" name="__codelineno-2-23" href="#__codelineno-2-23"></a>                                   # (PLAN_EXPERIMENTS' entry point)
+<a id="__codelineno-2-24" name="__codelineno-2-24" href="#__codelineno-2-24"></a>    cell_dataset.py               # starcall's cell dataset format: sample keys, json
+<a id="__codelineno-2-25" name="__codelineno-2-25" href="#__codelineno-2-25"></a>                                   # fields, readers, and a writer for test fixtures
+<a id="__codelineno-2-26" name="__codelineno-2-26" href="#__codelineno-2-26"></a>    build_cell_table.py           # BUILD_CELL_TABLE (cell_table.parquet)
+<a id="__codelineno-2-27" name="__codelineno-2-27" href="#__codelineno-2-27"></a>    cell_metadata.py              # BUILD_CELL_METADATA
+<a id="__codelineno-2-28" name="__codelineno-2-28" href="#__codelineno-2-28"></a>    embed.py                      # EMBED_CELLS -- Cell-DINO wrapper, one well per task
+<a id="__codelineno-2-29" name="__codelineno-2-29" href="#__codelineno-2-29"></a>    concat_embeddings.py          # CONCAT_EMBEDDINGS -- the wells' tables stacked,
+<a id="__codelineno-2-30" name="__codelineno-2-30" href="#__codelineno-2-30"></a>                                   # metadata.parquet joined on
+<a id="__codelineno-2-31" name="__codelineno-2-31" href="#__codelineno-2-31"></a>    cp_features.py                # BUILD_CP_FEATURES
+<a id="__codelineno-2-32" name="__codelineno-2-32" href="#__codelineno-2-32"></a>    vendor/dinov2/                # minimal vendored dinov2 subset
+<a id="__codelineno-2-33" name="__codelineno-2-33" href="#__codelineno-2-33"></a>    utils/
+<a id="__codelineno-2-34" name="__codelineno-2-34" href="#__codelineno-2-34"></a>      cell_table.py               # the meta_* schemas and the shared projection
+<a id="__codelineno-2-35" name="__codelineno-2-35" href="#__codelineno-2-35"></a>                                   # (BUILD_CELL_METADATA, BUILD_CP_FEATURES)
+<a id="__codelineno-2-36" name="__codelineno-2-36" href="#__codelineno-2-36"></a>  tests/
+<a id="__codelineno-2-37" name="__codelineno-2-37" href="#__codelineno-2-37"></a>    unit/
+<a id="__codelineno-2-38" name="__codelineno-2-38" href="#__codelineno-2-38"></a>    integration/                  # end-to-end `nextflow run` + output assertions, on
+<a id="__codelineno-2-39" name="__codelineno-2-39" href="#__codelineno-2-39"></a>                                   # synthetic cell tables and cell datasets
+</code></pre></div>
+<p>New dependency versus <code>fisseq-data-pipeline</code>'s stack: <strong><code>webdataset</code></strong>
+(<code>EMBED_CELLS</code> reads the cell datasets with it; the tests write theirs with
+<code>cell_dataset.write_cell_dataset</code>), plus whatever <code>torch</code> pulls in for the
+GPU stage.</p>
+<h2 id="shared-and-vendored-code">Shared and vendored code<a class="headerlink" href="#shared-and-vendored-code" title="Permanent link">&para;</a></h2>
+<p>Every stage this pipeline shares with <code>fisseq-data-pipeline</code> lives whole in <code>fisseq-common</code>
+(<code>fisseq_common.stages</code>, and its Nextflow modules in <code>packages/fisseq-common/nextflow/</code>); see
+<a href="../../common/">fisseq-common</a>. The column schema, variant classification, normalizer
+and output layout are fisseq-common's too.
+<code>dinov2</code> itself is vendored (not installed as a dependency) directly under
+<code>src/fisseq_embeddings_pipeline/vendor/dinov2/</code>; see that directory's
+<code>VENDORED_FROM.md</code> for the exact upstream commit, file list, and the one
+deliberate line change versus upstream.</p>
+<h2 id="data-contracts">Data contracts<a class="headerlink" href="#data-contracts" title="Permanent link">&para;</a></h2>
+<h3 id="cell-table-and-cell-dataset-starcall-workflow-output">Cell table and cell dataset (starcall-workflow output)<a class="headerlink" href="#cell-table-and-cell-dataset-starcall-workflow-output" title="Permanent link">&para;</a></h3>
+<p>Each <code>experiments:</code> entry lists its wells, each a pair of starcall-workflow
+outputs:</p>
+<div class="highlight"><pre><span></span><code><a id="__codelineno-3-1" name="__codelineno-3-1" href="#__codelineno-3-1"></a><span class="p p-Indicator">-</span><span class="w"> </span><span class="nt">batch_stem</span><span class="p">:</span><span class="w"> </span><span class="l l-Scalar l-Scalar-Plain">T3_R1</span>
+<a id="__codelineno-3-2" name="__codelineno-3-2" href="#__codelineno-3-2"></a><span class="w">  </span><span class="nt">cp_features</span><span class="p">:</span><span class="w"> </span><span class="l l-Scalar l-Scalar-Plain">true</span><span class="w">            </span><span class="c1"># optional</span>
+<a id="__codelineno-3-3" name="__codelineno-3-3" href="#__codelineno-3-3"></a><span class="w">  </span><span class="nt">wells</span><span class="p">:</span>
+<a id="__codelineno-3-4" name="__codelineno-3-4" href="#__codelineno-3-4"></a><span class="w">    </span><span class="p p-Indicator">-</span><span class="w"> </span><span class="nt">celltable</span><span class="p">:</span><span class="w"> </span><span class="l l-Scalar l-Scalar-Plain">/data/output/well1_grid.cellprofiler_111925.cells_full.csv</span>
+<a id="__codelineno-3-5" name="__codelineno-3-5" href="#__codelineno-3-5"></a><span class="w">      </span><span class="nt">celldataset</span><span class="p">:</span><span class="w"> </span><span class="l l-Scalar l-Scalar-Plain">/data/output/well1_cell_crops_111925_224</span>
+</code></pre></div>
+<p>The cell dataset is written by starcall's <code>make_cell_webdataset</code> rule, from
+<a href="https://github.com/FowlerLab/starcall-workflow/pull/5">starcall-workflow PR #5</a>,
+which isn't merged yet. <code>cell_dataset.py</code> is the one place this pipeline
+spells the format out (sample keys, the json fields it reads, the readers
+and a writer for test fixtures), so if the format changes before it lands,
+that module is what follows it.</p>
+<p><strong>Cell table</strong> (<code>celltable</code>): <code>{well}_grid.cellprofiler_{pipeline}.cells_full.csv</code>,
+one row per cell. <code>BUILD_CELL_TABLE</code> reads its three genotype columns
+(<code>upBarcode</code>/<code>aaChanges</code>/<code>editDistance</code> unless the experiment's
+<code>barcode_col_name</code>/<code>aa_changes_col_name</code>/<code>edit_distance_col_name</code> say
+otherwise) and, with <code>cp_features</code>, the CellProfiler feature columns
+(see <a href="#cellprofiler-feature-columns-build_cp_features-input">below</a>).
+A cell's 0-based row in it is its <code>meta_cell_index</code>.</p>
+<p><strong>Cell dataset</strong> (<code>celldataset</code>): <code>{well}_cell_crops_{pipeline}_{crop_size}/</code>,
+a directory of WebDataset tar shards (<code>…-000000.tar</code>, <code>-000001.tar</code>, ...;
+<code>EMBED_CELLS</code> reads every <code>*.tar</code>/<code>*.tar.gz</code>, in name order). One sample per
+cell, keyed <code>{well}_{cell_index}</code>:</p>
+<ul>
+<li><code>image.npy</code> -- <code>(channels, crop_size, crop_size)</code>, centred on the cell's
+  bbox and zero-padded past the tile edge; <code>uint16</code>, or float when starcall
+  ran with <code>use_corrected</code>. Channel order is the json's <code>channels</code>.</li>
+<li><code>mask.npy</code> -- <code>uint8</code>, <code>(len(mask_channels), crop_size, crop_size)</code>, one
+  plane per entry of the json's <code>mask_channels</code> (e.g. <code>['cell', 'nucleus']</code>),
+  1 on this cell's pixels. <code>EMBED_CELLS</code> uses the <code>cell</code> plane.</li>
+<li><code>json</code> -- the cell's genotype columns plus <code>well</code>, <code>table</code> (the basename of
+  the well's cell table), <code>table_row</code> (the cell's 0-based row in it),
+  <code>cell_index</code>, <code>tile_index</code>, <code>crop_size</code>, <code>channels</code> and <code>mask_channels</code>.
+  This pipeline requires <code>well</code>, <code>table</code>, <code>table_row</code>, <code>crop_size</code> and
+  <code>mask_channels</code>, and reads no genotype value from it.</li>
+</ul>
+<p>The dataset's <code>crop_size</code> must equal <code>cell_dino_crop_size</code>; <code>EMBED_CELLS</code>
+fails on the first sample that differs rather than embed crops of another
+size.</p>
+<p><strong><code>cell_table.parquet</code></strong> (<code>BUILD_CELL_TABLE</code> output): every well's rows, in
+<code>wells:</code> order and each CSV's row order:</p>
+<div class="highlight"><pre><span></span><code><a id="__codelineno-4-1" name="__codelineno-4-1" href="#__codelineno-4-1"></a>{pipeline_dir}/cell_table/{batch_stem}/
+<a id="__codelineno-4-2" name="__codelineno-4-2" href="#__codelineno-4-2"></a>└── cell_table.parquet   one row per cell; meta_well, meta_cell_index, meta_barcode,
+<a id="__codelineno-4-3" name="__codelineno-4-3" href="#__codelineno-4-3"></a>                         meta_aa_changes, meta_edit_distance, meta_variant_class
+<a id="__codelineno-4-4" name="__codelineno-4-4" href="#__codelineno-4-4"></a>                         (+ CellProfiler columns, with cp_features)
+</code></pre></div>
+<p>No <code>meta_batch</code> (the stages reading it add it). The cell datasets aren't
+copied or published: they stay where starcall wrote them, and <code>EMBED_CELLS</code>
+stages each well's directly. fisseqborn's layout detection still recognises
+a run published under the older <code>cell_images/</code> directory.</p>
+<h3 id="cellprofiler-feature-columns-build_cp_features-input">CellProfiler feature columns (<code>BUILD_CP_FEATURES</code> input)<a class="headerlink" href="#cellprofiler-feature-columns-build_cp_features-input" title="Permanent link">&para;</a></h3>
+<p><code>BUILD_CP_FEATURES</code> reads no CellProfiler CSV -- it takes every non-<code>meta_</code>
+column straight out of <code>BUILD_CELL_TABLE</code>'s <code>cell_table.parquet</code>, which
+carries the CellProfiler columns under their own names, so
+<code>cp_features.parquet</code> has one column per CellProfiler measurement, no
+<code>meta_*</code> prefix. Which columns those are is the experiment's
+<code>feature_pattern</code>, a regex (<code>re.search</code>) over the cell table's header, as in
+the data pipeline; unset, it's <code>fisseq_common.starcall.CELLPROFILER_FEATURE_PATTERN</code>
+(CellProfiler's <code>AreaShape</code>/<code>Intensity</code>/<code>Texture</code>/<code>Granularity</code>/
+<code>RadialDistribution</code>/<code>Correlation</code>/<code>Neighbors</code> measurements, with an optional
+<code>Mean_</code> and object prefix). <code>BUILD_CELL_TABLE</code> warns when <code>cp_features</code> is set
+but nothing matches.</p>
+<h2 id="embed_cells-cell-dino-inference-internals"><code>EMBED_CELLS</code> / Cell-DINO inference internals<a class="headerlink" href="#embed_cells-cell-dino-inference-internals" title="Permanent link">&para;</a></h2>
+<p><code>dinov2</code>'s own docs don't publish a documented inference API -- only
+training/linear-eval/kNN-eval scripts. This section records what's
+actually verified against the real <code>facebookresearch/dinov2</code> source
+(<code>vendor/dinov2/VENDORED_FROM.md</code> has the exact commit).</p>
+<p>The public <code>dinov2</code> repo ships <code>docs/README_CELL_DINO.md</code>, <code>docs/README_CHANNEL_ADAPTIVE_DINO.md</code>,
+<code>LICENSE_CELL_DINO_CODE</code>, and a <code>channel_adaptive</code> constructor flag on
+<code>DinoVisionTransformer</code>.</p>
+<h3 id="1-model-construction">1. Model construction<a class="headerlink" href="#1-model-construction" title="Permanent link">&para;</a></h3>
+<p>Construction goes through the architecture factory function directly
+(<code>vision_transformer.vit_large(...)</code>, dict-dispatched by <code>cfg.arch</code>)
+rather than <code>dinov2.eval.setup</code>/<code>build_model_from_cfg</code>, which needs a full
+training-style config object this pipeline doesn't have.</p>
+<h3 id="2-checkpoint-loading">2. Checkpoint loading<a class="headerlink" href="#2-checkpoint-loading" title="Permanent link">&para;</a></h3>
+<p><code>load_cell_dino()</code> ports the real <code>dinov2/utils/utils.py::
+load_pretrained_weights(model, path, checkpoint_key)</code> logic:</p>
+<ol>
+<li><code>torch.load(path, map_location="cpu")</code>.</li>
+<li>If <code>checkpoint_key</code> (<code>"teacher"</code>) is a key in the loaded dict, index into it.</li>
+<li>Strip <code>module.</code> and <code>backbone.</code> prefixes from every state-dict key
+   (real checkpoints commonly carry these from the training-time
+   multicrop/DDP wrapper).</li>
+<li><code>model.load_state_dict(state_dict, strict=False)</code> -- not strict, since a
+   backbone-only checkpoint legitimately won't have <code>head</code>/EMA-only keys.</li>
+</ol>
+<p><code>load_cell_dino()</code> additionally raises a <code>RuntimeError</code> on any non-empty
+<code>missing_keys</code> (never on <code>unexpected_keys</code>, which stays informational) --
+since this pipeline's own <code>head</code> is always <code>nn.Identity()</code> (no parameters
+that could ever legitimately be missing), a missing key means the
+constructed architecture doesn't match the checkpoint. Without this check,
+a shape mismatch could silently leave part of the backbone at its random
+initialization while <code>embed_batch()</code> ran anyway, no crash, no warning
+above INFO level -- just quietly wrong embeddings.</p>
+<h3 id="3-pooling-forward-path">3. Pooling / forward path<a class="headerlink" href="#3-pooling-forward-path" title="Permanent link">&para;</a></h3>
+<p><code>DinoVisionTransformer.forward(x, is_training=False)</code> returns
+<code>self.head(x_norm_clstoken)</code>, and <code>head</code> defaults to <code>nn.Identity()</code> -- so
+plain <code>model(x)</code> on an <code>(N, 1, H, W)</code> batch already returns <code>(N, D)</code> CLS
+embeddings directly: reshape <code>(B, C, H, W) -&gt; (B*C, 1, H, W)</code>, call
+<code>model(x)</code>, reshape back to <code>(B, C, D)</code>, then mean/max-pool over the
+channel dimension.</p>
+<p>The model's own <code>channel_adaptive=True</code>
+constructor flag (what the real repo calls "bag of channels") only changes
+behavior inside <code>get_intermediate_layers()</code> -- used by the paper's own
+<em>linear-probe</em> eval scripts, which concatenate several transformer
+blocks' tokens and avgpool patch tokens, not just the final CLS token.
+That's a heavier protocol built for training a linear classifier, not for
+producing one fixed-length embedding per cell. This pipeline only
+wants a single per-cell embedding for downstream median-pooling/
+distinguishability scoring, the simpler plain-<code>forward()</code> CLS-token path
+is used instead, and <code>channel_adaptive=True</code> is passed at construction
+time only so the checkpoint's own state dict lines up -- not because
+<code>get_intermediate_layers</code>'s bag-of-channels branch is invoked.</p>
+<h3 id="4-vendoring-dinov2-not-installing-it">4. Vendoring <code>dinov2</code>, not installing it<a class="headerlink" href="#4-vendoring-dinov2-not-installing-it" title="Permanent link">&para;</a></h3>
+<p><code>dinov2</code>'s own <code>requirements.txt</code> pins <code>torch==2.0.0</code>, <code>xformers==0.0.18</code>,
+<code>cuml-cu11</code> -- incompatible with this repo's <code>torch&gt;=2.4.0</code>, and
+<code>xformers</code>/<code>cuml</code> are GPU-toolchain-specific and unneeded: every
+<code>xformers</code> import in the real source is wrapped in <code>try/except
+ImportError</code>, falling back to plain <code>torch.nn.functional.
+scaled_dot_product_attention</code>. Only the minimal pure-<code>torch</code> file subset
+needed for inference is vendored into
+<code>src/fisseq_embeddings_pipeline/vendor/dinov2/</code>.</p>
+<h3 id="5-real-checkpoints-arent-all-the-same-shape">5. Real checkpoints aren't all the same shape<a class="headerlink" href="#5-real-checkpoints-arent-all-the-same-shape" title="Permanent link">&para;</a></h3>
+<p>Real Cell-DINO checkpoints come in different families --
+<code>README_CELL_DINO.md</code> describes a plain, fixed-channel-count model,
+<code>README_CHANNEL_ADAPTIVE_DINO.md</code> describes the bag-of-channels one. Two
+real checkpoints have been verified against this pipeline's loader:</p>
+<table>
+<thead>
+<tr>
+<th>Property</th>
+<th><code>cell_dino_vits8_pretrain_cp-37d20e9c.pth</code></th>
+<th><code>channel_adaptive_dino_vitl16_pretrain_cells-ef7c17ff.pth</code></th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td>Checkpoint key</td>
+<td>top-level (no wrapper key)</td>
+<td>top-level (no wrapper key)</td>
+</tr>
+<tr>
+<td>Architecture</td>
+<td><code>vit_small</code> (embed_dim 384), patch <strong>8</strong></td>
+<td><code>vit_large</code> (embed_dim 1024), patch 16</td>
+</tr>
+<tr>
+<td><code>in_chans</code></td>
+<td><strong>5</strong> -- a fixed 5-channel backbone</td>
+<td><code>1</code> -- bag of channels</td>
+</tr>
+<tr>
+<td><code>channel_adaptive</code></td>
+<td><code>False</code> (structurally -- each patch is convolved jointly over all 5 channels)</td>
+<td><code>True</code></td>
+</tr>
+<tr>
+<td><code>pos_embed</code> / native <code>img_size</code></td>
+<td>128 (16x16 patches x patch 8)</td>
+<td>224 (14x14 patches x patch 16)</td>
+</tr>
+<tr>
+<td><code>block_chunks</code></td>
+<td>4</td>
+<td>4</td>
+</tr>
+<tr>
+<td>LayerScale</td>
+<td>present</td>
+<td>present</td>
+</tr>
+</tbody>
+</table>
+<p><code>load_cell_dino()</code> doesn't hardcode either shape:
+it inspects the (prefix-stripped) checkpoint state dict itself and derives:</p>
+<ul>
+<li><code>in_chans</code> and a cross-checked <code>patch_size</code> from <code>patch_embed.proj.
+  weight</code>'s shape (<code>(embed_dim, in_chans, patch, patch)</code>) -- raising a
+  clear <code>ValueError</code> if <code>cfg.patch_size</code> disagrees with the checkpoint's
+  own kernel size, rather than silently building the wrong grid.</li>
+<li><code>img_size</code> (for a matching <code>pos_embed</code> parameter shape only -- <em>not</em> a
+  claim about what crop size can be embedded later) from <code>pos_embed</code>'s
+  patch-token count. <code>DinoVisionTransformer.interpolate_pos_encoding</code>
+  already reconciles any difference between the checkpoint's native grid
+  and the actual input size on every forward call, so construction only
+  needs to reproduce the checkpoint's own shape for <code>load_state_dict</code> to
+  succeed.</li>
+<li><code>block_chunks</code> from whether block keys match the chunked
+  <code>blocks.&lt;chunk&gt;.&lt;pos&gt;.</code> pattern (chunk count = <code>block_chunks</code>) or the
+  flat <code>blocks.&lt;pos&gt;.</code> pattern (<code>block_chunks=0</code>).</li>
+<li>Whether to pass a (placeholder, checkpoint-overwritten) nonzero
+  <code>init_values</code> at all, from whether any <code>ls1.gamma</code>/<code>ls2.gamma</code> key
+  exists in the checkpoint.</li>
+</ul>
+<p><code>embed_batch()</code> correspondingly branches on the <em>loaded model's own</em>
+<code>patch_embed.in_chans</code> rather than assuming bag-of-channels
+unconditionally: <code>in_chans == 1</code> gets the per-channel split-and-pool
+treatment; anything else is fed to the model jointly in one plain forward
+pass, raising a clear error if the crop's channel count doesn't match
+exactly. Both checkpoints load with zero missing and zero unexpected keys
+using their respective architectures -- see
+<code>tests/unit/test_embed.py::test_load_cell_dino_and_embed_batch_against_real_vits8_checkpoint</code>
+and <code>::test_load_cell_dino_and_embed_batch_against_real_vitl16_checkpoint</code>
+(skipped automatically when the checkpoint file isn't present, e.g. in
+CI, since <code>weights/</code> is gitignored).</p>
+<h3 id="5a-aggregators">5a. Aggregators<a class="headerlink" href="#5a-aggregators" title="Permanent link">&para;</a></h3>
+<p>The aggregators are <code>fisseq_common.stages.aggregate</code>'s, shared with
+<code>fisseq-data-pipeline</code>: <code>mean</code>, <code>median</code>, <code>MAD</code>, <code>std</code>, <code>KS</code>, <code>signedKS</code>, <code>QQ</code>, <code>AUROC</code>,
+<code>KSnegLogP</code>, <code>AUROCnegLogP</code> (see <a href="../../common/stages/#aggregators">Shared stages</a>). The
+defaults are the data pipeline's: <code>feature_select_types</code> is <code>mean</code>, <code>median</code>, <code>MAD</code>, <code>std</code>,
+<code>KS</code>, <code>QQ</code>, <code>AUROC</code>. The reference-based ones (<code>KS</code>, <code>QQ</code>, <code>AUROC</code>, the p-value pair) cost far
+more than the location statistics, which matters here because an embedding has many
+dimensions; <code>aggregate_feature_chunk_size</code> bounds their memory. The p-value aggregators
+(<code>-log10(p)</code>, no multiple-testing correction) are the intended occupants of
+<code>feature_select_passthrough_types</code>: a median-correlation reproducibility threshold is not a
+meaningful test for a p-value.</p>
+<h3 id="6-configurable-input-channels-and-per-channel-masking">6. Configurable input channels and per-channel masking<a class="headerlink" href="#6-configurable-input-channels-and-per-channel-masking" title="Permanent link">&para;</a></h3>
+<p><code>EmbedCellsConfig.channels</code> (a <code>list[int]</code>, default <code>[0, 1, 2, 3]</code>)
+selects and orders which of the crop's channel indices actually get
+embedded -- a crop may legitimately carry more channels than the model
+should see (e.g. multiple imaging cycles), and different checkpoints/
+experiments may want a different subset or order.
+<code>EmbedCellsConfig.apply_mask</code> (a plain <code>bool</code>, default <code>True</code>) controls
+whether the shared per-cell segmentation mask gets applied before
+embedding -- to every selected channel, or to none of them. One flag
+rather than one per channel because there is only ever one mask to
+apply: the <code>cell</code> plane of the sample's <code>mask.npy</code>, picked by the json's
+<code>mask_channels</code> (<code>cell_dataset.cell_mask</code>; a sample without a <code>cell</code> mask
+is an error), a <code>(crop_size, crop_size)</code> uint8 foreground mask shared by
+every image channel. The other planes (e.g. <code>nucleus</code>) aren't used.
+The loader (<code>cell_dataset.sample_tuple</code>) also checks each sample's json
+<code>crop_size</code> and image shape against <code>crop_size</code> (<code>cell_dino_crop_size</code>)
+and fails on a mismatch.</p>
+<p><code>embed_batch()</code> applies channel selection and per-channel masking <em>before</em>
+the bag-of-channels-vs-joint-multichannel branch above -- so, for a
+bag-of-channels model, <code>channel_pool</code> only ever pools over the selected
+channels, and for a fixed-channel-count model, <code>len(cfg.channels)</code> must
+equal that model's <code>in_chans</code> exactly.</p>
+<p><code>EmbedCellsConfig.checkpoint_path</code> and <code>params.yaml</code>'s
+<code>cell_dino_checkpoint</code> are deliberately required-with-no-default, since a
+checkpoint path is inherently deployment-specific and <code>weights/</code> is
+gitignored, so the choice of checkpoint is the deployment's.</p>
+
+
+
+
+
+
+
+
+
+
+
+
+                
+              </article>
+            </div>
+          
+          
+<script>var target=document.getElementById(location.hash.slice(1));target&&target.name&&(target.checked=target.name.startsWith("__tabbed_"))</script>
+        </div>
+        
+          <button type="button" class="md-top md-icon" data-md-component="top" hidden>
+  
+  <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24"><path d="M13 20h-2V8l-5.5 5.5-1.42-1.42L12 4.16l7.92 7.92-1.42 1.42L13 8z"/></svg>
+  Back to top
+</button>
+        
+      </main>
+      
+        <footer class="md-footer">
+  
+  <div class="md-footer-meta md-typeset">
+    <div class="md-footer-meta__inner md-grid">
+      <div class="md-copyright">
+  
+  
+    Made with
+    <a href="https://squidfunk.github.io/mkdocs-material/" target="_blank" rel="noopener">
+      Material for MkDocs
+    </a>
+  
+</div>
+      
+    </div>
+  </div>
+</footer>
+      
+    </div>
+    <div class="md-dialog" data-md-component="dialog">
+      <div class="md-dialog__inner md-typeset"></div>
+    </div>
+    
+    
+    
+      
+      
+      <script id="__config" type="application/json">{"annotate": null, "base": "../..", "features": ["navigation.tabs", "navigation.sections", "navigation.top", "toc.follow", "content.code.copy"], "search": "../../assets/javascripts/workers/search.2c215733.min.js", "tags": null, "translations": {"clipboard.copied": "Copied to clipboard", "clipboard.copy": "Copy to clipboard", "search.result.more.one": "1 more on this page", "search.result.more.other": "# more on this page", "search.result.none": "No matching documents", "search.result.one": "1 matching document", "search.result.other": "# matching documents", "search.result.placeholder": "Type to start searching", "search.result.term.missing": "Missing", "select.version": "Select version"}, "version": null}</script>
+    
+    
+      <script src="../../assets/javascripts/bundle.d7400e89.min.js"></script>
+      
+    
+  </body>
+</html>
