@@ -429,6 +429,80 @@ def test_batch_correlation_grid_y_score_and_order(replicate_scores):
         fb.BatchCorrelationGrid(df, **kw).plot(ax=ax)
 
 
+def test_batch_correlation_p_values(replicate_scores):
+    import matplotlib as mpl
+
+    kw = {"batch": "experiment", "label": "variant", "score": "test_auroc"}
+    r1, r2 = (
+        replicate_scores.filter(pl.col("experiment") == e).sort("variant")["test_auroc"]
+        for e in ("T1_R1", "T1_R2")
+    )
+    expected = stats.spearmanr(r1, r2).pvalue
+
+    plot = fb.BatchCorrelationHeatmap(replicate_scores, value="p", **kw)
+    mat = plot.matrix()
+    assert mat.loc["T1_R1", "T1_R2"] == pytest.approx(expected)
+    assert np.isnan(np.diag(mat)).all()
+    pairs = plot.pairs().filter(batch_a="T1_R1", batch_b="T1_R2")
+    assert pairs["p"][0] == pytest.approx(expected)
+    assert pairs["value"][0] == pytest.approx(stats.spearmanr(r1, r2).statistic)
+    plot.plot()
+
+    _, axes = fb.BatchCorrelationGrid(replicate_scores, value="p", **kw).plot()
+    assert axes[1, 0].texts[0].get_text() == f"p = {expected:.3f}\nn = 10"
+    assert axes[1, 0].get_facecolor() == pytest.approx(
+        mpl.colormaps["Blues"](expected, alpha=0.6)
+    )
+    _, axes = fb.BatchCorrelationGrid(replicate_scores, value="-log10p", **kw).plot()
+    log_p = -np.log10(expected)
+    assert axes[1, 0].texts[0].get_text() == f"−log₁₀ p = {log_p:.1f}\nn = 10"
+
+    with pytest.raises(ValueError, match="no"):
+        fb.BatchCorrelationGrid(replicate_scores, metric="cosine", value="p", **kw)
+    assert (
+        "p"
+        not in fb.BatchCorrelationHeatmap(replicate_scores, metric="cosine", **kw)
+        .pairs()
+        .columns
+    )
+
+
+def test_batch_correlation_stars(replicate_scores):
+    from fisseqborn.batch_correlation import _stars
+
+    assert [_stars(p) for p in (1e-5, 1e-4, 1e-3, 0.01, 0.05, 0.051, np.nan)] == [
+        "****",
+        "****",
+        "***",
+        "**",
+        "*",
+        "NS",
+        "",
+    ]
+
+    kw = {"batch": "experiment", "label": "variant", "score": "test_auroc"}
+    plot = fb.BatchCorrelationGrid(replicate_scores, stars=True, **kw)
+    r, p = plot.pairs().filter(batch_a="T1_R1", batch_b="T1_R2").row(0)[2::2]
+    _, axes = plot.plot()
+    text = f"ρ = {r:.2f}\n{_stars(p)}\nn = 10"
+    assert axes[1, 0].texts[0].get_text() == text
+
+    _, ax = fb.BatchCorrelationHeatmap(replicate_scores, stars=True, **kw).plot()
+    texts = [t.get_text() for t in ax.texts]
+    assert f"{r:.2f}\n{_stars(p)}" in texts
+    assert "1.00" in texts  # the diagonal has no p-value, so no stars
+
+    for bad in ({"metric": "cosine"}, {"value": "p"}):
+        with pytest.warns(UserWarning, match="stars=True ignored"):
+            grid = fb.BatchCorrelationGrid(replicate_scores, stars=True, **bad, **kw)
+        _, axes = grid.plot()
+        assert axes[1, 0].texts[0].get_text().count("\n") == 1
+        with pytest.warns(UserWarning, match="stars=True ignored"):
+            heat = fb.BatchCorrelationHeatmap(replicate_scores, stars=True, **bad, **kw)
+        _, ax = heat.plot()
+        assert all("\n" not in t.get_text() for t in ax.texts)
+
+
 def test_batch_correlation_grid_hue(replicate_scores):
     import matplotlib.colors as mcolors
 

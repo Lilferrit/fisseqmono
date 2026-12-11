@@ -75,6 +75,34 @@ class Metric(ABC):
         """Largest value `to_distance` can give, or ``None`` if unbounded."""
         return None
 
+    @property
+    def has_p_value(self) -> bool:
+        """Whether `p_values` can test this metric's values (Pearson and Spearman)."""
+        return False
+
+    def p_values(self, values: np.ndarray, n_shared: np.ndarray) -> np.ndarray:
+        """Two-sided p-values of ``values`` against no association, each computed from
+        its ``n_shared`` observations.
+
+        Parameters
+        ----------
+        values : np.ndarray
+            Values of this metric, any shape.
+        n_shared : np.ndarray
+            Observations behind each value, the same shape.
+
+        Returns
+        -------
+        np.ndarray
+            Float array of the same shape; NaN where the value is NaN or ``n_shared < 3``.
+
+        Raises
+        ------
+        ValueError
+            If the metric has no p-value (see `has_p_value`).
+        """
+        raise ValueError(f"{self.label} has no p-value")
+
     @staticmethod
     def get(metric: "str | Metric") -> "Metric":
         """The metric named ``metric`` (a `Metric` is returned as is).
@@ -412,7 +440,28 @@ class Cosine(_Similarity):
 
 
 @dataclasses.dataclass(frozen=True)
-class Pearson(_Similarity):
+class _Correlation(_Similarity):
+    """A correlation, tested with the t-test of `scipy.stats.pearsonr` / `spearmanr`."""
+
+    @property
+    def has_p_value(self) -> bool:
+        return True
+
+    def p_values(self, values: np.ndarray, n_shared: np.ndarray) -> np.ndarray:
+        """See `Metric.p_values`: ``t = r √(df / (1 − r²))`` on ``df = n − 2``."""
+        r = np.abs(np.asarray(values, dtype=float))
+        if self.squared:
+            r = np.sqrt(r)
+        df = np.asarray(n_shared, dtype=float) - 2
+        with np.errstate(divide="ignore", invalid="ignore"):
+            t = r * np.sqrt(df / (1.0 - r**2))
+            p = 2 * stats.t.sf(t, df)
+        p = np.where(r >= 1.0, 0.0, p)
+        return np.where(np.isfinite(r) & (df >= 1), p, np.nan)
+
+
+@dataclasses.dataclass(frozen=True)
+class Pearson(_Correlation):
     """Pearson correlation; ``squared=True`` for r²."""
 
     _base_name: ClassVar[str] = "pearson"
@@ -424,7 +473,7 @@ class Pearson(_Similarity):
 
 
 @dataclasses.dataclass(frozen=True)
-class Spearman(_Similarity):
+class Spearman(_Correlation):
     """Spearman rank correlation (average ranks for ties); ``squared=True`` for ρ²."""
 
     _base_name: ClassVar[str] = "spearman"

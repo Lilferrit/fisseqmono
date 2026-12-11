@@ -221,3 +221,31 @@ def test_profiles_distances(profiles):
         d.to_distance().values, squareform(pdist(x, "correlation")), atol=1e-12
     )
     np.testing.assert_allclose(p.distances("euclidean").values, cdist(x, x), atol=1e-12)
+
+
+@pytest.mark.parametrize(
+    ("metric", "scipy_test"),
+    [
+        (Pearson(), stats.pearsonr),
+        (Pearson(squared=True), stats.pearsonr),
+        (Spearman(), stats.spearmanr),
+        (Spearman(squared=True), stats.spearmanr),
+    ],
+)
+def test_p_values_match_scipy(metric, scipy_test):
+    rng = np.random.default_rng(3)
+    a = rng.normal(size=20)
+    b = -a + rng.normal(scale=2, size=20)
+    v = metric.value(a, b)
+    assert metric.has_p_value
+    p = metric.p_values(np.array([v, 1.0, np.nan, v]), np.array([20, 20, 20, 2]))
+    assert p[0] == pytest.approx(scipy_test(a, b).pvalue)
+    assert p[1] == 0.0
+    assert np.isnan(p[2]) and np.isnan(p[3])
+
+
+def test_p_values_need_a_correlation():
+    for metric in (Cosine(), Euclidean(), CosineDistance()):
+        assert not metric.has_p_value
+        with pytest.raises(ValueError, match="no p-value"):
+            metric.p_values(np.array([0.5]), np.array([10]))
