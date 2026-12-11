@@ -1,12 +1,15 @@
 """Batch-vs-batch correlation matrices computed from long-form scores."""
 
+import warnings
 from collections.abc import Mapping, Sequence
 from typing import Any, Literal
 
 import matplotlib as mpl
 import matplotlib.pyplot as plt
 import numpy as np
+import pandas as pd
 import polars as pl
+import seaborn as sns
 from matplotlib.axes import Axes
 from matplotlib.colors import Normalize
 from matplotlib.figure import Figure
@@ -16,7 +19,77 @@ from scipy.stats import gaussian_kde
 from . import _data
 from ._base import FigurePlot, config
 from .heatmap import Heatmap, with_cbar_label
-from .metrics import Metric, MetricMatrix
+from .metrics import Metric, MetricMatrix, Precomputed
+
+CorrelationValue = Literal["metric", "p", "-log10p"]
+
+_FMT = {"metric": ".2f", "p": ".3f", "-log10p": ".1f"}
+
+#: ``(upper bound, stars)`` from the strictest; above 0.05 is ``"NS"``
+_STAR_LEVELS = ((1e-4, "****"), (1e-3, "***"), (1e-2, "**"), (5e-2, "*"))
+
+
+def _stars(p: float) -> str:
+    """Significance stars of a p-value: ``*`` to ``****`` at 0.05, 0.01, 0.001 and
+    0.0001 (inclusive), ``"NS"`` above 0.05, ``""`` for NaN.
+    """
+    if not np.isfinite(p):
+        return ""
+    for bound, stars in _STAR_LEVELS:
+        if p <= bound:
+            return stars
+    return "NS"
+
+
+def _star_p(
+    stars: bool,
+    p: np.ndarray | None,
+    value: str,
+    what: str,
+    rows: Sequence[Any] | None,
+    cols: Sequence[Any] | None,
+) -> pd.DataFrame | None:
+    """The p-values to star, labelled by batch, or ``None`` when ``stars`` is off or
+    can't apply (with a warning: ``what`` has no p-value, or the cells already show p).
+    """
+    if not stars:
+        return None
+    if p is None:
+        warnings.warn(f"stars=True ignored: {what} has no p-value", stacklevel=3)
+        return None
+    if value in ("p", "-log10p"):
+        warnings.warn("stars=True ignored: the cells already show p", stacklevel=3)
+        return None
+    return pd.DataFrame(p, index=rows, columns=cols)
+
+
+def _star_annot(mat: pd.DataFrame, p: pd.DataFrame, fmt: str) -> np.ndarray:
+    """Cell texts of ``mat``: each value over its stars (``p`` aligned by label), empty
+    where the value is NaN.
+    """
+    p = p.reindex(index=mat.index, columns=mat.columns)
+    out = np.full(mat.shape, "", dtype=object)
+    for (i, j), v in np.ndenumerate(mat.to_numpy(dtype=float)):
+        if np.isfinite(v):
+            stars = _stars(float(p.iat[i, j]))
+            out[i, j] = f"{v:{fmt}}\n{stars}" if stars else f"{v:{fmt}}"
+    return out
+
+
+def _draw_starred(plot: Heatmap, ax: Axes, star_p: pd.DataFrame | None) -> None:
+    """`Heatmap._draw`, with ``star_p``'s stars under each annotated value."""
+    if star_p is None or plot.heatmap_kw.get("annot") is not True:
+        Heatmap._draw(plot, ax)
+        return
+    if plot.nan_color is not None:
+        ax.set_facecolor(plot.nan_color)
+    mat = plot.matrix()
+    kw = {
+        **plot.heatmap_kw,
+        "annot": _star_annot(mat, star_p, plot.heatmap_kw.get("fmt", ".2f")),
+        "fmt": "",
+    }
+    sns.heatmap(mat, ax=ax, **kw)
 
 
 def _scale(
@@ -94,10 +167,53 @@ class _BatchScores:
             if self.y_score is None
             else metric.cross(self.y_scores, self.scores, min_shared=min_shared)
         )
+        #: p-value of each cell of `matrix`, or ``None`` if the metric has none; NaN on
+        #: the diagonal without ``y_score`` (a batch with itself isn't a test)
+        self.p: np.ndarray | None = None
+        if metric.has_p_value:
+            assert self.matrix.n_shared is not None
+            self.p = metric.p_values(self.matrix.values, self.matrix.n_shared)
+            if self.y_score is None:
+                np.fill_diagonal(self.p, np.nan)
+
+    def drawn(self, value: CorrelationValue) -> MetricMatrix:
+        """``value`` as a `MetricMatrix`: the metric's `matrix`, its p-values or their
+        ``-log10``.
+        """
+        if value == "metric":
+            return self.matrix
+        if value not in ("p", "-log10p"):
+            raise ValueError(f"value must be 'metric', 'p' or '-log10p', got {value!r}")
+        if self.p is None:
+            raise ValueError(
+                f"value={value!r} needs a p-value; {self.metric.label} has none "
+                "(only Pearson and Spearman do)"
+            )
+        if value == "p":
+            values = self.p
+            metric = Precomputed(kind="similarity", name="p", label="p", symbol="p")
+        else:
+            with np.errstate(divide="ignore"):
+                values = -np.log10(self.p)
+            metric = Precomputed(
+                kind="distance", name="neglog10_p", label="−log₁₀ p", symbol="−log₁₀ p"
+            )
+        return MetricMatrix(
+            values,
+            metric,
+            self.matrix.row_labels,
+            self.matrix.col_labels,
+            n_shared=self.matrix.n_shared,
+            symmetric=self.matrix.symmetric,
+        )
 
     @property
     def pairs(self) -> pl.DataFrame:
-        return self.matrix.pairs("batch_a", "batch_b")
+        pairs = self.matrix.pairs("batch_a", "batch_b")
+        if self.p is None:
+            return pairs
+        p = self.drawn("p").pairs("batch_a", "batch_b").get_column("value")
+        return pairs.with_columns(p.alias("p"))
 
 
 class BatchCorrelationHeatmap(Heatmap):
@@ -137,22 +253,34 @@ class BatchCorrelationHeatmap(Heatmap):
         get a value.
     aggregate : {"mean", "median", "first", ...} | None
         polars aggregation for duplicate ``(batch, label)`` rows, which are otherwise an error.
+    value : {"metric", "p", "-log10p"}
+        What the cells show: the metric, its two-sided p-value against no correlation
+        (``Blues`` from 0 to 1) or the p-value's ``-log10`` (``Blues_r`` from 0). Only
+        Pearson and Spearman (and their squares) have a p-value, from the t-test of
+        `scipy.stats.pearsonr` / `spearmanr` over each pair's shared labels, uncorrected
+        for the number of pairs. Without ``y_score`` the diagonal has no p-value.
+    stars : bool
+        Write the significance stars of each cell's p-value under its value: ``*`` to
+        ``****`` at p ≤ 0.05, 0.01, 0.001 and 0.0001, ``NS`` above 0.05. Ignored, with a
+        warning, when the metric has no p-value or ``value`` already shows it.
     order : Sequence | None
         Batch order for both rows and columns. Default: natural sort.
     figsize : tuple[float, float] | None
         Figure size in inches; by default it grows with the number of batches.
     **kw
         Passed to `Heatmap`. Defaults: ``annot=True, nan_color="black", linewidths=0.5,
-        linecolor="black"``; ``cmap="Blues", vmin=0, vmax=1`` for a similarity, or
-        ``cmap="Blues_r"`` from 0 to the largest value for a distance; and a colorbar
-        labeled with the metric, e.g. ``"Spearman ρ"``. With ``y_score`` the axes are labeled
-        ``score`` and ``y_score``; override with ``.set(xlabel=..., ylabel=...)``.
+        linecolor="black"``, ``fmt`` by ``value`` (``".2f"``, ``".3f"``, ``".1f"``);
+        ``cmap="Blues", vmin=0, vmax=1`` for a similarity (or p), or ``cmap="Blues_r"``
+        from 0 to the largest value for a distance (or ``-log10`` p); and a colorbar
+        labeled with the value, e.g. ``"Spearman ρ"``. With ``y_score`` the axes are
+        labeled ``score`` and ``y_score``; override with ``.set(xlabel=..., ylabel=...)``.
 
     Raises
     ------
     ValueError
         If a column is missing from ``data``, ``(batch, label)`` repeats without an
-        ``aggregate``, or ``metric`` is unknown.
+        ``aggregate``, ``metric`` is unknown, or ``value`` is unknown or needs a p-value
+        the metric doesn't have.
     """
 
     def __init__(
@@ -166,6 +294,8 @@ class BatchCorrelationHeatmap(Heatmap):
         metric: str | Metric = "spearman",
         min_shared: int = 10,
         aggregate: str | None = None,
+        value: CorrelationValue = "metric",
+        stars: bool = False,
         order: Sequence[Any] | None = None,
         figsize: tuple[float, float] | None = None,
         **kw: Any,
@@ -186,13 +316,23 @@ class BatchCorrelationHeatmap(Heatmap):
         self.y_score = self._batch_scores.y_score
         self.min_shared = min_shared
         self.batch_aggregate = aggregate
+        self.value = value
 
         batches = self._batch_scores.batches
-        #: The batch-by-batch `MetricMatrix` drawn.
-        self.metric_matrix = self._batch_scores.matrix
+        #: The batch-by-batch `MetricMatrix` drawn (the metric, or its p-values).
+        self.metric_matrix = self._batch_scores.drawn(value)
+        self._star_p = _star_p(
+            stars,
+            self._batch_scores.p,
+            value,
+            self.metric.label,
+            self.metric_matrix.row_labels,
+            self.metric_matrix.col_labels,
+        )
+        drawn = self.metric_matrix.metric
         matrix = self.metric_matrix.to_frame("batch")
         vmin, vmax = _scale(
-            self.metric, self.metric_matrix, kw.pop("vmin", None), kw.pop("vmax", None)
+            drawn, self.metric_matrix, kw.pop("vmin", None), kw.pop("vmax", None)
         )
 
         if figsize is None:
@@ -200,10 +340,11 @@ class BatchCorrelationHeatmap(Heatmap):
             figsize = (max(6.0, 0.65 * n + 1.0), max(5.0, 0.6 * n + 0.6))
         kw = with_cbar_label(
             {
-                "cmap": "Blues" if self.metric.kind == "similarity" else "Blues_r",
+                "cmap": "Blues" if drawn.kind == "similarity" else "Blues_r",
                 "vmin": vmin,
                 "vmax": vmax,
                 "annot": True,
+                "fmt": _FMT[value],
                 "nan_color": "black",
                 "linewidths": 0.5,
                 "linecolor": "black",
@@ -211,7 +352,7 @@ class BatchCorrelationHeatmap(Heatmap):
                 "col_order": order,
                 **kw,
             },
-            self.metric.label,
+            drawn.label,
         )
         super().__init__(
             matrix, index="batch", columns=list(batches), figsize=figsize, **kw
@@ -219,19 +360,20 @@ class BatchCorrelationHeatmap(Heatmap):
 
     def pairs(self) -> pl.DataFrame:
         """One row per unordered batch pair (including each batch with itself):
-        ``batch_a, batch_b, value, n_shared``. With ``y_score``, one row per ordered
-        pair: ``batch_a`` is the row batch (``y_score``), ``batch_b`` the column batch
-        (``score``).
+        ``batch_a, batch_b, value, n_shared``, plus ``p`` when the metric has a p-value.
+        ``value`` is always the metric, whatever the plot's ``value``. With ``y_score``,
+        one row per ordered pair: ``batch_a`` is the row batch (``y_score``),
+        ``batch_b`` the column batch (``score``).
 
         Returns
         -------
         pl.DataFrame
-            Columns ``batch_a``, ``batch_b``, ``value`` and ``n_shared``.
+            Columns ``batch_a``, ``batch_b``, ``value``, ``n_shared`` and maybe ``p``.
         """
         return self._batch_scores.pairs
 
     def _draw(self, ax: Axes) -> None:
-        super()._draw(ax)
+        _draw_starred(self, ax, self._star_p)
         ax.set_xticklabels(ax.get_xticklabels(), rotation=45, ha="right")
         ax.set_yticklabels(ax.get_yticklabels(), rotation=0)
         if self.y_score is None:
@@ -256,8 +398,9 @@ class BatchCorrelationGrid(FigurePlot):
 
     Parameters
     ----------
-    data, batch, label, score, y_score, metric, min_shared, aggregate, order
-        As for `BatchCorrelationHeatmap`.
+    data, batch, label, score, y_score, metric, min_shared, aggregate, value, stars, order
+        As for `BatchCorrelationHeatmap`. ``value`` sets what the tint, colorbar and
+        annotations show; the scatter panels are the same whatever it is.
     hue : str | None
         Column to color points (and split the diagonal histograms) by. It describes the label,
         e.g. the variant type, so it must have one value per ``label`` across batches. The
@@ -271,7 +414,8 @@ class BatchCorrelationGrid(FigurePlot):
         Color each panel's background by its value on ``cmap``/``vmin``/``vmax``, with
         a shared colorbar.
     annot : bool
-        Write the value and the number of shared labels in each panel's corner.
+        Write the value (its stars under it, with ``stars``) and the number of shared
+        labels in each panel's corner.
     cmap, vmin, vmax
         Background color scale for ``tint``. Default as the heatmap: ``"Blues"`` from 0
         to 1 for a similarity, ``"Blues_r"`` from 0 to the largest value for a distance.
@@ -322,6 +466,8 @@ class BatchCorrelationGrid(FigurePlot):
         metric: str | Metric = "spearman",
         min_shared: int = 10,
         aggregate: str | None = None,
+        value: CorrelationValue = "metric",
+        stars: bool = False,
         order: Sequence[Any] | None = None,
         hue: str | None = None,
         hue_order: Sequence[Any] | None = None,
@@ -360,8 +506,18 @@ class BatchCorrelationGrid(FigurePlot):
         self.batch, self.label, self.score = batch, label, score
         self.y_score = self._batch_scores.y_score
         self.min_shared = min_shared
-        #: The batch-by-batch `MetricMatrix` behind the panels.
-        self.metric_matrix = self._batch_scores.matrix
+        self.value = value
+        #: The batch-by-batch `MetricMatrix` behind the tint and annotations (the
+        #: metric, or its p-values).
+        self.metric_matrix = self._batch_scores.drawn(value)
+        self._star_p = _star_p(
+            stars,
+            self._batch_scores.p,
+            value,
+            self.metric.label,
+            self.metric_matrix.row_labels,
+            self.metric_matrix.col_labels,
+        )
         batches = self._batch_scores.batches
         if order is None:
             self.order = sorted(batches, key=_data._natural_key)
@@ -389,10 +545,11 @@ class BatchCorrelationGrid(FigurePlot):
                 [mapping.get(v) for v in self._batch_scores.labels], dtype=object
             )
         self.tint, self.annot, self.identity = tint, annot, identity
+        drawn = self.metric_matrix.metric
         if cmap is None:
-            cmap = "Blues" if self.metric.kind == "similarity" else "Blues_r"
+            cmap = "Blues" if drawn.kind == "similarity" else "Blues_r"
         self.cmap = mpl.colormaps[cmap] if isinstance(cmap, str) else cmap
-        self.norm = Normalize(*_scale(self.metric, self.metric_matrix, vmin, vmax))
+        self.norm = Normalize(*_scale(drawn, self.metric_matrix, vmin, vmax))
         self.tint_alpha = tint_alpha
         self.nan_color, self.height = nan_color, height
         self.lims, self.label_rotation = lims, label_rotation
@@ -424,12 +581,14 @@ class BatchCorrelationGrid(FigurePlot):
         bs = self._batch_scores
         n = len(self.order)
         pos = {b: i for i, b in enumerate(bs.batches)}
-        mat = bs.matrix.values
+        mat = self.metric_matrix.values
         n_shared = bs.matrix.n_shared
         assert n_shared is not None
+        star_p = None if self._star_p is None else self._star_p.to_numpy()
         x_all = bs.scores.fill_null(np.nan).to_numpy()
         y_all = bs.y_scores.fill_null(np.nan).to_numpy()
-        symbol = self.metric.symbol
+        symbol = self.metric_matrix.metric.symbol
+        fmt = _FMT[self.value]
         #: (panel, x column, y row, shared-point mask) of every scatter panel
         scattered: list[tuple[Axes, int, int, np.ndarray]] = []
 
@@ -472,15 +631,18 @@ class BatchCorrelationGrid(FigurePlot):
                             (0, 0), slope=1, linestyle="--", color="black", linewidth=1
                         )
                     if self.annot:
-                        text = (
-                            f"{symbol} = {r:.2f}"
+                        lines = [
+                            f"{symbol} = {r:{fmt}}"
                             if np.isfinite(r)
                             else f"{symbol} = NA"
-                        )
+                        ]
+                        if star_p is not None and np.isfinite(r):
+                            lines.append(_stars(star_p[ia, jb]))
+                        lines.append(f"n = {n_shared[ia, jb]}")
                         ax.text(
                             0.95,
                             0.05,
-                            f"{text}\nn = {n_shared[ia, jb]}",
+                            "\n".join(line for line in lines if line),
                             transform=ax.transAxes,
                             ha="right",
                             va="bottom",
@@ -540,7 +702,7 @@ class BatchCorrelationGrid(FigurePlot):
                 fraction=0.04,
                 # clear the last column's right-hand marginal strips
                 pad=0.02 + (self.marginal_size / n if self.marginals else 0),
-                label=self.metric.label,
+                label=self.metric_matrix.metric.label,
             )
             cbar.solids.set_alpha(self.tint_alpha)
         if self.hue_order:

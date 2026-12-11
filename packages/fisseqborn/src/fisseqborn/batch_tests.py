@@ -38,12 +38,12 @@ from matplotlib.axes import Axes
 from scipy import stats
 
 from . import _data
-from .batch_correlation import check_unique, pivot_by_batch
+from .batch_correlation import _draw_starred, _star_p, check_unique, pivot_by_batch
 from .heatmap import Heatmap, with_cbar_label
 from .metrics import Euclidean, Metric, MetricMatrix, Precomputed, _Normalized
 
 Test = Literal["permanova", "anova"]
-Value = Literal["f", "p", "-log10p"]
+Value = Literal["f", "p", "-log10p", "partial_r2"]
 
 _METADATA_KEY = b"fisseqborn.batch_test"
 _OMNIBUS_METADATA_KEY = b"fisseqborn.batch_omnibus_test"
@@ -201,6 +201,9 @@ class BatchTestMatrix:
         fewer than ``min_shared`` shared variants.
     n_shared : np.ndarray
         Shared variants per pair; on the diagonal, the batch's own variant count.
+    partial_r2 : np.ndarray
+        The batch's share of the variance left after the variant blocks,
+        ``SS_E / (SS_E + SS_R) = F / (F + n - 1)``, from 0 to 1; NaN where F is.
     test : {"permanova", "anova"}
     params : dict
         How it was computed: ``batch``, ``label``, ``min_shared``, and ``metric``,
@@ -429,14 +432,23 @@ class BatchTestMatrix:
         }
         return cls(batches, f, p, n_shared, "anova", params)
 
+    @property
+    def partial_r2(self) -> np.ndarray:
+        """``F / (F + n - 1)`` per pair: the batch's share of the variance after the
+        variant blocks (see the class docs).
+        """
+        return self.f / (self.f + self.n_shared - 1)
+
     def matrix(self, value: Value = "f") -> MetricMatrix:
-        """``value`` (``"f"``, ``"p"`` or ``"-log10p"``) as a symmetric `MetricMatrix`
-        over the batches, with ``n_shared``; draw it with `Heatmap.from_matrix`.
+        """``value`` (``"f"``, ``"p"``, ``"-log10p"`` or ``"partial_r2"``) as a symmetric
+        `MetricMatrix` over the batches, with ``n_shared``; draw it with
+        `Heatmap.from_matrix`.
 
         Parameters
         ----------
-        value : {"f", "p", "-log10p"}
-            Which statistic to return; ``"-log10p"`` is infinite where ``p`` is 0.
+        value : {"f", "p", "-log10p", "partial_r2"}
+            Which statistic to return; ``"-log10p"`` is infinite where ``p`` is 0, and
+            ``"partial_r2"`` is `partial_r2` in percent.
 
         Returns
         -------
@@ -461,8 +473,18 @@ class BatchTestMatrix:
             metric = Precomputed(
                 kind="distance", name="neglog10_p", label="−log₁₀ p", symbol="−log₁₀ p"
             )
+        elif value == "partial_r2":
+            values = 100 * self.partial_r2
+            metric = Precomputed(
+                kind="distance",
+                name="partial_r2",
+                label="% variance explained by batch (partial R²)",
+                symbol="R²ₚ %",
+            )
         else:
-            raise ValueError(f"value must be 'f', 'p' or '-log10p', got {value!r}")
+            raise ValueError(
+                f"value must be 'f', 'p', '-log10p' or 'partial_r2', got {value!r}"
+            )
         return MetricMatrix(
             values,
             metric,
@@ -879,7 +901,7 @@ def _codes(values: pl.Series) -> np.ndarray:
     return np.array([pos[v] for v in as_str], dtype=np.intp)
 
 
-_FMT = {"f": ".2f", "p": ".3f", "-log10p": ".1f"}
+_FMT = {"f": ".2f", "p": ".3f", "-log10p": ".1f", "partial_r2": ".1f"}
 
 
 class _BatchTestHeatmap(Heatmap):
@@ -891,6 +913,7 @@ class _BatchTestHeatmap(Heatmap):
         self,
         result: BatchTestMatrix,
         value: Value,
+        stars: bool,
         order: Sequence[Any] | None,
         figsize: tuple[float, float] | None,
         kw: dict[str, Any],
@@ -904,6 +927,8 @@ class _BatchTestHeatmap(Heatmap):
         self.value = value
         #: The drawn value as a `MetricMatrix`.
         self.metric_matrix = result.matrix(value)
+        batches = list(result.batches)
+        self._star_p = _star_p(stars, result.p, value, result.test, batches, batches)
         values = self.metric_matrix.values
         finite = values[np.isfinite(values)]
         top = float(finite.max()) if finite.size else 1.0
@@ -945,7 +970,7 @@ class _BatchTestHeatmap(Heatmap):
         return self.result.pairs()
 
     def _draw(self, ax: Axes) -> None:
-        super()._draw(ax)
+        _draw_starred(self, ax, self._star_p)
         ax.set_xticklabels(ax.get_xticklabels(), rotation=45, ha="right")
         ax.set_yticklabels(ax.get_yticklabels(), rotation=0)
         ax.set(xlabel="", ylabel="")
@@ -966,9 +991,15 @@ class BatchPermanovaHeatmap(_BatchTestHeatmap):
         (e.g. `BatchTestMatrix.load`), which is drawn without computing anything.
     batch, label, features, metric, sqrt, min_shared, permutations, seed, n_jobs
         Passed to `BatchTestMatrix.permanova`; ignored for a result.
-    value : {"f", "p", "-log10p"}
+    value : {"f", "p", "-log10p", "partial_r2"}
         What the cells show: the pseudo-F (``Blues_r`` from 0, so batches that agree are
-        dark), the permutation p-value (``Blues`` from 0 to 1) or its ``-log10``.
+        dark), the permutation p-value (``Blues`` from 0 to 1), its ``-log10``, or the
+        percentage of the variance explained by batch once the variant blocks are removed
+        (partial R², ``100 F / (F + n - 1)``; ``Blues_r`` from 0).
+    stars : bool
+        Write the significance stars of each cell's p-value under its value: ``*`` to
+        ``****`` at p ≤ 0.05, 0.01, 0.001 and 0.0001, ``NS`` above 0.05. Ignored, with a
+        warning, when ``value`` already shows p.
     order : Sequence | None
         Batch order for both rows and columns. Default: natural sort.
     figsize : tuple[float, float] | None
@@ -994,6 +1025,7 @@ class BatchPermanovaHeatmap(_BatchTestHeatmap):
         seed: int = 0,
         n_jobs: int = 1,
         value: Value = "f",
+        stars: bool = False,
         order: Sequence[Any] | None = None,
         figsize: tuple[float, float] | None = None,
         **kw: Any,
@@ -1014,7 +1046,7 @@ class BatchPermanovaHeatmap(_BatchTestHeatmap):
                 n_jobs=n_jobs,
             )
         )
-        self._init_result(result, value, order, figsize, kw)
+        self._init_result(result, value, stars, order, figsize, kw)
 
 
 class BatchAnovaHeatmap(_BatchTestHeatmap):
@@ -1029,7 +1061,7 @@ class BatchAnovaHeatmap(_BatchTestHeatmap):
         earlier result, which is drawn as it is.
     batch, label, score, min_shared, aggregate
         Passed to `BatchTestMatrix.anova`; required unless ``data`` is a result.
-    value, order, figsize, **kw
+    value, stars, order, figsize, **kw
         As `BatchPermanovaHeatmap`; ``value="p"`` is the F-test p-value.
 
     Raises
@@ -1050,6 +1082,7 @@ class BatchAnovaHeatmap(_BatchTestHeatmap):
         min_shared: int = 10,
         aggregate: str | None = None,
         value: Value = "f",
+        stars: bool = False,
         order: Sequence[Any] | None = None,
         figsize: tuple[float, float] | None = None,
         **kw: Any,
@@ -1069,4 +1102,4 @@ class BatchAnovaHeatmap(_BatchTestHeatmap):
                 min_shared=min_shared,
                 aggregate=aggregate,
             )
-        self._init_result(result, value, order, figsize, kw)
+        self._init_result(result, value, stars, order, figsize, kw)

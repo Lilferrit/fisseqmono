@@ -143,7 +143,23 @@ def test_matrix_views(profiles):
         res.matrix("q")  # type: ignore[arg-type]
 
 
-@pytest.mark.parametrize("value", ["f", "p", "-log10p"])
+def test_partial_r2_is_paired_share_of_variance(profiles):
+    res = fb.BatchTestMatrix.anova(
+        profiles, batch="meta_experiment", label="meta_aa_changes", score="f0"
+    )
+    a, b = _pair(profiles, "T1_R1", "T1_R2", "f0")
+    d = a - b
+    ss_e = len(d) * d.mean() ** 2 / 2
+    ss_r = ((d - d.mean()) ** 2).sum() / 2
+    pct = res.matrix("partial_r2")
+    assert pct.values[0, 1] == pytest.approx(100 * ss_e / (ss_e + ss_r))
+    assert pct.metric.label.startswith("% variance explained by batch")
+    assert np.isnan(np.diag(pct.values)).all()
+    finite = pct.values[np.isfinite(pct.values)]
+    assert finite.size and ((finite >= 0) & (finite <= 100)).all()
+
+
+@pytest.mark.parametrize("value", ["f", "p", "-log10p", "partial_r2"])
 def test_heatmaps_draw(profiles, tmp_path, value):
     perm = fb.BatchPermanovaHeatmap(profiles, permutations=19, value=value)
     _, ax = perm.plot()
@@ -167,6 +183,28 @@ def test_heatmaps_draw(profiles, tmp_path, value):
     )
     anova.plot()
     assert anova.pairs().columns == ["batch_a", "batch_b", "f", "p", "n_shared"]
+
+
+def test_heatmap_stars(profiles):
+    from fisseqborn.batch_correlation import _stars
+
+    perm = fb.BatchPermanovaHeatmap(profiles, permutations=19, stars=True)
+    _, ax = perm.plot()
+    mat = perm.matrix()
+    i, j = 0, 1
+    expected = f"{mat.iat[i, j]:.2f}\n{_stars(perm.result.p[i, j])}"
+    assert expected in [t.get_text() for t in ax.texts]
+    assert all("\n" in t.get_text() for t in ax.texts)
+
+    with pytest.warns(UserWarning, match="already show p"):
+        fb.BatchAnovaHeatmap(
+            profiles,
+            batch="meta_experiment",
+            label="meta_aa_changes",
+            score="f0",
+            value="p",
+            stars=True,
+        )
 
 
 def test_heatmap_rejects_wrong_result(profiles):

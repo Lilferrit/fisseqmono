@@ -107,6 +107,22 @@ each panel's size in inches (1.6 by default); the figure size follows from it. `
 `plot()` returns `(fig, axes)`, with `axes` a 2-D array. `.pairs()` returns the same numbers as the
 heatmap's.
 
+For Pearson and Spearman (and their squares), `value="p"` or `value="-log10p"` shows each pair's
+p-value instead of the correlation, on both plots: `p` on `Blues` from 0 to 1, `-log10p` on
+`Blues_r` from 0. In the grid this changes the tint, the colorbar and the corner text; the scatter
+panels stay the same. The p-value is the two-sided t-test of `scipy.stats.pearsonr` / `spearmanr`
+over the pair's shared labels. It isn't corrected for the number of pairs, and without `y_score` the
+diagonal has none. Cosine and the distances have no p-value, so asking for one raises an error.
+`stars=True` keeps the correlation and writes its significance under it instead: `*` to `****` at
+p ≤ 0.05, 0.01, 0.001 and 0.0001, and `NS` above 0.05. If the metric has no p-value, or the cells
+already show p, `stars=True` is ignored with a warning. `.pairs()` has a `p` column whenever the
+metric has a p-value.
+
+```python
+fb.BatchCorrelationGrid(ovwt, batch="experiment", label="variant", score="test_auroc",
+                        stars=True)
+```
+
 `hue=` colors the points by a column that describes the label, such as the variant type, and splits
 each diagonal histogram into one overlaid histogram per level. Known levels get the fisseq order
 and palette; `hue_order=` / `palette=` override them, and the legend goes below the grid. The first
@@ -158,7 +174,14 @@ fewer than `min_shared` shared variants (default 10) are drawn black.
   the same F.
 
 `value=` picks what the cells show: `"f"` (the default, `Blues_r` from 0, so batches that
-agree are dark), `"p"` (`Blues`, 0 to 1) or `"-log10p"`.
+agree are dark), `"p"` (`Blues`, 0 to 1), `"-log10p"`, or `"partial_r2"`: the percentage of
+variance explained by batch, on `Blues_r` from 0. It is the partial R²,
+
+    100 · SS_experiment / (SS_experiment + SS_residual) = 100 · F / (F + n − 1)
+
+the batch's share of the variance left once the variants' differences are removed. `BatchTest`'s
+`r2` divides by SS_total instead, and here the variant term would dominate that. `stars=True`
+writes the p-value's significance stars under each F (or percentage), as for the correlation plots.
 
 ```python
 # one row per (experiment, variant), profile features as columns
@@ -190,10 +213,12 @@ res.save("vis/permanova.parquet")       # or plot.result.save(...)
 res = fb.BatchTestMatrix.load("vis/permanova.parquet")
 fb.BatchPermanovaHeatmap(res, value="f").save("vis/permanova_f.png")
 fb.BatchPermanovaHeatmap(res, value="p").save("vis/permanova_p.png")
+fb.BatchPermanovaHeatmap(res, value="partial_r2").save("vis/permanova_r2.png")
 ```
 
 `res.pairs()` (and the plots' `.pairs()`) is the long form: `batch_a, batch_b, f, p, n_shared`.
-`res.matrix("f")` returns the matrix as a `MetricMatrix` for `Heatmap.from_matrix`, and
+`res.matrix("f")` returns the matrix as a `MetricMatrix` for `Heatmap.from_matrix` (also
+`"p"`, `"-log10p"` or `"partial_r2"`; `res.partial_r2` is the fraction), and
 `res.params` records how the result was computed. Each pair draws its permutations from its own
 stream of `seed`, so the p-values don't depend on `n_jobs`.
 
